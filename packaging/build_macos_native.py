@@ -26,6 +26,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 PROJECT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 ENV = os.path.expanduser(os.environ.get("JCHEMDRAFT_MAC_ENV", "~/micromamba/envs/jchemdraft-mac"))
@@ -36,7 +37,7 @@ MIN_MACOS = "14.0"
 TOOL_PATHS = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
 
 QT_PLUGINS = {
-    "platforms": ["libqcocoa.dylib"],
+    "platforms": ["libqcocoa.dylib", "libqoffscreen.dylib"],
     "styles": ["libqmacstyle.dylib"],
     "imageformats": ["libqsvg.dylib", "libqjpeg.dylib", "libqico.dylib", "libqgif.dylib"],
     "iconengines": ["libqsvgicon.dylib"],
@@ -356,7 +357,8 @@ def smoke_test_bundle():
     SMILES end-to-end, and headless SVG export succeeds."""
     exe = os.path.join(APP, "Contents", "MacOS", "JChemDraft")
     clean = {k: v for k, v in os.environ.items()
-             if not k.startswith(("DYLD_", "QT_", "VK_", "BABEL_")) and k != "CONDA_PREFIX"}
+             if not k.startswith(("DYLD_", "QT_", "VK_", "BABEL_", "CONDA_", "JCHEMDRAFT_"))}
+    clean["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
     r = subprocess.run([exe, "--probe-gpu"], env=clean, text=True, capture_output=True, timeout=60)
     log(r.stdout.strip())
     if r.returncode != 0 or "Detected 0" in r.stdout:
@@ -365,28 +367,28 @@ def smoke_test_bundle():
 
     # Verify bundled standalone obabel subprocess inside clean environment
     ob_bundled = os.path.join(APP, "Contents", "MacOS", "obabel")
-    if os.path.isfile(ob_bundled):
-        ob_env = dict(clean,
-                      BABEL_LIBDIR=os.path.join(APP, "Contents", "Frameworks", "openbabel"),
-                      BABEL_DATADIR=os.path.join(APP, "Contents", "Resources", "openbabel"))
-        ob_r = subprocess.run([ob_bundled, "-ismi", "-ocan"], input="CC(=O)Oc1ccccc1C(=O)O\n",
-                              env=ob_env, text=True, capture_output=True, timeout=30)
-        if ob_r.returncode != 0 or "c1" not in ob_r.stdout:
-            log(ob_r.stderr[-2000:])
-            sys.exit("Bundled standalone obabel conversion smoke test failed")
-        log(f"Bundled standalone obabel OK: {ob_r.stdout.strip()}")
+    smiles_plugins = glob.glob(os.path.join(APP, "Contents", "Frameworks", "openbabel", "*", "smilesformat.so"))
+    if len(smiles_plugins) != 1:
+        sys.exit("Expected one bundled Open Babel SMILES plugin")
+    ob_env = dict(clean, BABEL_LIBDIR=os.path.dirname(smiles_plugins[0]),
+                  BABEL_DATADIR=os.path.join(APP, "Contents", "Resources", "openbabel"))
+    ob_r = subprocess.run([ob_bundled, "-ismi", "-ocan"], input="CC(=O)Oc1ccccc1C(=O)O\n",
+                          env=ob_env, text=True, capture_output=True, timeout=30)
+    if ob_r.returncode != 0 or "c1" not in ob_r.stdout:
+        log(ob_r.stderr[-2000:])
+        sys.exit("Bundled standalone obabel conversion smoke test failed")
+    log(f"Bundled standalone obabel OK: {ob_r.stdout.strip()}")
 
     # Verify headless CDXML -> SVG export from bundled .app
     sample_cdxml = os.path.join(PROJECT, "docs", "manual", "structure.cdxml")
-    if os.path.isfile(sample_cdxml):
-        tmp_svg = os.path.join(BUILD, "smoke_export.svg")
+    with tempfile.TemporaryDirectory(dir=BUILD) as scratch:
+        tmp_svg = os.path.join(scratch, "smoke_export.svg")
         exp_env = dict(clean, QT_QPA_PLATFORM="offscreen")
         exp_r = subprocess.run([exe, sample_cdxml, "--export", tmp_svg],
                                env=exp_env, text=True, capture_output=True, timeout=60)
         if exp_r.returncode != 0 or not os.path.isfile(tmp_svg) or os.path.getsize(tmp_svg) < 200:
             log(exp_r.stderr[-2000:])
             sys.exit("Bundled headless SVG export smoke test failed")
-        os.remove(tmp_svg)
         log("Bundled headless SVG export OK")
 
 

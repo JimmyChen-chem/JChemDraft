@@ -15,6 +15,7 @@ All notable changes to **JChemDraft** are documented in this file.
 
 ### Fixed
 - **Publication-scale SVG 1.1 export**: separated 1:1 physical-`pt` file export (`exportSvg`) from 2.4× presentation-scale clipboard SVG copy, so exported SVG files match journal bond-length presets directly when printed or imported into layout tools.
+- **Transparent clipboard paste in PowerPoint / WPS / LibreOffice**: removed `QMimeData::setImageData()` from transparent `Ctrl+C` (`SmartTransparentHdAndVector`) and transparent PNG copy (`PngTransparent1200Dpi`) so Qt no longer synthesizes opaque `CF_DIB`/`image/bmp` streams that turned transparent pixels solid black on paste (while explicitly registering `"PNG"` on Windows alongside `image/png` and `image/svg+xml`).
 - **Strict CLI `--export` format checking**: unsupported output extensions (e.g., `.eps`) now exit non-zero with a clear diagnostic instead of falling back silently to PNG.
 - **Transparent SDF import warnings**: loading multi-record SDF files or files with SD data tags (`> <...>`) emits explicit `stderr` warnings instead of silently truncating records/properties, and `.sdf` export writes the `$$$$` record terminator.
 - **Aromatic ring fusion to naphthalene**: fusing a 6-membered aromatic ring onto any peripheral edge of benzene consistently produces 5 alternating double bonds (`C10H8`).

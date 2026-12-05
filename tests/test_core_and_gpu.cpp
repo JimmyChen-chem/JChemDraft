@@ -13,7 +13,9 @@
 #include "ui/ChemCanvasController.hpp"
 
 #include <QApplication>
+#include <QClipboard>
 #include <QFileInfo>
+#include <QMimeData>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <chrono>
@@ -1031,8 +1033,23 @@ int main(int argc, char* argv[]) {
         XDC_CHECK(!IoChemBridge::readCdxmlString("<CDXML><broken>", tlcReload));
         XDC_CHECK(tlcReload.tlcPlates().size() == 1);
 
-        // Clipboard Copy & Paste of TLC Plate!
+        // Clipboard Copy & Paste of TLC Plate + Transparent Ctrl+C MIME verification (NO opaque CF_DIB/image/bmp trap!)
         tlcCtrl.selectAll();
+        tlcCtrl.copySelectionAs(ClipboardCopyFormat::SmartTransparentHdAndVector);
+        {
+            const QMimeData* md = QApplication::clipboard()->mimeData();
+            XDC_CHECK(md != nullptr);
+            XDC_CHECK(md->hasFormat("image/svg+xml") && md->hasFormat("image/png") && md->hasFormat("chemical/x-cdxml"));
+            XDC_CHECK(!md->hasImage()); // Must NOT publish opaque CF_DIB/image/bmp that causes black backgrounds in PPT/WPS!
+            QImage decodedPng;
+            XDC_CHECK(decodedPng.loadFromData(md->data("image/png"), "PNG"));
+            XDC_CHECK(decodedPng.hasAlphaChannel() && qAlpha(decodedPng.pixel(0, 0)) == 0);
+        }
+        tlcCtrl.copySelectionAs(ClipboardCopyFormat::PngTransparent1200Dpi);
+        {
+            const QMimeData* md = QApplication::clipboard()->mimeData();
+            XDC_CHECK(md != nullptr && md->hasFormat("image/png") && !md->hasImage());
+        }
         tlcCtrl.copySelectionAs(ClipboardCopyFormat::CdxmlSource);
         XDC_CHECK(tlcCtrl.pasteFromClipboard());
         XDC_CHECK(tlcCtrl.graph().tlcPlates().size() == 2);

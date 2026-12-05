@@ -20,8 +20,8 @@
 \usepackage{xurl}
 \usepackage[colorlinks=true,linkcolor=accent,urlcolor=accent,bookmarksnumbered=true,
             pdftitle={JChemDraft 0.7.0 User Manual},
-            pdfauthor={Jimmy},
-            pdfcreator={Jimmy}]{hyperref}
+            pdfauthor={Jimmy Chen},
+            pdfcreator={Jimmy Chen}]{hyperref}
 
 \definecolor{accent}{HTML}{1D6FB8}
 \definecolor{tipbg}{HTML}{EEF5FC}
@@ -59,16 +59,16 @@
 \includegraphics[width=3.4cm]{figures/jchemdraft_icon.png}\par\vspace{0.8cm}
 {\Huge\bfseries\color{accent} JChemDraft User Manual\par}\vspace{0.4cm}
 {\large Version: 0.7.0\par}\vspace{0.4cm}
-{\large By Jimmy · Gemini · Claude · GPT\par}\vspace{0.4cm}
+{\large By Jimmy Chen\par}\vspace{0.4cm}
 {\large For Windows x86\_64, macOS on Apple Silicon, and Linux x86\_64\par}\vspace{1.0cm}
 \includegraphics[width=\linewidth]{figures/main_window.png}\par\vspace{0.2cm}
 {\small\color{gray} Just for Chemical Draft.\par}
-\vfill{\small\color{gray} Copyright \textcopyright{} 2026 Jimmy | Website: www.hajimmy.top\par}
+\vfill{\small\color{gray} Copyright \textcopyright{} 2026 Jimmy Chen | License: GNU GPL-3.0-or-later | Website: www.hajimmy.top\par}
 \end{titlepage}
 \tableofcontents\newpage
 
 \section{Introduction}
-JChemDraft is a free, open-source application for drawing chemical structures, designed for practicing chemists and for teaching. It provides a flexible 2D drawing environment across platforms. Its C++ rendering engine and Qt 6 interface support Vulkan graphics acceleration. Open Babel 3 handles chemical data.
+JChemDraft is a free, open-source application (GNU GPL-3.0-or-later) for drawing chemical structures, designed for practicing chemists and for teaching. It provides a flexible 2D drawing environment across platforms. Its C++20 rendering engine and Qt 6 interface support Vulkan graphics acceleration. Optional SMILES/InChI conversion and 2D/3D coordinate layout invoke the external Open Babel (\texttt{obabel}) command-line tool via process isolation.
 
 \begin{itemize}\setlength{\itemsep}{0.2ex}
 \item \textbf{Publication styles.} Apply the built-in ACS 1996, Nature, Science, RSC or Wiley style to set bond lengths, line widths and type sizes in one step.
@@ -515,7 +515,7 @@ TLC plate & TLC tool on the left & Draw a solvent front, baseline, and spots in 
 Structure to IUPAC name (\texttt{Ctrl+N}) & Right sidebar / Structure menu / context menu & Select a compound and press \texttt{Ctrl+N} to center its systematic name below the structure, with the appropriate italics. \\
 Name or SMILES to structure & “Name / SMILES to structure” in the right sidebar & Enter a SMILES string, an English systematic IUPAC name, or a common compound or reagent name to generate a 2D structure with stereochemistry. \\
 2D molecular templates & Template library in the right sidebar & Choose from 372 structures in 25 categories, including amino acids, sugars, nucleotides, alkaloids, steroids, terpenes, and fullerenes. Choose an attachment atom or a bond for ring fusion and stamp the template onto the drawing. Local \texttt{.cdt} templates can also be loaded. \\
-Journal styles & Structure $\rightarrow$ Load Journal Style & Choose from 14 built-in presets, including ACS, Nature, Science, RSC, Wiley, and Cell, or import a local \texttt{.cds} style file. \\
+Journal styles & Structure $\rightarrow$ Load Journal Style & Choose from 14 built-in presets, including ACS 1996, Nature, Science of Synthesis, RSC, Wiley, and SYNTHESIS/SYNLETT, or import a local \texttt{.cds} style file. \\
 \bottomrule
 \end{longtable}
 }
@@ -699,7 +699,7 @@ The paths below are relative to the \textbf{root of the source tree (\texttt{./}
 \texttt{shaders/} & Vulkan vertex and fragment shaders, compiled with \texttt{qsb} and embedded at build time. \\
 \texttt{resources/} & Application icons, embedded fonts, 25 categories of molecular templates, 14 journal style presets and the offline IUPAC lexicon. \\
 \texttt{packaging/} & Packaging scripts and installer templates for Linux, Windows and macOS. \texttt{build\_macos\_native.py} builds the native Mac application and its DMG. \\
-\texttt{tools/} & IUPAC lexicon compiler. The \texttt{macos/} subdirectory contains native build and diagnostic scripts. \\
+\texttt{tools/} & Open-source IUPAC lexicon compiler (\texttt{compile\_iupac\_lexicon.py}) and template/style generator (\texttt{build\_open\_templates.py}). The \texttt{macos/} subdirectory contains native build and diagnostic scripts. \\
 \texttt{docs/manual/} & Chinese and English TeX masters, the \texttt{tex2md.py} converter and the versioned Markdown and PDF manuals. \\
 \bottomrule
 \end{longtable}
@@ -708,10 +708,10 @@ The paths below are relative to the \textbf{root of the source tree (\texttt{./}
 You can build JChemDraft with the following tools and libraries.
 
 \begin{itemize}\setlength{\itemsep}{0.2ex}
-\item \textbf{Compiler and build tools.} A C++20 compiler (GCC $\geq$ 12, Clang $\geq$ 15 or MSVC 2022), CMake $\geq$ 3.22, Ninja or Make, and \texttt{pkg-config}. Python $\geq$ 3.9 is optional for building the application and is used by the packaging and documentation scripts.
+\item \textbf{Compiler and build tools.} A C++20 compiler (GCC $\geq$ 12, Clang $\geq$ 15 or MSVC 2022), CMake $\geq$ 3.22, and Ninja or Make. Python $\geq$ 3.9 is optional for building the application and is used by the packaging, resource generation and documentation scripts.
 \item \textbf{Qt 6 (6.5 or later recommended).} Install Core, Gui, Widgets, Svg, PrintSupport and Test, plus Qt6ShaderTools for the \texttt{qsb} shader baker.
 \item \textbf{Graphics and compression.} Vulkan Headers, the Vulkan Loader and zlib. On macOS, also install MoltenVK.
-\item \textbf{Cheminformatics.} Open Babel $\geq$ 3.1, including the development headers, the \texttt{openbabel-3} library and runtime force-field data.
+\item \textbf{Cheminformatics (optional runtime CLI).} External Open Babel (\texttt{obabel}) $\geq$ 3.1 on \texttt{PATH} (or set \texttt{JCHEMDRAFT\_OBABEL\_BIN}). Building JChemDraft does not require Open Babel development headers or \texttt{libopenbabel} linkage; however, \texttt{obabel} is required at runtime for SMILES/InChI conversion, 2D/3D coordinate layout and the full 13-suite regression test.
 \end{itemize}
 The commands below install the build dependencies on common platforms. \textbf{We will no longer support development on Windows.}
 
@@ -720,16 +720,16 @@ The commands below install the build dependencies on common platforms. \textbf{W
 \end{itemize}
 \begin{Verbatim}
 sudo apt update
-sudo apt install build-essential cmake ninja-build pkg-config zlib1g-dev \
-    libvulkan-dev qt6-base-dev qt6-svg-dev qt6-shader-baker libopenbabel-dev openbabel
+sudo apt install build-essential cmake ninja-build zlib1g-dev \
+    libvulkan-dev qt6-base-dev qt6-svg-dev qt6-shader-baker openbabel
 \end{Verbatim}
 \begin{itemize}\setlength{\itemsep}{0.2ex}
 \item \textbf{Fedora 40 or later}
 \end{itemize}
 \begin{Verbatim}
-sudo dnf install gcc-c++ cmake ninja-build pkgconf-pkg-config zlib-devel \
+sudo dnf install gcc-c++ cmake ninja-build zlib-devel \
     vulkan-loader-devel vulkan-headers qt6-qtbase-devel qt6-qtsvg-devel \
-    qt6-qtshadertools openbabel-devel openbabel
+    qt6-qtshadertools openbabel
 \end{Verbatim}
 \begin{itemize}\setlength{\itemsep}{0.2ex}
 \item \textbf{macOS (Apple Silicon).} Use Homebrew for the build tools. Use conda-forge for Qt 6, Open Babel, MoltenVK and the Vulkan Loader. These libraries target older macOS versions so the packaged application runs on macOS 14 and later. Homebrew also offers Qt, but its builds run only on newer versions of macOS. For compatibility, the commands below use conda-forge for Qt.
@@ -798,8 +798,8 @@ Run the following commands from the repository root. When updating the manuals, 
 \end{longtable}
 }
 
-\section{Acknowledgements}
+\section{Acknowledgements and AI Assistance Disclosure}
 
-Jimmy Chen conceived the project, designed the architecture, and debugged and reviewed the implementation. Gemini, Claude and GPT agents generated the code. We thank Ning Gao from our lab for testing and Rongchen Liu for financial support. Thank you for using JChemDraft. If it helps your research, please cite it. For questions, contact Jimmy at \texttt{jimmy@hajimmy.top}.
+Jimmy Chen conceived JChemDraft, designed its architecture, authored the Chinese and English user manuals, and directed, debugged, and verified the implementation. AI coding tools (Gemini, Claude, and GPT) were used under the author's direction to assist with code generation; all features were reviewed manually and verified through the automated regression suite. We thank Ning Gao from our lab for testing and Rongchen Liu for financial support. Thank you for using JChemDraft. If it helps your research, please cite it using \texttt{CITATION.cff}. For questions, contact Jimmy Chen at \texttt{jimmy@hajimmy.top}.
 
 \end{document}

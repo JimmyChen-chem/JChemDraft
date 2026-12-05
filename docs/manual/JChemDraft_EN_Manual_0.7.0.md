@@ -4,7 +4,7 @@
 
 Version: 0.7.0
 
-By Jimmy · Gemini · Claude · GPT
+By Jimmy Chen
 
 For Windows x86_64, macOS on Apple Silicon, and Linux x86_64
 
@@ -12,11 +12,11 @@ For Windows x86_64, macOS on Apple Silicon, and Linux x86_64
 
 Just for Chemical Draft.
 
-Copyright © 2026 Jimmy | Website: www.hajimmy.top
+Copyright © 2026 Jimmy Chen | License: GNU GPL-3.0-or-later | Website: www.hajimmy.top
 
 ## Introduction
 
-JChemDraft is a free, open-source application for drawing chemical structures, designed for practicing chemists and for teaching. It provides a flexible 2D drawing environment across platforms. Its C++ rendering engine and Qt 6 interface support Vulkan graphics acceleration. Open Babel 3 handles chemical data.
+JChemDraft is a free, open-source application (GNU GPL-3.0-or-later) for drawing chemical structures, designed for practicing chemists and for teaching. It provides a flexible 2D drawing environment across platforms. Its C++20 rendering engine and Qt 6 interface support Vulkan graphics acceleration. Optional SMILES/InChI conversion and 2D/3D coordinate layout invoke the external Open Babel (`obabel`) command-line tool via process isolation.
 
 - **Publication styles.** Apply the built-in ACS 1996, Nature, Science, RSC or Wiley style to set bond lengths, line widths and type sizes in one step.
 - **Copy and paste.** Copy high-resolution vector drawings directly into slides or manuscripts. See the Copy As section for additional export options.
@@ -394,7 +394,7 @@ Press `Ctrl+Shift+E` to expand abbreviations into full structures. You can also 
 | Structure to IUPAC name (`Ctrl+N`) | Right sidebar / Structure menu / context menu | Select a compound and press `Ctrl+N` to center its systematic name below the structure, with the appropriate italics. |
 | Name or SMILES to structure | “Name / SMILES to structure” in the right sidebar | Enter a SMILES string, an English systematic IUPAC name, or a common compound or reagent name to generate a 2D structure with stereochemistry. |
 | 2D molecular templates | Template library in the right sidebar | Choose from 372 structures in 25 categories, including amino acids, sugars, nucleotides, alkaloids, steroids, terpenes, and fullerenes. Choose an attachment atom or a bond for ring fusion and stamp the template onto the drawing. Local `.cdt` templates can also be loaded. |
-| Journal styles | Structure → Load Journal Style | Choose from 14 built-in presets, including ACS, Nature, Science, RSC, Wiley, and Cell, or import a local `.cds` style file. |
+| Journal styles | Structure → Load Journal Style | Choose from 14 built-in presets, including ACS 1996, Nature, Science of Synthesis, RSC, Wiley, and SYNTHESIS/SYNLETT, or import a local `.cds` style file. |
 
 ### Converting between IUPAC names and structures
 
@@ -551,17 +551,17 @@ The paths below are relative to the **root of the source tree (`./`)**, whether 
 | `shaders/` | Vulkan vertex and fragment shaders, compiled with `qsb` and embedded at build time. |
 | `resources/` | Application icons, embedded fonts, 25 categories of molecular templates, 14 journal style presets and the offline IUPAC lexicon. |
 | `packaging/` | Packaging scripts and installer templates for Linux, Windows and macOS. `build_macos_native.py` builds the native Mac application and its DMG. |
-| `tools/` | IUPAC lexicon compiler. The `macos/` subdirectory contains native build and diagnostic scripts. |
+| `tools/` | Open-source IUPAC lexicon compiler (`compile_iupac_lexicon.py`) and template/style generator (`build_open_templates.py`). The `macos/` subdirectory contains native build and diagnostic scripts. |
 | `docs/manual/` | Chinese and English TeX masters, the `tex2md.py` converter and the versioned Markdown and PDF manuals. |
 
 ### Build requirements
 
 You can build JChemDraft with the following tools and libraries.
 
-- **Compiler and build tools.** A C++20 compiler (GCC ≥ 12, Clang ≥ 15 or MSVC 2022), CMake ≥ 3.22, Ninja or Make, and `pkg-config`. Python ≥ 3.9 is optional for building the application and is used by the packaging and documentation scripts.
+- **Compiler and build tools.** A C++20 compiler (GCC ≥ 12, Clang ≥ 15 or MSVC 2022), CMake ≥ 3.22, and Ninja or Make. Python ≥ 3.9 is optional for building the application and is used by the packaging, resource generation and documentation scripts.
 - **Qt 6 (6.5 or later recommended).** Install Core, Gui, Widgets, Svg, PrintSupport and Test, plus Qt6ShaderTools for the `qsb` shader baker.
 - **Graphics and compression.** Vulkan Headers, the Vulkan Loader and zlib. On macOS, also install MoltenVK.
-- **Cheminformatics.** Open Babel ≥ 3.1, including the development headers, the `openbabel-3` library and runtime force-field data.
+- **Cheminformatics (optional runtime CLI).** External Open Babel (`obabel`) ≥ 3.1 on `PATH` (or set `JCHEMDRAFT_OBABEL_BIN`). Building JChemDraft does not require Open Babel development headers or `libopenbabel` linkage; however, `obabel` is required at runtime for SMILES/InChI conversion, 2D/3D coordinate layout and the full 13-suite regression test.
 
 The commands below install the build dependencies on common platforms. **We will no longer support development on Windows.**
 
@@ -569,16 +569,16 @@ The commands below install the build dependencies on common platforms. **We will
 
 ```bash
 sudo apt update
-sudo apt install build-essential cmake ninja-build pkg-config zlib1g-dev \
-    libvulkan-dev qt6-base-dev qt6-svg-dev qt6-shader-baker libopenbabel-dev openbabel
+sudo apt install build-essential cmake ninja-build zlib1g-dev \
+    libvulkan-dev qt6-base-dev qt6-svg-dev qt6-shader-baker openbabel
 ```
 
 - **Fedora 40 or later**
 
 ```bash
-sudo dnf install gcc-c++ cmake ninja-build pkgconf-pkg-config zlib-devel \
+sudo dnf install gcc-c++ cmake ninja-build zlib-devel \
     vulkan-loader-devel vulkan-headers qt6-qtbase-devel qt6-qtsvg-devel \
-    qt6-qtshadertools openbabel-devel openbabel
+    qt6-qtshadertools openbabel
 ```
 
 - **macOS (Apple Silicon).** Use Homebrew for the build tools. Use conda-forge for Qt 6, Open Babel, MoltenVK and the Vulkan Loader. These libraries target older macOS versions so the packaged application runs on macOS 14 and later. Homebrew also offers Qt, but its builds run only on newer versions of macOS. For compatibility, the commands below use conda-forge for Qt.
@@ -646,6 +646,6 @@ Run the following commands from the repository root. When updating the manuals, 
 | `python3 docs/manual/tex2md.py` | Updates the Chinese and English Markdown manuals from the TeX masters for the current project version. |
 | `python3 docs/manual/tex2md.py --pdf` | Updates both Markdown manuals and uses XeLaTeX to compile both PDFs from the same masters. |
 
-## Acknowledgements
+## Acknowledgements and AI Assistance Disclosure
 
-Jimmy Chen conceived the project, designed the architecture, and debugged and reviewed the implementation. Gemini, Claude and GPT agents generated the code. We thank Ning Gao from our lab for testing and Rongchen Liu for financial support. Thank you for using JChemDraft. If it helps your research, please cite it. For questions, contact Jimmy at `jimmy@hajimmy.top`.
+Jimmy Chen conceived JChemDraft, designed its architecture, authored the Chinese and English user manuals, and directed, debugged, and verified the implementation. AI coding tools (Gemini, Claude, and GPT) were used under the author's direction to assist with code generation; all features were reviewed manually and verified through the automated regression suite. We thank Ning Gao from our lab for testing and Rongchen Liu for financial support. Thank you for using JChemDraft. If it helps your research, please cite it using `CITATION.cff`. For questions, contact Jimmy Chen at `jimmy@hajimmy.top`.

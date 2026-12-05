@@ -4,7 +4,7 @@
 
 Version: 0.7.0
 
-BY Jimmy · Gemini · Claude · GPT
+By Jimmy Chen
 
 适用于 Windows x86_64、MacOS Apple Silicon、Linux x86_64
 
@@ -12,11 +12,11 @@ BY Jimmy · Gemini · Claude · GPT
 
 Just for Chemical Draft.
 
-Copyright © 2026 Jimmy | Website: www.hajimmy.top
+Copyright © 2026 Jimmy Chen | License: GNU GPL-3.0-or-later | Website: www.hajimmy.top
 
 ## 简介
 
-JChemDraft 是一款开源免费的、面向化学从业者或化学教学的结构式绘图软件，目标是在让用户能够在各种平台上使用上灵活且强大的化学二维结构绘图工具。并相较于传统的绘图软件，JChemDraft 在渲染性能上更进一步：C++ 编写，界面基于 Qt 6，支持 Vulkan 显卡加速，化学信息处理则基于 OpenBabel 3。
+JChemDraft 是一款开源免费（GNU GPL-3.0-or-later）、面向化学从业者或化学教学的结构式绘图软件，目标是让用户能够在主流桌面平台上使用灵活且强大的二维化学结构绘图工具。相较于传统绘图软件，JChemDraft 在渲染性能上更进一步：基于现代 C++20 编写，界面采用 Qt 6，支持 Vulkan 显卡加速；SMILES/InChI 格式转换与 2D/3D 构象排布则通过进程隔离调用外部独立 Open Babel（`obabel`）命令行工具完成。
 
 具备的主要功能有：
 
@@ -395,7 +395,7 @@ JChemDraft 的窗口由六部分组成：
 | 结构转 IUPAC 系统命名（`Ctrl+N`） | 右侧面板 / 结构菜单 / 右键菜单 | 选中化合物按 `Ctrl+N`，自动在结构正下方水平居中生成带规范斜体的 IUPAC 系统命名文本框 |
 | 名称 / SMILES 转结构 | 右侧面板“名称 / SMILES 转结构” | 输入 SMILES、系统 IUPAC 英文名或常见化合物/试剂名直接生成二维结构（含立体构型） |
 | 二维分子模板库 | 右侧面板“模板库 (25 类 · 372 结构)” | 内置 25 类共 372 个标准结构（氨基酸、糖、核苷酸、生物碱、甾体、萜类、富勒烯等），可点选接枝原子或并环键后一键盖章，亦支持加载本地 `.cdt` 文件 |
-| 期刊排版预设 | 结构与高阶化学 → 加载期刊排版预设 | 内置 ACS、Nature、Science、RSC、Wiley、Cell 等 14 套期刊排版预设，亦支持导入本地 `.cds` 样式文件 |
+| 期刊排版预设 | 结构与高阶化学 → 加载期刊排版预设 | 内置 ACS 1996、Nature、Science of Synthesis、RSC、Wiley、SYNTHESIS/SYNLETT 等 14 套期刊排版预设，亦支持导入本地 `.cds` 样式文件 |
 
 ### 双向 IUPAC 命名
 
@@ -554,17 +554,17 @@ macOS 版的全部功能与快捷键都和上表一致，只是修饰键的略�
 | `shaders/` | Vulkan 顶点与片段着色器源码（构建时由 `qsb` 自动编译嵌入） |
 | `resources/` | 应用图标、内嵌全字库字体、25 类分子模板库、14 套期刊预设与离线 IUPAC 词库 |
 | `packaging/` | Linux / Windows / macOS 自动化打包脚本与安装器模板（`build_macos_native.py` 为 macOS 原生构建与 dmg 打包） |
-| `tools/` | IUPAC 词库编译工具；`tools/macos/` 为 macOS 原生构建与诊断脚本 |
+| `tools/` | 开源 IUPAC 词库编译工具（`compile_iupac_lexicon.py`）与模板/样式生成器（`build_open_templates.py`）；`tools/macos/` 为 macOS 原生构建与诊断脚本 |
 | `docs/manual/` | 中英文手册的 TeX 正本、`tex2md.py` 转换脚本及生成的 Markdown 和 PDF 文件 |
 
 ### 编译环境与依赖项
 
 从源码构建本软件需要以下基础工具与开发库：
 
-- **编译器与构建工具**：支持 C++20 的编译器（GCC ≥ 12、Clang ≥ 15 或 MSVC 2022）、CMake ≥ 3.22、Ninja 或 Make、`pkg-config`、Python ≥ 3.9（可选，用于运行打包与文档脚本）。
+- **编译器与构建工具**：支持 C++20 的编译器（GCC ≥ 12、Clang ≥ 15 或 MSVC 2022）、CMake ≥ 3.22、Ninja 或 Make、Python ≥ 3.9（可选，用于运行打包、资源生成与文档脚本）。
 - **Qt 6（建议 ≥ 6.5）**：需包含 `Core`、`Gui`、`Widgets`、`Svg`、`PrintSupport`、`Test` 组件，以及提供 `qsb` 着色器编译工具的 `Qt6ShaderTools`。
 - **图形与基础压缩库**：Vulkan Headers、Vulkan Loader（macOS 平台需额外安装 `MoltenVK`）及 `zlib`。
-- **化学信息学库**：OpenBabel ≥ 3.1（开发头文件、`openbabel-3` 库文件及运行时力场数据）。
+- **化学信息学工具（可选运行时 CLI）**：外部 Open Babel（`obabel`）≥ 3.1 命令行工具（加入 `PATH` 或设置 `JCHEMDRAFT_OBABEL_BIN`）。编译 JChemDraft 无需 Open Babel 开发头文件，也不链接 `libopenbabel`；运行 SMILES/InChI 转换、2D/3D 构象排布及完整 13 组回归测试时需要 `obabel`。
 
 常见系统的一键安装编译依赖参考（**我们后续将不支持 Windows 开发**）：
 
@@ -572,16 +572,16 @@ macOS 版的全部功能与快捷键都和上表一致，只是修饰键的略�
 
 ```bash
 sudo apt update
-sudo apt install build-essential cmake ninja-build pkg-config zlib1g-dev \
-    libvulkan-dev qt6-base-dev qt6-svg-dev qt6-shader-baker libopenbabel-dev openbabel
+sudo apt install build-essential cmake ninja-build zlib1g-dev \
+    libvulkan-dev qt6-base-dev qt6-svg-dev qt6-shader-baker openbabel
 ```
 
 - **Fedora 40+**：
 
 ```bash
-sudo dnf install gcc-c++ cmake ninja-build pkgconf-pkg-config zlib-devel \
+sudo dnf install gcc-c++ cmake ninja-build zlib-devel \
     vulkan-loader-devel vulkan-headers qt6-qtbase-devel qt6-qtsvg-devel \
-    qt6-qtshadertools openbabel-devel openbabel
+    qt6-qtshadertools openbabel
 ```
 
 - **macOS（Apple Silicon）**：Homebrew 只提供构建工具；Qt 6、OpenBabel、MoltenVK 与 Vulkan Loader 来自 conda-forge（它们面向较老的 macOS 版本编译，打包出的程序可在 macOS 14 及以后运行。事实上，Homebrew 也可安装 Qt，但其只能在较新的系统上运行，考虑到兼容问题，此处命令便不提供了）：
@@ -649,6 +649,6 @@ cp build/jchemdraft ~/Apps/JChemDraft-dev/
 | `python3 docs/manual/tex2md.py` | 从当前项目版本的两份 TeX 正本生成中英文 Markdown 手册 |
 | `python3 docs/manual/tex2md.py --pdf` | 更新两份 Markdown，并用 XeLaTeX 从各自的正本编译中英文 PDF |
 
-## 致谢
+## 致谢与 AI 辅助开发声明
 
-本项目由 Jimmy Chen 进行构思、架构设计、调试与审查，代码由 Gemini、Claude、GPT 等 agent 生成。还感谢实验室的 Ning Gao 师兄参与了测试，Rongchen Liu 提供了资金支持。感谢各位用户的使用，如果这项目对您的科研有帮助，正确引用是最大的支持！如有问题，请联系我的 E-mail:  `jimmy@hajimmy.top`
+本项目由 Jimmy Chen 独立构思、设计架构、撰写中英文用户手册，并主导全部调试、审查与验证；软件代码实现阶段在作者指导下借助了 Gemini、Claude、GPT 等 AI 编程工具辅助生成，所有功能均经人工复核与自动化回归测试验证。同时感谢实验室的 Ning Gao 师兄参与测试，感谢 Rongchen Liu 提供资金支持。感谢各位用户的使用，如果本项目对您的科研或教学有帮助，欢迎依据 `CITATION.cff` 规范引用！如有问题，请联系：`jimmy@hajimmy.top`。

@@ -1,6 +1,6 @@
 # JChemDraft
 
-**Native Cross-Platform C++20 and Fully Instanced Vulkan SDF Editor for 2D Chemical Structures, Stereochemical Conformations, and Reaction Mechanisms**
+**Native Cross-Platform C++20 and Fully Instanced Vulkan SDF Editor for drawing 2D Chemical Structures, Stereochemical Conformations, and Reaction Mechanisms**
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24877397.svg)](https://doi.org/10.5281/zenodo.24877397)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-blue.svg)](LICENSE)

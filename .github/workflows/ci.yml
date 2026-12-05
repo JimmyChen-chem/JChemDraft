@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Jimmy Chen
+# SPDX-License-Identifier: GPL-3.0-or-later
 name: Build and Verify JChemDraft
 
 on:
@@ -49,14 +51,17 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: ctest --test-dir build --output-on-failure -V
 
-      - name: Verify headless CLI export (without obabel) and unknown-extension rejection
-        env:
-          QT_QPA_PLATFORM: offscreen
-          JCHEMDRAFT_OBABEL_BIN: /nonexistent/obabel
+      - name: Verify headless CLI export (truly without obabel) and unknown-extension rejection
         run: |
-          build/jchemdraft docs/manual/structure.cdxml --export /tmp/ci_smoke.svg
-          test -s /tmp/ci_smoke.svg
-          if build/jchemdraft docs/manual/structure.cdxml --export /tmp/ci_bad.eps; then
+          app="$PWD/build/jchemdraft"
+          sample="$PWD/docs/manual/structure.cdxml"
+          for ext in svg pdf png jpg; do
+            env -i HOME="$HOME" QT_QPA_PLATFORM=offscreen PATH="" \
+              "$app" "$sample" --export "/tmp/ci_smoke.$ext"
+            test -s "/tmp/ci_smoke.$ext"
+          done
+          if env -i HOME="$HOME" QT_QPA_PLATFORM=offscreen PATH="" \
+               "$app" "$sample" --export /tmp/ci_bad.eps; then
             echo "ERROR: unsupported --export extension .eps should fail!"
             exit 1
           fi

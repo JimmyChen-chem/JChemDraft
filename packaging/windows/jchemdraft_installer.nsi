@@ -1,4 +1,6 @@
-; JChemDraft Windows (x86_64) installer — built by packaging/package_windows.py
+; SPDX-FileCopyrightText: 2026 Jimmy Chen
+; SPDX-License-Identifier: GPL-3.0-or-later
+; JChemDraft Windows (x86_64) installer — built by packaging/build_windows.py
 ; Required defines: STAGE_DIR, ICON_FILE, OUT_FILE, APP_VERSION
 Unicode True
 SetCompressor /SOLID lzma

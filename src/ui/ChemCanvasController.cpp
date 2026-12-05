@@ -1987,10 +1987,10 @@ void ChemCanvasController::copySelectionAs(ClipboardCopyFormat fmt) {
             QByteArray svgBytes = IoChemBridge::renderToSvgBytes(sub, style_, bounds, autoSub, /*physicalScale=*/2.4f);
             std::string cdxmlStr = IoChemBridge::writeCdxmlString(sub, style_, pages_);
             // Ultra-4K (4200+ px minimum long edge!) 100% Transparent PNG + Pure W3C SVG 1.1 + CDXML!
-            // NOTE: Do NOT call `setImageData(ultraPng)` or set `text/plain` here:
-            //   - `setImageData()` makes Qt synthesize opaque CF_DIB / image/bmp / image/jpeg where
-            //     premultiplied alpha=0 pixels become solid BLACK when pasted into PowerPoint / WPS / Impress!
-            //   - Explicit `image/svg+xml` + `image/png` (plus `"PNG"` on Windows) preserve transparency cleanly.
+            // NOTE: On Windows/Linux, do NOT call `setImageData(ultraPng)` here: Qt synthesizes opaque
+            // CF_DIB / image/bmp / image/jpeg where premultiplied alpha=0 pixels turn solid BLACK in
+            // PowerPoint / WPS / LibreOffice. On macOS, Cocoa `public.tiff` from `setImageData()`
+            // preserves alpha natively and avoids Qt 6's private-UTI mapping for raw `image/png`.
             QImage ultraPng = IoChemBridge::renderToHiDpiImage(sub, style_, bounds, 1600, /*transparentBackground=*/true, autoSub, /*minLongEdgePx=*/4200);
             QByteArray pngBytes = writePngBytes(ultraPng, "PNG");
             mime->setData("image/svg+xml", svgBytes);
@@ -1998,6 +1998,9 @@ void ChemCanvasController::copySelectionAs(ClipboardCopyFormat fmt) {
             mime->setData("image/png", pngBytes);
 #ifdef Q_OS_WIN
             mime->setData("PNG", pngBytes);
+#endif
+#ifdef Q_OS_MACOS
+            mime->setImageData(ultraPng);
 #endif
             mime->setData("chemical/x-cdxml", QByteArray::fromStdString(cdxmlStr));
             QApplication::clipboard()->setMimeData(mime);
@@ -2018,6 +2021,9 @@ void ChemCanvasController::copySelectionAs(ClipboardCopyFormat fmt) {
             mime->setData("image/png", pngBytes);
 #ifdef Q_OS_WIN
             mime->setData("PNG", pngBytes);
+#endif
+#ifdef Q_OS_MACOS
+            mime->setImageData(img);
 #endif
             QApplication::clipboard()->setMimeData(mime);
             emit statusMessageRequested(i18n::tr(language_, "已复制为 4K 超清全透明底 PNG"));

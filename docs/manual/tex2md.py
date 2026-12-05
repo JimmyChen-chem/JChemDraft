@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Jimmy Chen
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Export the current Chinese and English TeX manuals to Markdown. Add --pdf to typeset both with XeLaTeX."""
 import argparse
 import re

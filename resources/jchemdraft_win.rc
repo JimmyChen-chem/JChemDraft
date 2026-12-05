@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Jimmy Chen
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <winver.h>
 
 IDI_ICON1 ICON "icons/jchemdraft.ico"

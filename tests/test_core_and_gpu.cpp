@@ -1040,7 +1040,11 @@ int main(int argc, char* argv[]) {
             const QMimeData* md = QApplication::clipboard()->mimeData();
             XDC_CHECK(md != nullptr);
             XDC_CHECK(md->hasFormat("image/svg+xml") && md->hasFormat("image/png") && md->hasFormat("chemical/x-cdxml"));
+#ifdef Q_OS_MACOS
+            XDC_CHECK(md->hasImage()); // macOS Cocoa public.tiff preserves alpha natively
+#else
             XDC_CHECK(!md->hasImage()); // Must NOT publish opaque CF_DIB/image/bmp that causes black backgrounds in PPT/WPS!
+#endif
             QImage decodedPng;
             XDC_CHECK(decodedPng.loadFromData(md->data("image/png"), "PNG"));
             XDC_CHECK(decodedPng.hasAlphaChannel() && qAlpha(decodedPng.pixel(0, 0)) == 0);
@@ -1048,7 +1052,11 @@ int main(int argc, char* argv[]) {
         tlcCtrl.copySelectionAs(ClipboardCopyFormat::PngTransparent1200Dpi);
         {
             const QMimeData* md = QApplication::clipboard()->mimeData();
+#ifdef Q_OS_MACOS
+            XDC_CHECK(md != nullptr && md->hasFormat("image/png") && md->hasImage());
+#else
             XDC_CHECK(md != nullptr && md->hasFormat("image/png") && !md->hasImage());
+#endif
         }
         tlcCtrl.copySelectionAs(ClipboardCopyFormat::CdxmlSource);
         XDC_CHECK(tlcCtrl.pasteFromClipboard());

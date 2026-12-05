@@ -21,7 +21,7 @@ To comply with GPLv3 §6(d), LGPLv3 §4, and GPLv2 §3 **at the same network dis
 - **Replacing Qt 6 shared libraries (LGPL-3.0-only):**
   - **Linux:** Replace `libQt6*.so*` in `<extract_dir>/lib/` and plugins in `<extract_dir>/plugins/` with ABI-compatible Qt 6 builds, or remove them to resolve against system Qt 6.
   - **Windows:** Replace `Qt6*.dll` in the installation folder and `platforms/*.dll` with ABI-compatible MinGW-w64 Qt 6 builds.
-  - **macOS:** Replace `Qt*.dylib` in `JChemDraft.app/Contents/Frameworks/` and re-seal the bundle ad-hoc with:
+  - **macOS:** Replace `libQt6*.dylib` in `JChemDraft.app/Contents/Frameworks/` and re-seal the bundle ad-hoc with:
     ```bash
     codesign --force --deep --sign - --timestamp=none /Applications/JChemDraft.app
     ```

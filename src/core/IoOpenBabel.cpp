@@ -2059,10 +2059,17 @@ bool IoChemBridge::runObabelCli(const std::vector<std::string>& args,
         if (!dataDir.isEmpty()) env.insert(QStringLiteral("BABEL_DATADIR"), dataDir);
     }
 #if defined(__linux__)
-    QString obLibDir = firstExistingDir({binDir + QStringLiteral("/lib"), appDir + QStringLiteral("/lib")});
-    if (!obLibDir.isEmpty()) {
+    QStringList obLibDirs;
+    for (const QString& cand : {binDir + QStringLiteral("/lib"), appDir + QStringLiteral("/lib")}) {
+        if (QFileInfo(cand).isDir()) {
+            const QString clean = QDir::cleanPath(cand);
+            if (!obLibDirs.contains(clean)) obLibDirs.push_back(clean);
+        }
+    }
+    if (!obLibDirs.isEmpty()) {
         QString cur = env.value(QStringLiteral("LD_LIBRARY_PATH"));
-        env.insert(QStringLiteral("LD_LIBRARY_PATH"), cur.isEmpty() ? obLibDir : (obLibDir + QLatin1Char(':') + cur));
+        QString joined = obLibDirs.join(QLatin1Char(':'));
+        env.insert(QStringLiteral("LD_LIBRARY_PATH"), cur.isEmpty() ? joined : (joined + QLatin1Char(':') + cur));
     }
 #endif
     proc.setProcessEnvironment(env);
@@ -2433,7 +2440,11 @@ bool IoChemBridge::loadMolfile(ChemGraph& graph, const std::string& path, Vec2 t
         while (std::getline(scan, ln)) {
             if (!ln.empty() && ln.back() == '\r') ln.pop_back();
             if (!sawDelim) {
-                if (ln.rfind("> <", 0) == 0 || ln.rfind(">  <", 0) == 0) hasSdProps = true;
+                if (!ln.empty() && ln[0] == '>') {
+                    size_t pos = 1;
+                    while (pos < ln.size() && (ln[pos] == ' ' || ln[pos] == '\t')) ++pos;
+                    if (pos > 1 && pos < ln.size() && ln[pos] == '<') hasSdProps = true;
+                }
                 if (ln == "$$$$") sawDelim = true;
             } else if (!trimMolField(ln).empty()) {
                 hasExtraRecord = true;

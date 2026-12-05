@@ -12,7 +12,7 @@ By Jimmy Chen
 
 Just for Chemical Draft.
 
-Copyright © 2026 Jimmy Chen | License: GNU GPL-3.0-or-later | Website: www.hajimmy.top
+Copyright © 2026 Jimmy Chen | License: GNU GPL-3.0-or-later | Website: www.hajimmy.top/jchemdraft
 
 ## 简介
 

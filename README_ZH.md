@@ -80,4 +80,4 @@ python3 tools/compile_iupac_lexicon.py --opsin-jar /path/to/opsin-core-2.9.0.jar
 
 - **开源协议**：**GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**，完整正文见 [`LICENSE`](LICENSE)，第三方完整许可正文见 [`LICENSES/`](LICENSES/)，组件与独立 `obabel` 边界说明见 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)，二进制发版对应源码政策见 [`SOURCE-AVAILABILITY.md`](SOURCE-AVAILABILITY.md)。
 - **贡献与安全报告**：见 [`CONTRIBUTING.md`](CONTRIBUTING.md) 与 [`SECURITY.md`](SECURITY.md)。
-- **作者**：**Jimmy Chen**（个人博客：[https://www.hajimmy.top/](https://www.hajimmy.top/)），永久软件归档 DOI：[10.5281/zenodo.24877397](https://doi.org/10.5281/zenodo.24877397)，引用元数据见 [`CITATION.cff`](CITATION.cff)。
+- **作者**：**Jimmy Chen**（项目介绍页：[www.hajimmy.top/jchemdraft](https://www.hajimmy.top/jchemdraft)），永久软件归档 DOI：[10.5281/zenodo.24877397](https://doi.org/10.5281/zenodo.24877397)，引用元数据见 [`CITATION.cff`](CITATION.cff)。

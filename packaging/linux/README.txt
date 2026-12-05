@@ -1,5 +1,5 @@
 JChemDraft @VERSION@ — Linux x86_64
-Author: Jimmy Chen (https://www.hajimmy.top/)
+Author: Jimmy Chen (https://www.hajimmy.top/jchemdraft)
 License: GNU GPL-3.0-or-later (see LICENSE, LICENSES/, THIRD_PARTY_LICENSES.md, SOURCE-AVAILABILITY.md)
 ======================================================================================================
 

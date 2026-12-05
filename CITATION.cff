@@ -8,7 +8,7 @@ authors:
     alias: "Jimmy Chen"
     orcid: "https://orcid.org/0009-0002-7988-7523"
     email: "jimmy@hajimmy.top"
-    website: "https://www.hajimmy.top/"
+    website: "https://www.hajimmy.top/jchemdraft"
 version: "0.7.0"
 doi: "10.5281/zenodo.24877398"
 identifiers:
@@ -21,7 +21,7 @@ identifiers:
 date-released: "2026-12-06"
 license: GPL-3.0-or-later
 repository-code: "https://github.com/JimmyChen-chem/JChemDraft"
-url: "https://www.hajimmy.top/"
+url: "https://www.hajimmy.top/jchemdraft"
 keywords:
   - cheminformatics
   - chemical structure editor

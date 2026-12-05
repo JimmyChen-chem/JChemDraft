@@ -12,7 +12,7 @@ For Windows x86_64, macOS on Apple Silicon, and Linux x86_64
 
 Just for Chemical Draft.
 
-Copyright © 2026 Jimmy Chen | License: GNU GPL-3.0-or-later | Website: www.hajimmy.top
+Copyright © 2026 Jimmy Chen | License: GNU GPL-3.0-or-later | Website: www.hajimmy.top/jchemdraft
 
 ## Introduction
 

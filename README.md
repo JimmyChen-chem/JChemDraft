@@ -2,6 +2,7 @@
 
 **Native Cross-Platform C++20 and Fully Instanced Vulkan SDF Editor for 2D Chemical Structures, Stereochemical Conformations, and Reaction Mechanisms**
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24877397.svg)](https://doi.org/10.5281/zenodo.24877397)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-blue.svg)](LICENSE)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20macOS%20arm64%20%7C%20Windows%20x64-brightgreen.svg)](#building-from-source-and-running-tests)
@@ -79,4 +80,4 @@ python3 tools/compile_iupac_lexicon.py --opsin-jar /path/to/opsin-core-2.9.0.jar
 
 - **License:** **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**. Full license text is provided in [`LICENSE`](LICENSE); verbatim third-party license texts reside in [`LICENSES/`](LICENSES/); component attributions and the process-isolated `obabel` boundary are documented in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md); binary-release corresponding-source procedures are described in [`SOURCE-AVAILABILITY.md`](SOURCE-AVAILABILITY.md).
 - **Contributing & Security:** See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md).
-- **Author:** **Jimmy Chen** (Personal Website: [https://www.hajimmy.top/](https://www.hajimmy.top/)); machine-readable citation metadata is provided in [`CITATION.cff`](CITATION.cff).
+- **Author:** **Jimmy Chen** (Personal Website: [https://www.hajimmy.top/](https://www.hajimmy.top/)); archival DOI: [10.5281/zenodo.24877397](https://doi.org/10.5281/zenodo.24877397); machine-readable citation metadata is provided in [`CITATION.cff`](CITATION.cff).

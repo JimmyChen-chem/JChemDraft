@@ -5,11 +5,13 @@ type: software
 authors:
   - family-names: "Chen"
     given-names: "Jimmy"
+    orcid: "https://orcid.org/0009-0002-7988-7523"
     email: "jimmy@hajimmy.top"
     website: "https://www.hajimmy.top/"
 version: "0.7.0"
 date-released: "2026-12-06"
 license: GPL-3.0-or-later
+repository-code: "https://github.com/JimmyChen-chem/JChemDraft"
 url: "https://www.hajimmy.top/"
 keywords:
   - cheminformatics

@@ -1,0 +1,12 @@
+<RCC>
+    <qresource prefix="/">
+        <file>icons/jchemdraft_256.png</file>
+        <file>templates/builtin_templates_and_styles.jctz</file>
+        <file>iupac/builtin_iupac_lexicon.jclz</file>
+        <file compress="9" compress-algo="zlib">fonts/DejaVuSans.ttf</file>
+        <file compress="9" compress-algo="zlib">fonts/DejaVuSans-Bold.ttf</file>
+        <file compress="9" compress-algo="zlib">fonts/DejaVuSans-Oblique.ttf</file>
+        <file compress="9" compress-algo="zlib">fonts/DejaVuSans-BoldOblique.ttf</file>
+        <file compress="9" compress-algo="zlib">fonts/DroidSansFallbackFull.ttf</file>
+    </qresource>
+</RCC>

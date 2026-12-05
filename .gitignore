@@ -1,0 +1,40 @@
+# Build directories
+build/
+build-*/
+cmake-build-*/
+out/
+
+# Release artifacts (publish via GitHub Releases, not Git commits)
+dist/
+*.dmg
+*.tar.gz
+*.zip
+*.exe
+*.AppImage
+
+# Private signing keys & certificates (NEVER commit private keys!)
+packaging/certs/
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Local reference archives, macOS diagnostic logs & temporary files
+docs/chemdoodle_ref/
+tools/macos/logs/
+*.tmp
+*.bak
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# Python caches
+__pycache__/
+*.py[cod]
+
+# IDE / Editor settings
+.vscode/
+.idea/
+.cache/
+compile_commands.json

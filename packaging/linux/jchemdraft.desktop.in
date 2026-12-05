@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=JChemDraft
+GenericName=Chemical Structure Editor
+GenericName[zh_CN]=化学结构绘图
+Comment=Draw publication-quality chemical structures, reactions and mechanisms
+Comment[zh_CN]=绘制出版级化学结构、反应式与反应机理
+Exec=@EXEC@ %F
+TryExec=@EXEC@
+Icon=jchemdraft
+Terminal=false
+StartupNotify=true
+StartupWMClass=jchemdraft
+Categories=Science;Chemistry;
+Keywords=chemistry;molecule;structure;cdxml;mol;化学;分子;结构式;
+MimeType=chemical/x-cdxml;chemical/x-mdl-molfile;chemical/x-mdl-sdfile;

@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Jimmy Chen
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Build JChemDraft for Linux x86_64 and package a portable, self-contained tarball.
+
+    python3 packaging/build_linux.py
+
+Output: dist/JChemDraft-<ver>-Linux-x86_64.tar.gz
+    JChemDraft/jchemdraft     <- double-click / run directly (RPATH $ORIGIN/lib)
+    JChemDraft/install.sh     <- app menu entry + chick icon + .cdxml/.mol/.sdf association
+Bundles Qt 6, OpenBabel, ICU, OpenSSL and libstdc++; relies on the system for glibc, GPU/Vulkan
+drivers, X11/Wayland, fontconfig/freetype and GTK (these must match the user's desktop).
+"""
+import glob
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+PROJECT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+BUILD = os.path.join(PROJECT, "build-linux-x86_64")
+STAGE_ROOT = os.path.join(BUILD, "stage")
+APPDIR = os.path.join(STAGE_ROOT, "JChemDraft")
+DIST = os.path.join(PROJECT, "dist")
+LINUX_PKG = os.path.join(PROJECT, "packaging", "linux")
+QT_PLUGIN_DIR = "/usr/lib64/qt6/plugins"
+OB_PLUGIN_DIR = "/usr/lib64/openbabel3"
+
+QT_PLUGINS = {
+    "platforms": ["libqxcb.so", "libqwayland.so", "libqoffscreen.so"],
+    "xcbglintegrations": ["libqxcb-egl-integration.so", "libqxcb-glx-integration.so"],
+    "wayland-shell-integration": ["libxdg-shell.so"],
+    "wayland-decoration-client": ["libadwaita.so", "libbradient.so"],
+    "wayland-graphics-integration-client": ["libqt-plugin-wayland-egl.so", "libshm-emulation-server.so"],
+    "platformthemes": ["libqxdgdesktopportal.so", "libqgtk3.so"],
+    "platforminputcontexts": ["libcomposeplatforminputcontextplugin.so", "libibusplatforminputcontextplugin.so",
+                              "libfcitx5platforminputcontextplugin.so"],
+    "imageformats": ["libqsvg.so", "libqjpeg.so", "libqico.so", "libqgif.so"],
+    "iconengines": ["libqsvgicon.so"],
+}
+
+ESSENTIAL_OB = [
+    "smilesformat.so", "mdlformat.so", "inchiformat.so", "pdbformat.so", "mol2format.so",
+    "xyzformat.so", "rxnformat.so", "chemdrawcdx.so", "cdxmlformat.so", "cmlformat.so",
+    "copyformat.so", "asciiformat.so", "svgformat.so", "wlnformat.so",
+    "plugin_ops.so", "plugin_forcefields.so", "plugin_charges.so",
+    "plugin_descriptors.so", "plugin_fingerprints.so",
+]
+
+# Libraries that MUST come from the user's system (ABI tied to kernel, GPU driver, display server,
+# font configuration or desktop theme). Everything else reachable from the binary is bundled.
+SYSTEM_LIB_PATTERNS = [
+    r"ld-linux.*", r"libc\.so.*", r"libm\.so.*", r"libdl\.so.*", r"libpthread\.so.*", r"librt\.so.*",
+    r"libresolv\.so.*", r"libutil\.so.*", r"libgcc_s\.so.*",
+    r"libGL.*", r"libEGL.*", r"libOpenGL.*", r"libGLX.*", r"libGLdispatch.*", r"libgbm.*", r"libdrm.*",
+    r"libvulkan\.so.*",
+    r"libX.*", r"libxcb.*", r"libxkbcommon.*", r"libwayland.*", r"libSM\.so.*", r"libICE\.so.*",
+    r"libfontconfig.*", r"libfreetype.*", r"libharfbuzz.*", r"libgraphite2.*", r"libexpat.*",
+    r"libdbus-1.*", r"libsystemd.*", r"libudev.*",
+    r"libglib-2.*", r"libgobject-2.*", r"libgio-2.*", r"libgmodule-2.*", r"libgthread-2.*",
+    r"libgtk-3.*", r"libgdk-3.*", r"libgdk_pixbuf.*", r"libpango.*", r"libcairo.*", r"libatk.*",
+    r"libatspi.*", r"libepoxy.*", r"libfribidi.*", r"libthai.*", r"libdatrie.*", r"libpixman.*",
+    r"libasound.*", r"libpulse.*", r"libffi.*", r"libmount.*", r"libblkid.*", r"libuuid.*",
+    r"libselinux.*", r"libpcre2-8.*", r"libcap.*", r"libgcrypt.*", r"libgpg-error.*", r"liblzma.*",
+    r"libibus-1.*", r"libFcitx5.*", r"libdecor.*", r"libcloudproviders.*", r"libtinysparql.*",
+    r"libsqlite3.*", r"libjpeg.*", r"libtiff.*", r"libwebp.*", r"libsharpyuv.*", r"libjbig.*",
+    r"libLerc.*", r"libdeflate.*", r"libz\.so.*",
+    r"libglycin.*", r"libjson-glib.*", r"libseccomp.*", r"librsvg.*", r"libxml2\.so\.2.*",
+]
+
+
+def run(cmd, **kw):
+    print("+", " ".join(cmd), flush=True)
+    subprocess.run(cmd, check=True, **kw)
+
+
+def project_version():
+    m = re.search(r"project\(\s*jchemdraft\s+VERSION\s+([0-9.]+)", open(os.path.join(PROJECT, "CMakeLists.txt")).read())
+    return m.group(1) if m else "0.0.0"
+
+
+def configure_and_build():
+    run(["cmake", "-S", PROJECT, "-B", BUILD,
+         "-DCMAKE_BUILD_TYPE=Release",
+         "-DJCHEMDRAFT_BUILD_TESTS=OFF",
+         "-DCMAKE_BUILD_RPATH=$ORIGIN/lib",
+         "-DCMAKE_EXE_LINKER_FLAGS=-Wl,--disable-new-dtags"])  # DT_RPATH also covers transitive deps
+    run(["cmake", "--build", BUILD, "-j", str(os.cpu_count() or 8)])
+
+
+def is_system_lib(name):
+    return any(re.fullmatch(p, name) for p in SYSTEM_LIB_PATTERNS)
+
+
+def ldd(path):
+    out = subprocess.run(["ldd", path], capture_output=True, text=True).stdout
+    deps = []
+    for line in out.splitlines():
+        m = re.match(r"\s*(\S+)\s+=>\s+(/\S+)", line)
+        if m:
+            deps.append((m.group(1), m.group(2)))
+        elif "not found" in line:
+            sys.exit(f"Unresolved dependency of {path}: {line.strip()}")
+    return deps
+
+
+def glibc_requirement(paths):
+    best = (0, 0)
+    for p in paths:
+        out = subprocess.run(["objdump", "-T", p], capture_output=True, text=True).stdout
+        for maj, mnr in re.findall(r"GLIBC_(\d+)\.(\d+)", out):
+            best = max(best, (int(maj), int(mnr)))
+    return f"{best[0]}.{best[1]}"
+
+
+def make_icons():
+    from PIL import Image  # system python3-pillow
+    src = Image.open(os.path.join(PROJECT, "resources", "icons", "jchemdraft_1024.png")).convert("RGBA")
+    for s in (16, 22, 24, 32, 48, 64, 128, 256, 512):
+        d = os.path.join(APPDIR, "icons", "hicolor", f"{s}x{s}", "apps")
+        os.makedirs(d, exist_ok=True)
+        src.resize((s, s), Image.LANCZOS).save(os.path.join(d, "jchemdraft.png"))
+    shutil.copy2(os.path.join(PROJECT, "resources", "icons", "jchemdraft_256.png"),
+                 os.path.join(APPDIR, "jchemdraft.png"))
+
+
+def stage(version):
+    shutil.rmtree(STAGE_ROOT, ignore_errors=True)
+    lib_dir = os.path.join(APPDIR, "lib")
+    os.makedirs(lib_dir)
+
+    exe = os.path.join(APPDIR, "jchemdraft")
+    shutil.copy2(os.path.join(BUILD, "jchemdraft"), exe)
+    rpath = subprocess.run(["readelf", "-d", exe], capture_output=True, text=True).stdout
+    if "(RPATH)" not in rpath or "$ORIGIN/lib" not in rpath:
+        sys.exit("jchemdraft lacks DT_RPATH $ORIGIN/lib")
+    if any("openbabel" in name.lower() for name, _ in ldd(exe)):
+        sys.exit("jchemdraft must remain process-isolated from libopenbabel")
+
+    roots = [exe]
+    for sub, names in QT_PLUGINS.items():
+        d = os.path.join(APPDIR, "plugins", sub)
+        os.makedirs(d, exist_ok=True)
+        for n in names:
+            src = os.path.join(QT_PLUGIN_DIR, sub, n)
+            if os.path.isfile(src):
+                shutil.copy2(src, d)
+                roots.append(os.path.join(d, n))
+
+    bundled, queue = {}, list(roots)
+    while queue:
+        for name, path in ldd(queue.pop()):
+            if name in bundled or is_system_lib(name):
+                continue
+            dst = os.path.join(lib_dir, name)
+            shutil.copy2(os.path.realpath(path), dst)
+            bundled[name] = dst
+            queue.append(dst)
+
+    # Aggregate standalone external Open Babel CLI (`obabel`, GPL-2.0-only) in a separate tools dir
+    ob_bin = shutil.which("obabel")
+    if ob_bin and os.path.isdir(OB_PLUGIN_DIR):
+        ob_root = os.path.join(APPDIR, "tools", "openbabel")
+        ob_plug = os.path.join(ob_root, "plugins")
+        ob_lib = os.path.join(ob_root, "lib")
+        os.makedirs(ob_plug, exist_ok=True)
+        os.makedirs(ob_lib, exist_ok=True)
+        ob_exe = os.path.join(ob_root, "obabel")
+        shutil.copy2(os.path.realpath(ob_bin), ob_exe)
+        os.chmod(ob_exe, 0o755)
+        ob_roots = [ob_exe]
+        for n in ESSENTIAL_OB:
+            src = os.path.join(OB_PLUGIN_DIR, n)
+            if os.path.isfile(src):
+                shutil.copy2(src, ob_plug)
+                ob_roots.append(os.path.join(ob_plug, n))
+        ob_data = sorted(glob.glob("/usr/share/openbabel/*"))[-1]
+        shutil.copytree(ob_data, os.path.join(ob_root, "data"))
+        ob_bundled, ob_q = {}, list(ob_roots)
+        while ob_q:
+            for name, path in ldd(ob_q.pop()):
+                if name in ob_bundled or name in bundled or is_system_lib(name):
+                    continue
+                dst = os.path.join(ob_lib, name)
+                shutil.copy2(os.path.realpath(path), dst)
+                ob_bundled[name] = dst
+                ob_q.append(dst)
+
+    for lic in ("LICENSE", "THIRD_PARTY_LICENSES.md", "SOURCE-AVAILABILITY.md"):
+        src_lic = os.path.join(PROJECT, lic)
+        if os.path.isfile(src_lic):
+            shutil.copy2(src_lic, APPDIR)
+    lic_dir = os.path.join(PROJECT, "LICENSES")
+    if os.path.isdir(lic_dir):
+        shutil.copytree(lic_dir, os.path.join(APPDIR, "LICENSES"), dirs_exist_ok=True)
+
+    with open(os.path.join(APPDIR, "qt.conf"), "w") as f:
+        f.write("[Paths]\nPrefix = .\nPlugins = plugins\n")
+
+    make_icons()
+    share = os.path.join(APPDIR, "share")
+    os.makedirs(share)
+    for fn in ("jchemdraft.desktop.in", "jchemdraft-mime.xml"):
+        shutil.copy2(os.path.join(LINUX_PKG, fn), share)
+    for fn in ("install.sh", "uninstall.sh"):
+        shutil.copy2(os.path.join(LINUX_PKG, fn), APPDIR)
+        os.chmod(os.path.join(APPDIR, fn), 0o755)
+
+    glibc = glibc_requirement([exe] + list(bundled.values()))
+    readme = open(os.path.join(LINUX_PKG, "README.txt")).read().replace("@VERSION@", version)
+    readme = re.sub(r"glibc >= [0-9.]+", f"glibc >= {glibc}", readme)
+    open(os.path.join(APPDIR, "README.txt"), "w").write(readme)
+
+    # "Click to run" launcher inside the folder (GNOME/KDE run .desktop files; %k = this file's path)
+    launcher = open(os.path.join(LINUX_PKG, "jchemdraft.desktop.in")).read()
+    launcher = launcher.replace("TryExec=@EXEC@\n", "")
+    launcher = launcher.replace("Exec=@EXEC@ %F", r'Exec=sh -c "exec \\"\\$(dirname \\"\\$1\\")/jchemdraft\\" \\"\\$2\\"" sh %k %f')
+    path = os.path.join(APPDIR, "JChemDraft.desktop")
+    open(path, "w").write(launcher)
+    os.chmod(path, 0o755)
+
+    print(f"Staged {APPDIR}: {len(bundled)} bundled libraries, requires glibc >= {glibc}")
+
+
+def make_tarball(version):
+    os.makedirs(DIST, exist_ok=True)
+    out = os.path.join(DIST, f"JChemDraft-{version}-Linux-x86_64.tar.gz")
+    run(["tar", "--owner=0", "--group=0", "-czf", out, "-C", STAGE_ROOT, "JChemDraft"])
+    print(f"SUCCESS: {out} ({os.path.getsize(out) / 2**20:.1f} MiB)")
+
+
+if __name__ == "__main__":
+    ver = project_version()
+    configure_and_build()
+    stage(ver)
+    make_tarball(ver)

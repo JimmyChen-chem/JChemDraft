@@ -1,0 +1,805 @@
+\documentclass[UTF8,a4paper,11pt,fontset=fandol,scheme=plain]{ctexart}
+\usepackage[margin=2.3cm,headheight=14pt]{geometry}
+\usepackage{fontspec}
+\IfFontExistsTF{Liberation Sans}{\setmainfont{Liberation Sans}\setsansfont{Liberation Sans}}
+  {\setmainfont{Arial}\setsansfont{Arial}}
+\IfFontExistsTF{Adwaita Mono}{\setmonofont{Adwaita Mono}[Scale=0.88]}{\setmonofont{Menlo}[Scale=0.85]}
+\newfontfamily\keysym{DejaVuSans.ttf}[Path=../../resources/fonts/,Scale=0.95]
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx,float,caption}
+\usepackage[table]{xcolor}
+\usepackage{longtable,booktabs,array}
+\usepackage{fancyhdr}
+\usepackage{fvextra}
+\fvset{
+  fontsize=\small,frame=single,framerule=0.45pt,rulecolor=black!35,
+  backgroundcolor=black!6,backgroundcolorpadding=2.2mm,
+  xleftmargin=1.2mm,xrightmargin=1.2mm,
+  breaklines=true,breaksymbolleft={},breaksymbolright={}
+}
+\usepackage{xurl}
+\usepackage[colorlinks=true,linkcolor=accent,urlcolor=accent,bookmarksnumbered=true,
+            pdftitle={JChemDraft 0.7.0 User Manual},
+            pdfauthor={Jimmy},
+            pdfcreator={Jimmy}]{hyperref}
+
+\definecolor{accent}{HTML}{1D6FB8}
+\definecolor{tipbg}{HTML}{EEF5FC}
+\definecolor{headbg}{HTML}{E4EEF8}
+
+\ctexset{
+  section={format=\Large\bfseries\color{accent}\raggedright, beforeskip=1.6ex plus .4ex, afterskip=1ex},
+  subsection={format=\large\bfseries\color{accent!80!black}\raggedright},
+  subsubsection={format=\normalsize\bfseries\raggedright},
+}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.55ex plus 0.2ex}
+\setlength{\emergencystretch}{3em}
+\renewcommand{\arraystretch}{1.25}
+\captionsetup{font=small,labelfont=bf}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{gray}JChemDraft User Manual}
+\fancyhead[R]{\small\color{gray}\leftmark}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\newenvironment{tipbox}{%
+  \par\smallskip\noindent
+  \begin{tabular}{@{}!{\color{accent}\vrule width 2.2pt}>{\columncolor{tipbg}}p{\dimexpr\linewidth-14pt\relax}@{}}%
+}{%
+  \end{tabular}\par\smallskip
+}
+
+\renewcommand{\contentsname}{Contents}
+\begin{document}
+\begin{titlepage}\centering
+\vspace*{1.2cm}
+\includegraphics[width=3.4cm]{figures/jchemdraft_icon.png}\par\vspace{0.8cm}
+{\Huge\bfseries\color{accent} JChemDraft User Manual\par}\vspace{0.4cm}
+{\large Version: 0.7.0\par}\vspace{0.4cm}
+{\large By Jimmy · Gemini · Claude · GPT\par}\vspace{0.4cm}
+{\large For Windows x86\_64, macOS on Apple Silicon, and Linux x86\_64\par}\vspace{1.0cm}
+\includegraphics[width=\linewidth]{figures/main_window.png}\par\vspace{0.2cm}
+{\small\color{gray} Just for Chemical Draft.\par}
+\vfill{\small\color{gray} Copyright \textcopyright{} 2026 Jimmy | Website: www.hajimmy.top\par}
+\end{titlepage}
+\tableofcontents\newpage
+
+\section{Introduction}
+JChemDraft is a free, open-source application for drawing chemical structures, designed for practicing chemists and for teaching. It provides a flexible 2D drawing environment across platforms. Its C++ rendering engine and Qt 6 interface support Vulkan graphics acceleration. Open Babel 3 handles chemical data.
+
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{Publication styles.} Apply the built-in ACS 1996, Nature, Science, RSC or Wiley style to set bond lengths, line widths and type sizes in one step.
+\item \textbf{Copy and paste.} Copy high-resolution vector drawings directly into slides or manuscripts. See the Copy As section for additional export options.
+\item \textbf{Keyboard shortcuts.} Hover over an atom or bond to change an element, add a functional group, change a bond type or fuse a ring without switching tools.
+\item \textbf{Reactions and mechanisms.} Draw reaction arrows, curved electron-pushing arrows, single-electron fishhook arrows, retrosynthetic arrows and transition-state brackets. Add text for reaction conditions.
+\item \textbf{Stereochemistry.} Draw wedge bonds, chair conformations and Newman projections, assign \texttt{(R)/\allowbreak{}(S)} and \texttt{(E)/\allowbreak{}(Z)} descriptors automatically, and rotate a structure in 3D on the page.
+\item \textbf{Chemical calculations.} Calculate molecular formulas, exact masses and elemental composition, prepare stoichiometry tables and balance equations. Other tools include \textsuperscript{1}H NMR previews, TLC plates and mass-spectral fragmentation.
+\item \textbf{Multiple documents.} Open as many documents as needed. Each has its own window and undo history. Windows can be narrowed to about 560 × 420 pixels. Toolbars wrap and the right panel collapses for macOS Split View, Windows Snap or side-by-side work.
+\item \textbf{Language.} Under Settings, open Language and choose Follow system, Chinese or English. Follow system is the default. A system language other than Chinese or English uses the English interface.
+\item \textbf{File formats.} Read and write \texttt{.cdxml}, \texttt{.mol}, \texttt{.sdf} and SMILES. CDXML import preserves ChemDraw subscripts, superscripts, bold text, curved arrows, frames, abbreviated groups, bold ring double bonds, hollow retrosynthetic arrows, highlights, ring colors and shaded pen shapes. Export to SVG, multipage PDF, PNG or JPEG.
+\item \textbf{Graphics acceleration.} The GPU draws the vector graphics in one pass. Discrete GPUs use dedicated video memory. Apple Silicon uses zero-copy access to unified memory. If no suitable GPU is available, the application switches to its multicore software canvas.
+\end{itemize}
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.11\linewidth}>{\raggedright\arraybackslash}p{0.485\linewidth}>{\raggedright\arraybackslash}p{0.345\linewidth}@{}}
+\toprule
+\rowcolor{headbg}\textbf{Platform} & \textbf{Package} & \textbf{Minimum requirements} \\
+\midrule
+\endhead
+Windows & \texttt{JChemDraft-0.7.0-Windows-x86\_64-Setup.exe} & 64-bit Windows 10 or 11 \\
+macOS & \texttt{JChemDraft-0.7.0-macOS-arm64.dmg} & Apple Silicon (M1 or later), macOS 14 or later \\
+Linux & \texttt{JChemDraft-0.7.0-Linux-x86\_64.tar.gz} & x86\_64, X11 or Wayland. See the package notes for the glibc version. \\
+\bottomrule
+\end{longtable}
+}
+The Linux package lists its minimum glibc version in README.txt. Ongoing maintenance focuses on Linux and macOS. Future Windows updates are not guaranteed.
+\section{Installation and startup}
+\subsection{Windows}
+\begin{enumerate}\setlength{\itemsep}{0.2ex}
+\item Double-click \texttt{JChemDraft-0.7.0-Windows-x86\_64-Setup.exe} and follow the installer. The default installation is under the current user's directory and requires no administrator privileges.
+\item The installer creates a Start menu entry and a desktop shortcut, and associates \texttt{.cdxml} files with JChemDraft.
+\item To uninstall, find JChemDraft under Settings $\rightarrow$ Apps, or run \texttt{Uninstall.exe} in the installation directory.
+\end{enumerate}
+\subsection{macOS}
+\begin{enumerate}\setlength{\itemsep}{0.2ex}
+\item Double-click \texttt{JChemDraft-0.7.0-macOS-arm64.dmg} and drag JChemDraft onto the Applications folder beside it. If you have an older version, quit it first and choose Replace when prompted.
+\item The application carries an ad-hoc signature. On first launch macOS may report that the developer cannot be verified.
+\begin{itemize}\setlength{\itemsep}{0.1ex}
+\item On macOS 15 or later, double-click JChemDraft once. If macOS blocks it, open System Settings $\rightarrow$ Privacy \& Security, click \textbf{Open Anyway} near the bottom of the page and enter your password to confirm.
+\item On macOS 14, right-click JChemDraft in Applications, choose \textbf{Open}, and click Open in the dialog.
+\item After the first launch you can open JChemDraft by double-clicking it.
+\end{itemize}
+\item If macOS still blocks the application, you can run this command in Terminal: \texttt{xattr -dr com.apple.quarantine /\allowbreak{}Applications/\allowbreak{}JChemDraft.app}
+\item For macOS equivalents of Windows and Linux shortcuts, see the macOS shortcut reference. For example, \texttt{Ctrl} generally corresponds to \texttt{{\keysym ⌘}} on Mac.
+\end{enumerate}
+\subsection{Linux}
+\begin{enumerate}\setlength{\itemsep}{0.2ex}
+\item Extract the package with \texttt{tar -xzf JChemDraft-0.7.0-Linux-x86\_64.tar.gz}.
+\item \textbf{Run without installation.} Open the extracted \texttt{JChemDraft} folder and double-click \texttt{jchemdraft} or \texttt{JChemDraft.desktop}. You can also run \texttt{./\allowbreak{}jchemdraft} from a terminal in that folder.
+\item \textbf{Install for your account (optional).} Run \texttt{./\allowbreak{}install.sh} from the extracted folder. This adds JChemDraft and its chick icon to the applications menu and associates \texttt{.cdxml}, \texttt{.mol} and \texttt{.sdf} files with the program.
+\item To uninstall, run \texttt{./\allowbreak{}uninstall.sh}. The uninstaller also supports custom locations, as shown below.
+\end{enumerate}
+Choose an installation directory and shortcut options to suit your setup.
+
+\begin{Verbatim}
+# Extract anywhere. To use ~/Apps, create it first with mkdir -p ~/Apps.
+tar -xzf JChemDraft-0.7.0-Linux-x86_64.tar.gz -C ~/Apps
+
+# From the extraction directory (~/Apps above), enter the program folder.
+cd JChemDraft
+
+# A. Install in ~/JChemDraft for the current user; no administrator needed.
+./install.sh
+
+# B. Choose your own destination in place of ~/Apps/JChemDraft.
+./install.sh --prefix ~/Apps/JChemDraft
+
+# C. Add the chick desktop shortcut to either installation.
+./install.sh --desktop
+./install.sh --prefix ~/Apps/JChemDraft --desktop
+
+# D. Install for all users in /opt/JChemDraft (administrator password).
+sudo ./install.sh
+\end{Verbatim}
+\begin{tipbox}\textbf{Choose the destination carefully.} The \texttt{--prefix} directory becomes JChemDraft's application directory. The installer accepts a new directory, an empty directory, or a previous JChemDraft installation. If you select a folder containing other files, such as \texttt{\textasciitilde{}/\allowbreak{}Documents}, the installer stops before changing or deleting anything. Choose a new folder such as \texttt{\textasciitilde{}/\allowbreak{}Apps/\allowbreak{}JChemDraft} and try again.\end{tipbox}
+You can also specify where to uninstall from.
+
+\begin{Verbatim}
+# Find the installation made by install.sh, including a custom --prefix.
+./uninstall.sh
+./uninstall.sh --prefix ~/Apps/JChemDraft   # Or specify the directory
+\end{Verbatim}
+\begin{tipbox}\textbf{GNOME desktop.} GNOME hides desktop icons by default. Search for JChemDraft in Activities, or right-click its dock icon and choose Pin to Dash.\end{tipbox}
+\subsection{Opening files and using the command line}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item Double-click a \texttt{.cdxml}, \texttt{.mol} or \texttt{.sdf} file in the file manager. Each document opens in its own window. An untouched blank window is reused. If the document is already open, its window comes to the front.
+\item Run \texttt{jchemdraft filename.cdxml} to open a file. You can supply several filenames, as in \texttt{jchemdraft a.cdxml b.mol}. Each opens in a separate window.
+\item For batch work, use \texttt{jchemdraft filename.cdxml --export output.png} to export without opening a window. The output extension selects the format: \texttt{.svg}, \texttt{.pdf}, \texttt{.png} or \texttt{.jpg}.
+\item Run \texttt{jchemdraft --probe-gpu} to list Vulkan-capable GPUs, the memory strategy for each and the GPU selected for use.
+\end{itemize}
+\section{The drawing window}
+The drawing window contains the following controls and work areas.
+
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.17\linewidth}>{\raggedright\arraybackslash}p{0.16\linewidth}>{\raggedright\arraybackslash}p{0.61\linewidth}@{}}
+\toprule
+\rowcolor{headbg}\textbf{Area} & \textbf{Location} & \textbf{Contents} \\
+\midrule
+\endhead
+Menu bar & Top & File, Edit, Structure, Page \& View, Window and Help. \\
+Line formatting & First toolbar & Start and end arrowheads, line style, arrowhead size, line width, ink color and highlight color. \\
+Text and styles & Second toolbar & Font, size, bold, italic, subscript, superscript, automatic formula subscripts, journal style, bond length and angle, Snap, Undo, Redo, Copy As and Export. \\
+Tool palette & Left & Drawing and selection tools. A small triangle in the lower-right corner opens the full palette. \\
+Canvas & Center & A4 pages with centimeter rulers. Add pages to expand the drawing area. \\
+Quick panel & Right, collapsible & Ring fill colors and Flat, Shaded or Faded styles. Molecular formula, exact mass, elemental analysis, built-in templates, conversion between structures and IUPAC names, and controls for adding pages. \\
+Status bar & Bottom & Zoom level, page count, tool hints, and the current document's molecular formula and molecular weight. \\
+\bottomrule
+\end{longtable}
+}
+The left tool palette contains these tools, from top to bottom.
+
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.16\linewidth}>{\raggedright\arraybackslash}p{0.22\linewidth}>{\raggedright\arraybackslash}p{0.56\linewidth}@{}}
+\toprule
+\rowcolor{headbg}\textbf{Icon} & \textbf{Tool} & \textbf{Use} \\
+\midrule
+\endhead
+Four-way arrow & Hand tool & Drag blank space to pan. Press and drag an atom to move it. Hold \texttt{Space} to pan temporarily. \\
+Lasso & Lasso & Draw a freehand selection. Click to select one atom or bond, or double-click to select the molecule. \\
+Dashed box & Marquee & Drag a rectangle around atoms, bonds, text, arrows, brackets, curves, orbitals and other objects. \\
+Globe & 3D rotation & Rotate a molecule in 3D on the page or turn a substituent about a single bond. \\
+Eraser & Eraser & Click or drag across atoms, bonds, text, stereochemical labels or TLC spots to erase them. \\
+Highlighter & Highlighter & Highlight the area beneath bonds and atom labels. \\
+Curved pen & Curve pen & Draw a smooth freehand curve or place spline points individually. \\
+A and caret & Text & Click an atom to edit its label. Click blank space to add a text box. \\
+Slanted line & Bonds (panel 1) & Draw bonds. Expand the palette for 24 bond types. \\
+Zigzag chain & Carbon chain & Drag a chain to the desired length. The carbon count updates as you drag. \\
+Hexagon & Rings & Three- to eight-membered rings, benzene, chair forms, Newman and sawhorse projections, norbornane and indole. \\
+Filled hexagon & Ring fill & Click inside a ring to give it a soft background color. \\
+Circled plus & Charges and symbols (panel 2) & Charges, dipoles, radicals, lone pairs and automatic numbering. \\
+Figure eight & Orbitals (panel 3) & 34 atomic, hybrid and bonding orbitals. \\
+Arrow & Arrows (panel 4) & Reaction arrows, arc arrows, electron-pushing arrows and atom mapping. \\
+Box & Lines, arcs and shapes (panel 5) & Graphic lines, fixed-angle arcs, ovals and rectangular frames. \\
+Brackets & Paired brackets & Transition states \texttt{[ ]\ddag{}}, polymers \texttt{[ ]n}, square brackets \texttt{[ ]}, curly braces \texttt{\{ \}} and parentheses \texttt{( )}. \\
+TLC plate & TLC and experimental tools & TLC plates with automatic Rf values, mass-spectral fragmentation and retrosynthetic disconnections. \\
+\bottomrule
+\end{longtable}
+}
+\section{Drawing basics}
+\subsection{Drawing bonds and atoms}
+\begin{enumerate}\setlength{\itemsep}{0.2ex}
+\item Select Bonds in the left tool palette.
+\item Click in blank space to place a bond, or press and drag to set its direction.
+\item Click an existing atom to grow a bond according to the 120° rule. Click an existing single bond to change it to a double or triple bond.
+\item Hover over an atom and press \texttt{1}, \texttt{2} or \texttt{3} to grow a single, double or triple bond, respectively. These shortcuts work \textbf{with any tool selected}.
+\end{enumerate}
+\subsection{Rings and carbon chains}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{Rings.} Click blank space to place a separate ring, an atom to make a spiro connection, or a bond to fuse a ring. Hover over a bond and press \texttt{a} to fuse benzene, \texttt{z} for cyclopentadiene, or \texttt{4}–\texttt{8} for a four- to eight-membered ring.
+\item \textbf{Conformations and projections.} The ring palette includes left- and right-leaning cyclohexane chairs, staggered and eclipsed Newman projections, sawhorse projections, norbornane with automatic gaps at 3D bond crossings, and indole.
+\item \textbf{Carbon chains.} Drag to draw the zigzag backbone of a straight-chain alkane. A live label shows the carbon count from \texttt{C1} to \texttt{C32}.
+\end{itemize}
+\subsection{Drawing naphthalene and an edge-on six-membered ring}
+\begin{enumerate}\setlength{\itemsep}{0.2ex}
+\item Place a benzene ring on the canvas. Hover over the midpoint of any outer bond and press \texttt{a}, or click that bond with the benzene tool. The two six-membered rings share two carbon atoms and one bond. Naphthalene has ten carbon atoms and five double bonds in its Kekulé form, with molecular formula $\mathrm{C}_{10}\mathrm{H}_{8}$.
+\item To draw the perspective view on the right, start with a six-membered ring. Select the Hand tool (the four-way arrow at upper left) and drag individual unselected vertices to bring the front and back edges closer together. Hover over the middle of the front bond and press \texttt{b} to make it bold. Hover over each of the two side bonds in turn and press \texttt{w} to make a solid wedge. If a wide end points outward, press \texttt{w} on that wedge again to reverse it.
+\item Hover over the middle of the bold front bond and press \texttt{2}. The front edge keeps its width and a thin line appears inside the ring. Press \texttt{2} over the midpoint of the ordinary back bond to add the second double bond.
+\end{enumerate}
+\begin{center}
+\begin{minipage}{0.70\linewidth}\centering
+\includegraphics[width=\linewidth]{figures/fused-perspective.png}\\[1pt]
+{\small Kekulé structure of naphthalene (left) and a six-membered ring viewed edge-on (right).}
+\end{minipage}
+\end{center}
+\subsection{Atom labels and text}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item Select Text, or press \texttt{t} over blank space. Click an atom and type its new label, such as \texttt{OH}, \texttt{NHBoc} or \texttt{CO2Et}. Press \texttt{Enter} or click outside the editor to confirm. Chinese input methods are supported.
+\item Click blank space to insert a separate text box for reaction conditions such as \texttt{Pd(PPh3)4 (5 mol\%)}.
+\item Enable “Auto-subscript formula digits” to subscript the digits in formulas such as \texttt{CO2Et} and \texttt{H2O}. Ordinary numbers such as “5 mol\%” keep their formatting.
+\item On the upper toolbar, use \texttt{X\textsubscript{2}} and \texttt{X\textsuperscript{2}} for subscript and superscript, or \texttt{B} and \texttt{I} for bold and italic.
+\item Editing an atom label or text box opens a small toolbar on the canvas. Its first row has \texttt{B}, \texttt{I}, \texttt{X\textsubscript{2}}, \texttt{X\textsuperscript{2}}, font size, $\checkmark$ (confirm) and $\times$ (cancel). The second row offers Color presets and a Custom… option. Select a range of text to format just those characters. Click the same formatting button again to turn it off.
+\item The hydrogen label on a heteroatom such as N, O, S or P follows the direction of its bonds. With space on the right the label reads \texttt{NH}, and with space on the left it reads \texttt{HN}. When bonds occupy both sides, as for nitrogen at the top or bottom of a ring, H appears directly above or below the element on its open side.
+\item In condensed groups such as a vertically drawn \texttt{Ph—B(OH)2}, the attachment atom aligns automatically with the bond endpoint.
+\item Select a text box and drag the rotation handle above it to any angle. Hold \texttt{Shift} to rotate in 15° increments.
+\end{itemize}
+\subsection{Line styles, colors and arrowheads}
+The first toolbar row applies its settings to the selection and to objects you draw next.
+
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{Start and end arrowheads.} Set them independently to draw lines or curves with one arrowhead, two, or none. Choices include solid arrowheads, left and right single-barb heads for one-electron arrows, and hollow retrosynthetic arrowheads.
+\item \textbf{Line style.} Choose solid, dashed, dotted or wavy lines. For curves and curved arrows, dash and dot placement uses \textbf{equal divisions of the total arc length}. Stretching the curve or moving its anchors preserves even dashes and spacing without leaving partial dashes at the ends.
+\item \textbf{Arrowhead size.} Set a scale factor, or select an arrow and drag its green wingtip handle to resize the head.
+\item \textbf{Line width.} Choose 0.15–6.00 pt in 0.05 pt steps.
+\item \textbf{Ink color.} Choose black, red, blue, green, purple or orange, or select a custom color.
+\end{itemize}
+\subsection{Ring fills and highlights}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{Ring fill.} Choose the ring fill tool and click inside a ring, or hover inside it and press \texttt{G}. The fill uses the soft color selected in the right-hand palette and moves or rotates with the molecule.
+\item \textbf{Ring shading.} Choose Flat, Shaded or Faded below the palette. Shaded gives a three-dimensional gradient with a highlight at the upper left and color around the edge, as in ChemDraw. Faded keeps the color at the edges and fades toward the center. Select filled rings and click a style to change them together. To change a ring's style or color, or remove its fill, right-click a bond in that ring and open Ring Fill / Ring Shadow.
+\item \textbf{Pen shape shading.} Use the pen curve tool to trace a closed outline around a ring, placing one point at a time. Right-click the curve and choose Pen Shape Fill / Shadow to apply a solid, shaded or faded fill. Set its color and choose whether the outline is visible. The fill appears beneath the structure, leaving bonds and atoms visible.
+\item \textbf{Highlighting.} Select the highlighter and click or brush over bonds or atom labels. On export to an image with a transparent background, overlapping highlights merge without dark patches. Click Clear to remove highlighting.
+\end{itemize}
+
+\section{Expanded tool palettes}
+Press and hold a tool button marked with a small triangle on the left toolbar, or click the triangle to open its palette.
+
+\subsection{Bond palette (24 types)}
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.23\linewidth}>{\raggedright\arraybackslash}p{0.73\linewidth}@{}}
+\toprule
+\rowcolor{headbg}\textbf{Category} & \textbf{Bond types} \\
+\midrule
+\endhead
+Standard & Single, double, triple, quadruple, quintuple and sextuple bonds. \\
+Stereochemical & Solid wedge, hashed wedge, hollow wedge, zigzag wedge, wavy wedge, bold bond, hollow bold bond and parallel-hashed bond. \\
+Special & Zero-order dotted bond, partial single bond, wavy bond, zigzag bond, order-1.5 resonance bond, dashed resonance double bond, bold and thin double bond, and crossed double bond for unspecified cis/trans geometry. \\
+Coordination and electrons & Dative bond ($\rightarrow$), which preserves the implicit hydrogen count, and electron-pair bond ($\bullet\bullet$). \\
+\bottomrule
+\end{longtable}
+}
+
+\subsection{Charges, symbols and numbering (14 tools)}
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.23\linewidth}>{\raggedright\arraybackslash}p{0.73\linewidth}@{}}
+\toprule
+\rowcolor{headbg}\textbf{Category} & \textbf{Tools} \\
+\midrule
+\endhead
+Charges & Positive ($\oplus$), negative ($\ominus$), partially positive ($\delta+$) and partially negative ($\delta-$). \\
+Electrons and symbols & Lone pair ($\bullet\bullet$), radical ($\bullet$), radical cation ($\bullet+$), radical anion ($\bullet-$), rotatable Lewis lone-pair bar and asterisk (\texttt{*}). \\
+Automatic numbering & Choose a sequence such as $1,2,\ldots$, $\mathrm{I,II},\ldots$, $a,b,\ldots$ or $\alpha,\beta,\ldots$. Each click places the next label. \\
+\bottomrule
+\end{longtable}
+}
+
+\subsection{Orbitals (34 tools)}
+The palette includes s, p and d orbitals, the $d_{z^{2}}$ orbital with its equatorial ring, a six-lobed f orbital, $f_{z^{3}}$, and an $\mathrm{sp}^{3}$ hybrid with major and minor lobes. It also includes a single teardrop lobe and single- or double-ellipse $\pi$ bonding orbitals. Orbital styles include the following.
+
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{Hollow} draws the outline only.
+\item \textbf{Shaded} uses a highlighted gradient to convey depth. SVG export preserves the gradient as vector artwork.
+\item \textbf{Solid} fills the orbital with a solid color.
+\end{itemize}
+Click and drag to place an orbital and set its orientation and size in one movement.
+
+\subsection{Arrows (15 choices)}
+The three menus at the top set the start arrowhead, shaft style and end arrowhead. Shaft styles include the crossed ($\times$) and double-slash (\texttt{//}) marks. The 12 tools below the menus are listed here.
+
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.47\linewidth}>{\raggedright\arraybackslash}p{0.49\linewidth}@{}}
+\toprule
+\rowcolor{headbg}\textbf{Arrow or tool} & \textbf{Use} \\
+\midrule
+\endhead
+Atom mapping (\texttt{[1]}$\rightarrow$\texttt{[1]}) & Identify corresponding atoms in reactants and products. \\
+Arc arrows of 270°, 180°, 120° or 90° & Show electron movement or a cyclic process. \\
+Straight reaction arrow & Draw a standard reaction step. \\
+Retrosynthetic arrow ($\Rightarrow$) & Show a retrosynthetic step. \\
+Hollow block arrow & Emphasize a process or its direction. \\
+Equilibrium arrow ($\rightleftharpoons$) & Show a reversible reaction. \\
+Single-electron fishhook arrow & Track one electron in a radical mechanism. \\
+Electron-pair arrow & Track two electrons in a polar mechanism. \\
+Bond-forming double fishhook arrow & Show two radicals forming a bond together. \\
+\bottomrule
+\end{longtable}
+}
+After drawing a curved arrow, drag its control point to adjust the curvature.
+
+\subsection{Lines, arcs and frames (20 tools)}
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.23\linewidth}>{\raggedright\arraybackslash}p{0.73\linewidth}@{}}
+\toprule
+\rowcolor{headbg}\textbf{Category} & \textbf{Options} \\
+\midrule
+\endhead
+Graphic lines & Solid, dashed, wavy and zigzag lines. These are drawing objects and add no bonds or carbon atoms to the structure. \\
+Fixed-angle arcs & 90°, 120°, 180° and 270°. Hold \texttt{Shift} to reverse the direction of curvature. \\
+Frames & Ellipses, rectangles and rounded rectangles. Choose a plain, dashed, drop shadow or shaded gradient style for each. \\
+\bottomrule
+\end{longtable}
+}
+
+\section{Selecting, moving and arranging objects}
+\subsection{Making a selection}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item With the \textbf{Hand tool}, click an atom to select it, or drag an unselected atom to reposition it. Double-click an atom to select the connected fragment, then drag the selection to move the fragment. Drag on blank canvas to pan the page.
+\item With the \textbf{Lasso} or \textbf{Marquee} tool, click an atom or bond to select it individually.
+\item Double-click a molecule, text box, frame, bracket, arrow or orbital to select the whole object. An empty frame also responds to a double-click inside it. Keep the button down on the second click to drag immediately.
+\item Drag a lasso or rectangular marquee around objects to select everything in that region.
+\item \texttt{Shift}-click an object to add it to or remove it from the selection. Click blank space to clear the selection.
+\item Press \texttt{Tab} or \texttt{Shift+Tab} to cycle forward or backward through the molecules on the canvas.
+\item Press \texttt{Ctrl+A} to select all objects.
+\end{itemize}
+
+\subsection{Moving, rotating and copying}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item Drag a selection to move it. Alignment guides appear as it approaches other structures. To turn off snapping, switch off \textbf{Snap} in the top toolbar.
+\item Nudge a selection by 1~pt with an arrow key, or by 10~pt with \texttt{Shift} and an arrow key.
+\item The selection has a rotation handle and a pivot ($\oplus$). Drag the pivot onto any atom. Hold \texttt{Shift} while dragging the handle to rotate in 15° increments. \texttt{Alt} with $\uparrow$ or $\downarrow$ rotates by $\pm15$°. \texttt{Alt} with $\leftarrow$ or $\rightarrow$ rotates by $\pm1$°.
+\item \textbf{Hinge rotation} uses the attachment point as the pivot when only part of a molecule, such as a substituent, is selected. The connecting bond retains its length and unselected rings keep their shape.
+\item \textbf{Pen curves and arrows} also have a rotation handle above their selection frame (introduced in 0.6.0). Select a pen-drawn curve with an arrowhead or a reaction arrow, then drag the handle. The arrowhead follows the direction of the curve at its end. Hold \texttt{Shift} for 15° increments. A curve and a molecule selected together rotate about a common pivot.
+\item Hold \texttt{Ctrl} and drag to duplicate the selection.
+\item Use \texttt{Ctrl+Shift+H} for a horizontal reflection or \texttt{Ctrl+Shift+V} for a vertical reflection. Reflecting a chiral structure produces its enantiomer.
+\end{itemize}
+
+\subsection{Alignment and spacing}
+Open \textbf{Structure $\rightarrow$ Align and Distribute} or use the context menu.
+
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item Align left, right, top or bottom edges, or align centers horizontally (\texttt{Ctrl+Shift+M}) or vertically.
+\item Select at least three objects to distribute them with equal horizontal or vertical gaps.
+\end{itemize}
+
+\subsection{Bond lengths and angles}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item Select two bonded atoms, then enter the exact bond length in the top toolbar.
+\item Select three consecutively bonded atoms to display the arc and value of $\angle ABC$. Enter a new angle directly. The ring portion stays fixed when the angle is adjusted.
+\end{itemize}
+
+\section{Keyboard shortcuts}
+Hover over an atom or bond and press the key without switching tools. The shortcuts follow conventions familiar to ChemDraw users.
+
+\subsection{With the pointer over an atom}
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.20\linewidth}>{\raggedright\arraybackslash}p{0.29\linewidth}>{\raggedright\arraybackslash}p{0.18\linewidth}>{\raggedright\arraybackslash}p{0.23\linewidth}@{}}
+\toprule
+\rowcolor{headbg}\textbf{Key} & \textbf{Effect} & \textbf{Key} & \textbf{Effect} \\
+\midrule
+\endhead
+\texttt{1} / \texttt{2} / \texttt{3} & Add a single, double or triple bond. & \texttt{o} or \texttt{q} & O \\
+\texttt{n} & N & \texttt{s} & S \\
+\texttt{p} & P & \texttt{f} & F \\
+\texttt{l} or \texttt{Shift+C} & Cl & \texttt{b} & Br \\
+\texttt{Shift+B} & B & \texttt{i} & I \\
+\texttt{h} & H & \texttt{d} & D (deuterium) \\
+\texttt{Shift+S} & Si & \texttt{Shift+L} & Li \\
+\texttt{9} & Add a gem-dimethyl branch. & \texttt{0} & Add a cis bond in a ring-like arrangement. \\
+\texttt{Space} & Enter a custom abbreviation such as \texttt{OTBS}. & \texttt{G} & Fill the ring at the pointer. \\
+\bottomrule
+\end{longtable}
+}
+
+\subsection{Functional group abbreviations}
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.24\linewidth}>{\raggedright\arraybackslash}p{0.21\linewidth}>{\raggedright\arraybackslash}p{0.24\linewidth}>{\raggedright\arraybackslash}p{0.21\linewidth}@{}}
+\toprule
+\rowcolor{headbg}\textbf{Key} & \textbf{Group} & \textbf{Key} & \textbf{Group} \\
+\midrule
+\endhead
+\texttt{m} & Me & \texttt{e} & Et \\
+\texttt{Shift+P} & Ph & \texttt{Shift+A} & Ac \\
+\texttt{Shift+F} & CF\textsubscript{3} & \texttt{Shift+N} & NO\textsubscript{2} \\
+\texttt{Shift+O} & OMe & \texttt{Shift+E} & CO\textsubscript{2}Me \\
+\texttt{Shift+Y} & Boc & \texttt{Shift+Q} & Fmoc \\
+\texttt{Shift+H} & Cbz & \texttt{Shift+Z} & N\textsubscript{3} \\
+\texttt{Shift+M} & MgBr & & \\
+\bottomrule
+\end{longtable}
+}
+Press \texttt{Ctrl+Shift+E} to expand abbreviations into full structures. You can also collapse a selected substituent back to an abbreviation.
+
+\subsection{With the pointer over a bond}
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.18\linewidth}>{\raggedright\arraybackslash}p{0.27\linewidth}>{\raggedright\arraybackslash}p{0.18\linewidth}>{\raggedright\arraybackslash}p{0.27\linewidth}@{}}
+\toprule
+\rowcolor{headbg}\textbf{Key} & \textbf{Effect} & \textbf{Key} & \textbf{Effect} \\
+\midrule
+\endhead
+\texttt{1} / \texttt{2} / \texttt{3} & Single, double or triple bond & \texttt{d} & Dashed transition-state bond \\
+\texttt{Shift+D} & Order-1.5 transition-state bond & \texttt{w} & Solid wedge bond \\
+\texttt{h} & Hashed wedge bond & \texttt{b} & Bold bond \\
+\texttt{y} or \texttt{\textasciitilde{}} & Wavy bond & \texttt{l} / \texttt{c} / \texttt{r} & Align the double bond left, center or right. \\
+\texttt{a} & Fuse a benzene ring. & \texttt{z} & Fuse a cyclopentadiene ring. \\
+\texttt{4}--\texttt{8} & Fuse a four- to eight-membered ring. & \texttt{9} / \texttt{0} & Add a cyclohexane chair in either orientation. \\
+\bottomrule
+\end{longtable}
+}
+
+\subsection{Blank canvas and reactions}
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.28\linewidth}>{\raggedright\arraybackslash}p{0.68\linewidth}@{}}
+\toprule
+\rowcolor{headbg}\textbf{Key} & \textbf{Effect} \\
+\midrule
+\endhead
+\texttt{Space} & Return to the selection tool. \\
+\texttt{x} & Switch to the single bond tool. \\
+\texttt{t} & Switch to the text tool. \\
+\texttt{e} & Switch to the reaction arrow tool. \\
+\texttt{Ctrl} with $\rightarrow$, $\leftarrow$, $\uparrow$ or $\downarrow$ & Use the selected molecule as the reactant. Draw a reaction arrow in that direction and duplicate the molecule on the product side. Repeat to build a multistep synthesis. \\
+\bottomrule
+\end{longtable}
+}
+
+\section{Stereochemistry and 3D structures}
+\subsection{Wedge bonds and configuration}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item For \textbf{absolute configuration}, draw a solid wedge (\texttt{w} or \texttt{Ctrl+B}) or a hashed wedge (\texttt{h} or \texttt{Ctrl+H}). Both bond types contribute to the assignment of $(R)$ and $(S)$ descriptors.
+\item For \textbf{relative configuration}, use a uniform-width bold bond, a parallel-hashed bond or a hollow wedge. These styles convey relative stereochemistry without assigning an absolute configuration.
+\item \textbf{SMILES import and export} preserve the stereochemistry encoded by \texttt{@} and \texttt{@@} at chiral centers.
+\end{itemize}
+
+\subsection{Assigning (R)/(S) and (E)/(Z)}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item Right-click a stereocenter or a double bond to show or toggle its label. To label an entire molecule, choose \textbf{Structure $\rightarrow$ Assign Stereochemistry (R/S, E/Z)}.
+\item Each configuration label is a separate object. Select or drag it, edit the text, or change its color or font size. Right-click to restore the automatically assigned text and default position.
+\end{itemize}
+
+\subsection{Chair conformations, Newman projections and aromatic rings}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item Place cyclohexane chairs and Newman projections directly from the ring palette. The foreground disk automatically obscures the rear carbon in a Newman projection.
+\item Press \texttt{Alt+K} to switch a benzene ring between its Kekulé structure and a central aromatic circle.
+\end{itemize}
+
+\subsection{Rotating structures in perspective}
+\begin{enumerate}\setlength{\itemsep}{0.2ex}
+\item Select a molecule and press \texttt{Ctrl+Shift+D} (\textbf{Clean Up 3D}) to generate 3D coordinates and activate \textbf{3D Structure Perspective}.
+\item Drag to rotate the molecule in three dimensions on the page. Hold \texttt{Shift} to constrain rotation to one axis. Drag a single bond to rotate the substituent on one side of it.
+\item Press \texttt{Alt+D} to toggle depth cueing. Features closer to the viewer appear darker and more distant features lighter.
+\item Crossing bonds are drawn with a gap in the rear bond. Use \texttt{F2} or \texttt{F3} to bring the selected bond forward or send it backward.
+\item Choose \textbf{Flatten to 2D} to return the selected 3D structure to the plane of the page. Use \texttt{Ctrl+Shift+P} for a simple tilt that foreshortens the structure.
+\end{enumerate}
+
+\section{Structure cleanup and validation}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{Clean Up 2D} regularizes bond lengths and angles in a hand-drawn structure and scales it to the current journal style. It avoids rotating the whole molecule by 180° and preserves existing \texttt{E/\allowbreak{}Z} and \texttt{R/\allowbreak{}S} configurations. Select a fragment such as \texttt{-CMe3} to clean up just that fragment while keeping the rest of the molecule in place.
+\item \textbf{Valence check} (\texttt{F7}) marks atoms that exceed their expected valence, such as pentavalent carbon, with a red box. The boxes are hidden on export. To suppress a specific warning, right-click the atom and choose “Ignore Valence Warning for This Atom.”
+\item \textbf{Multicenter coordination and variable attachments.} Add $\eta$\textsuperscript{\textit{n}} coordination sites for metals or attach a substituent at a variable position in a Markush structure.
+\end{itemize}
+\section{Reactions and mechanisms}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{Reaction arrows.} Choose an arrow type from the Arrows panel and drag to draw it. Use the Text tool to write reaction conditions above or below the arrow.
+\item \textbf{Electron movement.} Draw a curved arrow for a pair of electrons or a fishhook arrow for a single electron. Drag its control points to adjust the curvature.
+\item \textbf{Transition states and grouping brackets.} The Brackets panel offers \texttt{[ ]\ddag{}} for transition states, \texttt{[ ]n} for polymer repeat units, \texttt{[ ]} for square brackets, \texttt{\{ \}} for paired braces, and \texttt{( )} for parentheses. Paired delimiters are compatible with the ChemDraw CDXML values \texttt{BracketType="CurlyPair"}, \texttt{RoundPair}, and \texttt{SquarePair}. Use \texttt{d} or \texttt{Shift+D} for dashed or partial bonds in a transition state.
+\item \textbf{Set up a reaction.} Select the substrate and press \texttt{Ctrl + arrow key}.
+\item \textbf{Atom mapping.} Use the \texttt{[1]$\rightarrow$[1]} tool to drag between corresponding reactant and product atoms. The tool assigns the mapping numbers.
+\item \textbf{Retrosynthetic disconnection.} Choose Structure $\rightarrow$ Retrosynthetic Disconnection and drag across the bond to disconnect. The program draws the two precursors and a retrosynthetic arrow.
+\item \textbf{Mass fragments.} Drag the mass fragmentation tool across a single bond to mark the cleavage and calculate m/z for the fragments on both sides.
+\end{itemize}
+\section{Chemical calculations and specialist tools}
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.230\linewidth}>{\raggedright\arraybackslash}p{0.235\linewidth}>{\raggedright\arraybackslash}p{0.475\linewidth}@{}}
+\toprule
+\rowcolor{headbg}\textbf{Tool} & \textbf{Where to find it} & \textbf{What it does} \\
+\midrule
+\endhead
+Formula and exact mass & Right sidebar / status bar & Displays the molecular formula, exact mass, [M+H]\textsuperscript{+}, [M+Na]\textsuperscript{+}, molecular weight, and elemental analysis as you draw. Use “Copy data” to copy the results. \\
+Reaction stoichiometry & Structure menu & Identifies substrates and products and calculates equivalents, amounts in mmol, and theoretical yields. Insert the table into the canvas or copy it to Excel. \\
+Equation balancing & Structure menu & Calculates balancing coefficients for a reaction on the canvas. \\
+Periodic table & Structure menu & Select an element or isotope, including \textsuperscript{13}C, \textsuperscript{15}N, D, and T. Mass calculations use the selected isotope. \\
+Peptide builder & Structure menu & Builds a peptide with L or D stereochemistry from an amino acid sequence. \\
+\textsuperscript{1}H NMR preview & Structure menu & Displays chemical shifts and J-coupling patterns using a first-order approximation at 400 MHz. \\
+TLC plate & TLC tool on the left & Draw a solvent front, baseline, and spots in multiple lanes. The tool calculates Rf values. Click inside the plate to add spots. Click a blank area to deselect the plate and return to the selection tool. Select TLC again to place another plate. Right-click to change the eluent, lanes, or spot colors, or show UV spots as open circles. \\
+Structure to IUPAC name (\texttt{Ctrl+N}) & Right sidebar / Structure menu / context menu & Select a compound and press \texttt{Ctrl+N} to center its systematic name below the structure, with the appropriate italics. \\
+Name or SMILES to structure & “Name / SMILES to structure” in the right sidebar & Enter a SMILES string, an English systematic IUPAC name, or a common compound or reagent name to generate a 2D structure with stereochemistry. \\
+2D molecular templates & Template library in the right sidebar & Choose from 372 structures in 25 categories, including amino acids, sugars, nucleotides, alkaloids, steroids, terpenes, and fullerenes. Choose an attachment atom or a bond for ring fusion and stamp the template onto the drawing. Local \texttt{.cdt} templates can also be loaded. \\
+Journal styles & Structure $\rightarrow$ Load Journal Style & Choose from 14 built-in presets, including ACS, Nature, Science, RSC, Wiley, and Cell, or import a local \texttt{.cds} style file. \\
+\bottomrule
+\end{longtable}
+}
+\subsection{Converting between IUPAC names and structures}
+JChemDraft includes a C++20 engine for generating and interpreting chemical names. Its offline dictionary contains nearly 8,000 entries.
+
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{Name a selected structure (\texttt{Ctrl+N}).} Select an organic molecule with a selection box or a double-click, then press \textbf{\texttt{Ctrl+N}} or choose “Generate IUPAC Name Below Structure” in the right sidebar. The engine considers functional-group priorities, parent structures including fused, biphenyl, bridged, and spiro systems, the lowest set of locants, and \texttt{(R)/\allowbreak{}(S)} and \texttt{(E)/\allowbreak{}(Z)} stereodescriptors. It \textbf{centers the systematic name directly below the molecule}, italicizing stereodescriptors, heteroatom locants such as \texttt{N}, and prefixes such as \texttt{tert-}.
+\item \textbf{Draw a structure from an English name.} Accepted names include systematic substitutive names such as \texttt{(2R)-butan-2-ol}, \texttt{(2Z)-but-2-enoic acid}, \texttt{1,4-bis(2-chloroethyl)\allowbreak{}benzene}, \texttt{4-chloro-\allowbreak{}4'-methyl-\allowbreak{}1,1'-biphenyl}, and \texttt{N,N-dimethylethanamide}. Other examples include functional-class names such as \texttt{ethyl ethanoate} and \texttt{phenylboronic acid}, and common names of drugs, natural products, amino acids, and laboratory solvents.
+\end{itemize}
+\section{Pages, files, and export}
+\subsection{Pages and views}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item Press \texttt{F5} for actual size (100\%) or \texttt{F6} to fit the entire page in the window.
+\item Use the right sidebar or the Page \& View menu to add pages to the right or below, creating a grid of pages. You can also switch between A4 portrait and landscape.
+\item On a trackpad, pan with a two-finger swipe and zoom by pinching. With a mouse, zoom with \texttt{Ctrl + wheel} (\texttt{{\keysym ⌘} + wheel} on macOS).
+\item The style selector in the top toolbar switches between journal styles such as ACS 1996, Nature, Science, RSC, and Wiley. It scales bond lengths, line widths, and font sizes to match.
+\end{itemize}
+\subsection{Documents and windows}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{New.} File $\rightarrow$ New Document (\texttt{Ctrl+Shift+N}) opens a blank document in a new window. The current document stays open.
+\item \textbf{Open.} File $\rightarrow$ Open (\texttt{Ctrl+O}) opens the file in a new window. An untouched blank window is reused.
+\item \textbf{Save and Save As.} For an existing \texttt{.cdxml} document, \texttt{Ctrl+S} saves to its original file. A new document, or one opened from \texttt{.mol} or \texttt{.sdf}, prompts for a save location. File $\rightarrow$ Save As always prompts for a filename. The window title shows the current filename.
+\item \textbf{Window menu.} Choose an open document to switch to its window. Press \texttt{Ctrl+M} to minimize the current window.
+\item \textbf{Window size and split screen.} You can make the window narrow. The two toolbar rows wrap as needed, and the right sidebar collapses below about 1100 pixels. Toggle it with the arrow at the right end of the status bar or Page \& View $\rightarrow$ Show Right Sidebar. The program remembers this choice and the previous window size and position, and keeps the window within the current screen.
+\item \textbf{Close.} File $\rightarrow$ Close Window (\texttt{Ctrl+W}) closes the current window. Quit (\texttt{Ctrl+Q}) closes all windows.
+\item \textbf{Undo and redo.} Each window maintains its own history. The left and right arrow buttons at the right end of the second toolbar undo and redo an action. A button is dimmed when its history is empty.
+\end{itemize}
+\subsection{Interface language}
+JChemDraft has Chinese and English interfaces. On macOS, open JChemDraft $\rightarrow$ Settings (\texttt{{\keysym ⌘},}). On Windows and Linux, open Edit $\rightarrow$ Settings (\texttt{Ctrl+,}). The selector is labeled “语言 / Language” in both interfaces.
+
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{Follow system} (default) uses Chinese for Simplified or Traditional Chinese systems and English for other system languages.
+\item Select \textbf{中文} or \textbf{English} to use that language explicitly.
+\end{itemize}
+New windows use the chosen language immediately. Restart to apply it to existing windows. The confirmation dialog offers “Restart now.” If any documents have unsaved changes, the program asks you to save them first. Element symbols, molecular formulas, IUPAC names, and template names are independent of the interface language.
+
+\subsection{File formats}
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.30\linewidth}>{\raggedright\arraybackslash}p{0.65\linewidth}@{}}
+\toprule
+\rowcolor{headbg}\textbf{Action} & \textbf{Formats} \\
+\midrule
+\endhead
+Open & \texttt{.cdxml}, \texttt{.mol}, or \texttt{.sdf}. Paths may contain Chinese characters. \\
+Save As & \texttt{.cdxml}, \texttt{.mol} \\
+Save & \texttt{.cdxml}, \texttt{.mol} \\
+Export (\texttt{Ctrl+Shift+S}) & SVG, multipage PDF, PNG (72–1200 DPI, optional transparent background), JPG \\
+Paste & Structures, SMILES text \\
+\bottomrule
+\end{longtable}
+}
+\subsection{ChemDraw file compatibility}
+Open a ChemDraw \texttt{.cdxml} file directly to display the following features.
+
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{Text.} Reaction conditions, compound numbers, and other text retain the original font, size, color, bold or italic styling, and subscripts or superscripts (for example, \texttt{K\textsubscript{2}CO\textsubscript{3}} and \texttt{CF\textsubscript{3}COOAg}). Multiline text retains center or left alignment.
+\item \textbf{Abbreviated groups.} Labels such as \texttt{Boc}, \texttt{Ts}, and \texttt{CF3} stay abbreviated. Their hidden structures remain collapsed.
+\item \textbf{Arrows.} Reaction, equilibrium, retrosynthetic, hollow block (often retrosynthetic), and no-reaction arrows are supported. Curved electron-pushing arrows keep their shape and color. Since 0.6.0, hollow arrows are recognized separately from reversible arrows.
+\item \textbf{Bonds.} A bold-and-thin ring double bond in a perspective drawing or on the front edge of a Haworth projection keeps both its bold stroke and its thin inner line.
+\item \textbf{Colors and fills.} Features include highlighting, ring background colors, and solid, shaded, or faded fills on pen curves.
+\item \textbf{Graphics.} Supported objects include square-cornered, rounded, and shadowed boxes, ellipses, paired brackets, and freehand curves. A closed curve reconnects to its starting point.
+\item \textbf{Stereo labels and atom numbers.} Configurational labels such as \texttt{(R)} and \texttt{(S)}, and atom numbers, follow the ChemDraw visibility settings. Hidden numbers stay hidden. Numbering text boxes added by the user keep their positions.
+
+When saving as \texttt{.cdxml}, JChemDraft writes highlights, ring background colors, bold-and-thin double bonds, arrow types, and pen fills in forms that ChemDraw recognizes. The layout can shift when a JChemDraft file is opened in ChemDraw.
+\end{itemize}
+\subsection{Copy As}
+\texttt{Ctrl+C} places a 1200 DPI transparent PNG, vector SVG, and CDXML on the clipboard together. PowerPoint, Word, Illustrator, or ChemDraw selects a suitable format when pasting. For a specific format, use Copy As in the top toolbar or Edit $\rightarrow$ Copy As.
+
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.45\linewidth}>{\raggedright\arraybackslash}p{0.50\linewidth}@{}}
+\toprule
+\rowcolor{headbg}\textbf{Option} & \textbf{Use or content} \\
+\midrule
+\endhead
+Vector SVG (\texttt{Ctrl+Shift+C}) & Scales freely in PowerPoint or Illustrator \\
+1200 DPI transparent PNG & For dark or colored slides \\
+600 DPI white-background PNG / JPG & For documents \\
+SVG source text & Raw \texttt{\textless{}svg\textgreater{}} markup \\
+IUPAC name text & Systematic chemical name in plain text \\
+SMILES (\texttt{Ctrl+Alt+C}) & Canonical isomeric SMILES \\
+InChI / InChIKey & Standard chemical identifier and search key \\
+MDL Molfile & V2000 \texttt{.mol} text \\
+XYZ & Cartesian coordinates \\
+CDXML source & ChemDraw XML text \\
+Formula, exact mass, and elemental analysis & Data commonly reported in an experimental section \\
+\bottomrule
+\end{longtable}
+}
+\section{Performance and GPU support}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{GPU rendering.} The GPU draws bonds, text, arrows, and orbitals in a single pass using signed distance fields. These elements stay sharp as you zoom.
+\item \textbf{Discrete GPUs.} On Windows and Linux, a discrete NVIDIA or AMD GPU stores graphics data in dedicated video memory. The program requests the high-performance GPU on dual-GPU laptops.
+\item \textbf{Integrated GPUs and Apple Silicon.} With zero-copy unified memory, the GPU reads data written by the CPU directly. On macOS, MoltenVK translates Vulkan to Metal.
+\item \textbf{Multicore CPUs.} Geometry calculations for large documents are distributed across CPU cores, with preference for performance cores on Apple Silicon.
+\item \textbf{Software canvas.} If no Vulkan driver is available, as can happen in a remote desktop session or virtual machine, JChemDraft switches to a multicore software canvas. Bond previews, hover direction markers, lassos, selection marquees, and selection frames are all available. To diagnose a graphics issue, start with \texttt{--software-canvas} or set \texttt{JCHEMDRAFT\_SOFTWARE\_CANVAS=1}.
+\item The video memory limit is selected automatically for the GPU, up to 1 GiB.
+\end{itemize}
+\section{Keyboard shortcut reference}
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.22\linewidth}>{\raggedright\arraybackslash}p{0.25\linewidth}>{\raggedright\arraybackslash}p{0.22\linewidth}>{\raggedright\arraybackslash}p{0.23\linewidth}@{}}
+\toprule
+\rowcolor{headbg}\textbf{Shortcut} & \textbf{Action} & \textbf{Shortcut} & \textbf{Action} \\
+\midrule
+\endhead
+\texttt{Ctrl+N} & Place an IUPAC name below the selection & \texttt{Ctrl+Shift+N} & New blank document in a new window \\
+\texttt{Ctrl+O} & Open a document in a new window & \texttt{Ctrl+S} & Save document \\
+\texttt{Ctrl+W} & Close current window & \texttt{Ctrl+M} & Minimize current window \\
+\texttt{Ctrl+Shift+S} & Export image or vector document & \texttt{Ctrl+A} & Select all \\
+\texttt{Ctrl+Z} & Undo & \texttt{Ctrl+Shift+Z} / \texttt{Ctrl+Y} & Redo \\
+\texttt{Ctrl+X} / \texttt{Ctrl+C} / \texttt{Ctrl+V} & Cut / copy / paste & \texttt{Delete} & Delete selection \\
+\texttt{Ctrl+Shift+C} & Copy vector SVG & \texttt{Ctrl+Alt+C} & Copy SMILES \\
+\texttt{Ctrl+Shift+K} & Clean up 2D structure & \texttt{Ctrl+Shift+D} & Generate 3D conformation \\
+\texttt{Ctrl+Shift+E} & Expand abbreviations & \texttt{Ctrl+Shift+M} & Center align \\
+\texttt{Ctrl+Shift+H} & Flip horizontally & \texttt{Ctrl+Shift+V} & Flip vertically \\
+\texttt{Ctrl+Shift+P} & Flatten in perspective & \texttt{Alt+D} & Toggle depth shading \\
+\texttt{Alt+K} & Toggle benzene between Kekulé bonds and an aromatic circle & \texttt{F2} / \texttt{F3} & Bring bond forward / send bond backward \\
+\texttt{F5} & Actual size (100\%) & \texttt{F6} & Fit page \\
+\texttt{F7} & Check valence & \texttt{Tab} & Cycle through molecules \\
+Hold \texttt{Space} & Pan temporarily & \texttt{Delete} & Delete selection \\
+\bottomrule
+\end{longtable}
+}
+\subsection{macOS shortcuts}
+The same actions are available on macOS. Use these Mac keyboard equivalents for the modifiers in the preceding table.
+
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.25\linewidth}>{\raggedright\arraybackslash}p{0.28\linewidth}>{\raggedright\arraybackslash}p{0.40\linewidth}@{}}
+\toprule
+\rowcolor{headbg}\textbf{In this manual} & \textbf{On a Mac} & \textbf{Example or result} \\
+\midrule
+\endhead
+\texttt{Ctrl} & \texttt{{\keysym ⌘}} Command & \texttt{Ctrl+Shift+K} becomes \texttt{{\keysym ⌘}{\keysym ⇧}K}, \texttt{Ctrl+N} becomes \texttt{{\keysym ⌘}N}, and \texttt{Ctrl + $\rightarrow$} becomes \texttt{{\keysym ⌘}$\rightarrow$}. \\
+\texttt{Alt} & \texttt{{\keysym ⌥}} Option & \texttt{Alt+K} becomes \texttt{{\keysym ⌥}K}, and \texttt{Ctrl+Alt+C} becomes \texttt{{\keysym ⌘}{\keysym ⌥}C}. \\
+\texttt{Shift} & \texttt{{\keysym ⇧}} Shift & Same modifier \\
+\texttt{Delete} & \texttt{{\keysym ⌫}} Delete key & Delete the selection or the object under the pointer. \\
+\texttt{Ctrl + drag} (duplicate selection) & \texttt{{\keysym ⌘} + drag} & \\
+\texttt{Ctrl + wheel} (zoom) & \texttt{{\keysym ⌘} + wheel}, or pinch with two fingers & A two-finger swipe pans the canvas. \\
+Right-click (context menu) & Two-finger click on the trackpad, or \texttt{{\keysym ⌃}} Control-click & \\
+\bottomrule
+\end{longtable}
+}
+
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{With the canvas focused, \texttt{{\keysym ⌘}H} selects a hashed wedge} (\texttt{Ctrl+H} on Windows and Linux). To hide the app, choose JChemDraft $\rightarrow$ Hide JChemDraft in the menu bar. When editing a text box, \texttt{{\keysym ⌘}H} retains its standard macOS behavior.
+\item \textbf{Function keys.} MacBook keyboards normally use the top row for brightness, volume, and other system controls. Hold \texttt{fn} to use \texttt{F2}, \texttt{F3}, \texttt{F5}, \texttt{F6}, or \texttt{F7}. For example, \texttt{fn+F5} restores actual size. Alternatively, open System Settings $\rightarrow$ Keyboard $\rightarrow$ Keyboard Shortcuts $\rightarrow$ Function Keys and enable “Use F1, F2, etc. keys as standard function keys.”
+\item Standard Mac shortcuts include \texttt{{\keysym ⌘}Q} to quit, \texttt{{\keysym ⌘}O} to open, \texttt{{\keysym ⌘}S} to save, \texttt{{\keysym ⌘}W} to close the window, \texttt{{\keysym ⌘}M} to minimize, and \texttt{{\keysym ⌘}Z} / \texttt{{\keysym ⌘}{\keysym ⇧}Z} to undo / redo. Right-click the JChemDraft icon in the Dock to see all open document windows.
+\end{itemize}
+
+\section{Naming}
+
+\textbf{Place a systematic name below a compound.} Box-select or double-click the molecule and press \texttt{Ctrl+N}, or right-click it and choose “Generate IUPAC Name Below Structure.” The name appears in a centered text box below the structure with the appropriate italics. To open a blank document in a new window, press \texttt{Ctrl+Shift+N}. On an empty canvas, \texttt{Ctrl+N} also resets the current window to a blank document.
+
+\section{Q\&A}
+
+\textbf{macOS says that the app cannot be opened because the developer cannot be verified.} On macOS 15 or later, double-click the app once, then open System Settings $\rightarrow$ Privacy \& Security and choose “Open Anyway.” On macOS 14, right-click JChemDraft and choose “Open.” The Terminal alternative is \texttt{xattr -dr com.apple.quarantine /\allowbreak{}Applications/\allowbreak{}JChemDraft.app}.
+
+\textbf{On macOS, the bond preview or selection frame is missing, or the app stops responding.} The fix is included in macOS development builds from 0.4.0 onward. Replace the installed app with the version in \texttt{JChemDraft-0.7.0-macOS-arm64.dmg}. If the problem persists, run \texttt{/\allowbreak{}Applications/\allowbreak{}JChemDraft.app/\allowbreak{}Contents/\allowbreak{}MacOS/\allowbreak{}JChemDraft --probe-gpu} in Terminal to check GPU detection. You can also start the software canvas using \texttt{open -a JChemDraft --args --software-canvas}. Send us the results.
+
+\textbf{Pressing \texttt{{\keysym ⌘}H} on a Mac hides the window.} Earlier versions let macOS interpret \texttt{{\keysym ⌘}H} as Hide. In the current version, the shortcut selects a hashed wedge when the canvas has focus. Click the JChemDraft icon in the Dock to show hidden windows.
+
+\textbf{Linux reports that the GLIBC version is too old.} Check the minimum glibc version listed in the Linux package’s README.txt. Run \texttt{ldd --version} to see the installed version.
+
+\textbf{At startup, the program says that Vulkan is unavailable and has switched to the software canvas.} The system has no usable Vulkan driver. All features remain available, although large documents may redraw more slowly. Install the latest driver from the GPU vendor to enable acceleration. Use \texttt{jchemdraft --probe-gpu} to check device detection.
+
+\section{Appendix: building JChemDraft from source}
+
+The paths below are relative to the \textbf{root of the source tree (\texttt{./})}, whether you unpacked a source archive or cloned the Git repository.
+
+\subsection{Source tree}
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.27\linewidth}>{\raggedright\arraybackslash}p{0.68\linewidth}@{}}
+\toprule
+\rowcolor{headbg}\textbf{Relative path} & \textbf{Contents} \\
+\midrule
+\endhead
+\texttt{CMakeLists.txt} & Top-level CMake configuration. C++20 and automated tests are enabled by default. \\
+\texttt{src/core/} & Molecular graph, two-way IUPAC naming, Open Babel integration and SVG, PDF and CDXML export. \\
+\texttt{src/gpu/} & Vulkan 1.2+ signed distance field (SDF) renderer and embedded glyph atlas. \\
+\texttt{src/ui/} & Qt 6 main window, five expandable tool palettes and interaction controller. \\
+\texttt{shaders/} & Vulkan vertex and fragment shaders, compiled with \texttt{qsb} and embedded at build time. \\
+\texttt{resources/} & Application icons, embedded fonts, 25 categories of molecular templates, 14 journal style presets and the offline IUPAC lexicon. \\
+\texttt{packaging/} & Packaging scripts and installer templates for Linux, Windows and macOS. \texttt{build\_macos\_native.py} builds the native Mac application and its DMG. \\
+\texttt{tools/} & IUPAC lexicon compiler. The \texttt{macos/} subdirectory contains native build and diagnostic scripts. \\
+\texttt{docs/manual/} & Chinese and English TeX masters, the \texttt{tex2md.py} converter and the versioned Markdown and PDF manuals. \\
+\bottomrule
+\end{longtable}
+}
+\subsection{Build requirements}
+You can build JChemDraft with the following tools and libraries.
+
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{Compiler and build tools.} A C++20 compiler (GCC $\geq$ 12, Clang $\geq$ 15 or MSVC 2022), CMake $\geq$ 3.22, Ninja or Make, and \texttt{pkg-config}. Python $\geq$ 3.9 is optional for building the application and is used by the packaging and documentation scripts.
+\item \textbf{Qt 6 (6.5 or later recommended).} Install Core, Gui, Widgets, Svg, PrintSupport and Test, plus Qt6ShaderTools for the \texttt{qsb} shader baker.
+\item \textbf{Graphics and compression.} Vulkan Headers, the Vulkan Loader and zlib. On macOS, also install MoltenVK.
+\item \textbf{Cheminformatics.} Open Babel $\geq$ 3.1, including the development headers, the \texttt{openbabel-3} library and runtime force-field data.
+\end{itemize}
+The commands below install the build dependencies on common platforms. \textbf{We will no longer support development on Windows.}
+
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{Ubuntu 24.04 / Debian 12 or later}
+\end{itemize}
+\begin{Verbatim}
+sudo apt update
+sudo apt install build-essential cmake ninja-build pkg-config zlib1g-dev \
+    libvulkan-dev qt6-base-dev qt6-svg-dev qt6-shader-baker libopenbabel-dev openbabel
+\end{Verbatim}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{Fedora 40 or later}
+\end{itemize}
+\begin{Verbatim}
+sudo dnf install gcc-c++ cmake ninja-build pkgconf-pkg-config zlib-devel \
+    vulkan-loader-devel vulkan-headers qt6-qtbase-devel qt6-qtsvg-devel \
+    qt6-qtshadertools openbabel-devel openbabel
+\end{Verbatim}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{macOS (Apple Silicon).} Use Homebrew for the build tools. Use conda-forge for Qt 6, Open Babel, MoltenVK and the Vulkan Loader. These libraries target older macOS versions so the packaged application runs on macOS 14 and later. Homebrew also offers Qt, but its builds run only on newer versions of macOS. For compatibility, the commands below use conda-forge for Qt.
+\end{itemize}
+\begin{Verbatim}
+brew install cmake ninja micromamba
+micromamba create -n jchemdraft-mac -c conda-forge qt6-main openbabel moltenvk \
+    libvulkan-loader libvulkan-headers zlib libcxx-devel
+# Build, run regression tests, assemble and sign the app, then create the DMG in dist/.
+python3 packaging/build_macos_native.py
+\end{Verbatim}
+You can also double-click \texttt{tools/\allowbreak{}macos/\allowbreak{}install\_toolchain.command} and then \texttt{tools/\allowbreak{}macos/\allowbreak{}build\_native.command} in Finder. See \texttt{tools/macos/README.md} for details.
+
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{Windows (MSYS2 UCRT64 / MinGW64)}
+\end{itemize}
+\begin{Verbatim}
+pacman -S --needed mingw-w64-ucrt-x86_64-toolchain mingw-w64-ucrt-x86_64-cmake \
+    mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-qt6-base \
+    mingw-w64-ucrt-x86_64-qt6-svg mingw-w64-ucrt-x86_64-qt6-shadertools \
+    mingw-w64-ucrt-x86_64-vulkan-headers mingw-w64-ucrt-x86_64-vulkan-loader \
+    mingw-w64-ucrt-x86_64-openbabel mingw-w64-ucrt-x86_64-nsis
+\end{Verbatim}
+\subsection{Building, testing and packaging}
+\begin{tipbox}\textbf{On macOS}, run \texttt{python3 packaging/\allowbreak{}build\_macos\_native.py} as described above to configure, build, test and package the application. The general CMake procedure below is for Linux and Windows. If using CMake directly on a Mac, launch the resulting bundle with \texttt{open build/JChemDraft.app}.\end{tipbox}
+Run the following commands from the repository root. The \texttt{build} directory contains intermediate files. You can use a different name or location, such as \texttt{my-build} or \texttt{\textasciitilde{}/jchemdraft-build}, provided you use the same path in all four steps. Once finished, you can remove the build directory without affecting the sources.
+
+\begin{Verbatim}
+# 1. Configure the source tree (.) in the build directory specified by -B.
+#    Another valid location is -B ~/jchemdraft-build.
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+# 2. Build in that directory, using the available CPU cores.
+cmake --build build -j
+
+# 3. Optionally run the tests (about one to two minutes).
+ctest --test-dir build --output-on-failure
+
+# 4. Launch the executable from the build directory.
+./build/jchemdraft
+\end{Verbatim}
+To keep a development build at a fixed location, copy the executable after it is built.
+
+\begin{Verbatim}
+# Replace ~/Apps/JChemDraft-dev with your preferred directory.
+mkdir -p ~/Apps/JChemDraft-dev
+cp build/jchemdraft ~/Apps/JChemDraft-dev/
+
+# Launch it from the new location.
+~/Apps/JChemDraft-dev/jchemdraft
+\end{Verbatim}
+\begin{tipbox}For a desktop icon, a menu entry and \texttt{.cdxml} file associations, create the Linux distribution with \texttt{packaging/\allowbreak{}build\_linux.py}. Then run \texttt{./install.sh --prefix \textless{}directory\textgreater{}} as described under Linux installation.\end{tipbox}
+Run the following commands from the repository root. When updating the manuals, edit both TeX masters in TeXstudio. Each uses the language and project version in its filename, as in \texttt{JChemDraft\_EN\_Manual\_0.7.0.tex}. For a new release, update the version in both filenames and on both covers to match \texttt{CMakeLists.txt}. Each generated Markdown or PDF file takes its name from the corresponding master.
+
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.48\linewidth}>{\raggedright\arraybackslash}p{0.47\linewidth}@{}}
+\toprule
+\rowcolor{headbg}\textbf{Command} & \textbf{Result} \\
+\midrule
+\endhead
+\texttt{python3 packaging/\allowbreak{}build\_linux.py} & Creates a self-contained Linux \texttt{.tar.gz} in \texttt{dist/}. The generated \texttt{dist/} and \texttt{build-linux-x86\_64/} directories can be removed and recreated. \\
+\texttt{python3 packaging/\allowbreak{}build\_macos\_native.py} & Run on a Mac to generate the DMG in \texttt{dist/}. The native build cache in \texttt{build-macos-native/} can be removed and rebuilt. \\
+\texttt{python3 docs/manual/tex2md.py} & Updates the Chinese and English Markdown manuals from the TeX masters for the current project version. \\
+\texttt{python3 docs/manual/tex2md.py --pdf} & Updates both Markdown manuals and uses XeLaTeX to compile both PDFs from the same masters. \\
+\bottomrule
+\end{longtable}
+}
+
+\section{Acknowledgements}
+
+Jimmy Chen conceived the project, designed the architecture, and debugged and reviewed the implementation. Gemini, Claude and GPT agents generated the code. We thank Ning Gao from our lab for testing and Rongchen Liu for financial support. Thank you for using JChemDraft. If it helps your research, please cite it. For questions, contact Jimmy at \texttt{jimmy@hajimmy.top}.
+
+\end{document}

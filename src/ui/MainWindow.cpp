@@ -1,0 +1,4159 @@
+// SPDX-FileCopyrightText: 2026 Jimmy Chen
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "MainWindow.hpp"
+#include "../core/IoOpenBabel.hpp"
+
+#include <QAbstractItemView>
+#include <algorithm>
+#include <QAbstractSpinBox>
+#include <QAction>
+#include <QButtonGroup>
+#include <QApplication>
+#include <QPointer>
+#include <QWindow>
+#include <QClipboard>
+#include <QCloseEvent>
+#include <QColorDialog>
+#include <QCryptographicHash>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFormLayout>
+#include <QFrame>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QInputDialog>
+#include <QKeyEvent>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPlainTextEdit>
+#include <QPolygonF>
+#include <QProcess>
+#include <QRadioButton>
+#include <QScreen>
+#include <QSettings>
+#include <QSpinBox>
+#include <QStatusBar>
+#include <QTableWidget>
+#include <QVBoxLayout>
+
+namespace xdc {
+
+namespace {
+
+class SoftwareFallbackCanvasWidget : public QWidget {
+public:
+    using PaintFn = std::function<void(QPainter&)>;
+    SoftwareFallbackCanvasWidget(ChemCanvasController* ctrl,
+                                 PaintFn paintFn,
+                                 std::function<void()> beforePressFn,
+                                 std::function<void(QPointF)> afterMoveFn,
+                                 std::function<void(QPointF, QPoint)> contextMenuFn,
+                                 QWidget* parent = nullptr)
+        : QWidget(parent),
+          ctrl_(ctrl),
+          paintFn_(std::move(paintFn)),
+          beforePressFn_(std::move(beforePressFn)),
+          afterMoveFn_(std::move(afterMoveFn)),
+          contextMenuFn_(std::move(contextMenuFn)) {
+        setMouseTracking(true);
+        setFocusPolicy(Qt::StrongFocus);
+        setAttribute(Qt::WA_OpaquePaintEvent, true);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setRenderHint(QPainter::TextAntialiasing, true);
+        if (paintFn_) paintFn_(p);
+    }
+
+    void mousePressEvent(QMouseEvent* e) override {
+        if (e->button() == Qt::RightButton) {
+            rightPressPos_ = e->position();
+            rightDragged_ = false;
+        }
+        if (beforePressFn_) beforePressFn_();
+        if (ctrl_) ctrl_->onMousePressed(e->position(), e->button(), e->modifiers());
+        update();
+    }
+
+    void mouseMoveEvent(QMouseEvent* e) override {
+        if ((e->buttons() & Qt::RightButton) && QLineF(rightPressPos_, e->position()).length() >= 5.0) {
+            rightDragged_ = true;
+        }
+        if (ctrl_) ctrl_->onMouseMoved(e->position(), e->buttons(), e->modifiers());
+        if (afterMoveFn_) afterMoveFn_(e->position());
+        update();
+    }
+
+    void mouseReleaseEvent(QMouseEvent* e) override {
+        if (ctrl_) ctrl_->onMouseReleased(e->position(), e->button(), e->modifiers());
+        if (e->button() == Qt::RightButton && !rightDragged_ && contextMenuFn_) {
+            contextMenuFn_(e->position(), e->globalPosition().toPoint());
+        }
+        update();
+    }
+
+    void mouseDoubleClickEvent(QMouseEvent* e) override {
+        if (ctrl_) ctrl_->onMouseDoubleClicked(e->position(), e->button(), e->modifiers());
+        update();
+    }
+
+    void wheelEvent(QWheelEvent* e) override {
+        if (ctrl_) ctrl_->onWheelScrolled(e->position(), e->pixelDelta(), e->angleDelta(), e->modifiers());
+        e->accept();
+        update();
+    }
+
+private:
+    ChemCanvasController* ctrl_ = nullptr;
+    PaintFn paintFn_;
+    std::function<void()> beforePressFn_;
+    std::function<void(QPointF)> afterMoveFn_;
+    std::function<void(QPointF, QPoint)> contextMenuFn_;
+    QPointF rightPressPos_{};
+    bool rightDragged_ = false;
+};
+
+// ---------------------------------------------------------------------------------------------
+// Interactive overlay for the QPainter fallback canvas.
+// IoChemBridge::paintSceneToPainter() only renders the *document* (it is the export renderer), so
+// without this the software canvas showed no rubber-band bond, no hover/sprout preview, no lasso /
+// marquee, no selection frame and no live previews -- which is exactly what happened on macOS when
+// the Vulkan loader could not be found. Mirrors section 5/11/12 of SceneBatchBuilder::buildInstances.
+// The painter must already be scaled to document points (1 unit = 1 pt).
+// ---------------------------------------------------------------------------------------------
+QColor overlayColor(uint32_t rgb, float alpha) {
+    return QColor(int((rgb >> 16) & 0xFF), int((rgb >> 8) & 0xFF), int(rgb & 0xFF), int(std::clamp(alpha, 0.0f, 1.0f) * 255.0f));
+}
+
+void paintOverlayBond(QPainter& p, QPointF a, QPointF b, BondOrder order, BondStereo stereo,
+                      const StyleSheet& st, const QColor& col) {
+    QLineF ln(a, b);
+    if (ln.length() < 1e-3) return;
+    QPointF dir = (b - a) / ln.length();
+    QPointF nrm(-dir.y(), dir.x());
+    if (stereo == BondStereo::SolidWedge || stereo == BondStereo::HashedWedge) {
+        const qreal half = st.boldWidthPt * 0.5;
+        QPointF w0 = b + nrm * half, w1 = b - nrm * half;
+        if (stereo == BondStereo::SolidWedge) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(col);
+            p.drawPolygon(QPolygonF({a, w0, w1}));
+        } else {
+            p.setPen(QPen(col, st.lineWidthPt, Qt::SolidLine, Qt::FlatCap));
+            const int bars = std::max(3, int(ln.length() / std::max(0.8f, st.hashSpacingPt)));
+            for (int i = 1; i <= bars; ++i) {
+                qreal t = qreal(i) / qreal(bars);
+                QPointF c = a + (b - a) * t;
+                p.drawLine(c + nrm * half * t, c - nrm * half * t);
+            }
+        }
+        return;
+    }
+    p.setPen(QPen(col, st.lineWidthPt, Qt::SolidLine, Qt::RoundCap));
+    p.setBrush(Qt::NoBrush);
+    p.drawLine(a, b);
+    const qreal off = st.doubleBondOffsetPt();
+    if (order == BondOrder::Double || order == BondOrder::Aromatic) {
+        p.drawLine(a + nrm * off + dir * off * 0.6, b + nrm * off - dir * off * 0.6);
+    } else if (order == BondOrder::Triple) {
+        p.drawLine(a + nrm * off, b + nrm * off);
+        p.drawLine(a - nrm * off, b - nrm * off);
+    }
+}
+
+void paintInteractionOverlay(QPainter& p, const ChemGraph& g, const StyleSheet& st,
+                             const CanvasOverlayState& ov, Vec2 camTL, const QRectF& visibleDocRect) {
+    auto P = [&](Vec2 v) { return QPointF(v.x - camTL.x, v.y - camTL.y); };
+    const float L = st.fixedBondLengthPt;
+    const QColor selHalo = overlayColor(0x3B82F6, 0.28f);
+    const QColor hot = ov.eraserHoverActive ? overlayColor(0xEF4444, 0.45f) : overlayColor(0x0EA5E9, 0.36f);
+    const QColor preview = overlayColor(0x0284C7, 0.88f);
+
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+
+    // Selection halos
+    p.setPen(Qt::NoPen);
+    p.setBrush(selHalo);
+    for (uint32_t aid : ov.sel.atoms) {
+        if (const Atom* a = g.findAtom(aid)) p.drawEllipse(P(a->pos), L * 0.28f, L * 0.28f);
+    }
+    p.setPen(QPen(selHalo, st.boldWidthPt * 1.45f * 2.0f, Qt::SolidLine, Qt::RoundCap));
+    for (uint32_t bid : ov.sel.bonds) {
+        if (const Bond* b = g.findBond(bid)) {
+            const Atom* a0 = g.findAtom(b->atomA);
+            const Atom* a1 = g.findAtom(b->atomB);
+            if (a0 && a1) p.drawLine(P(a0->pos), P(a1->pos));
+        }
+    }
+
+    // Ring-colour tool hover preview
+    if (ov.hoverRingAtoms.size() >= 3) {
+        QPolygonF ring;
+        for (uint32_t rid : ov.hoverRingAtoms) {
+            if (const Atom* a = g.findAtom(rid)) ring << P(a->pos);
+        }
+        const ColorRGBA& rc = ov.hoverRingPreviewColor;
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor::fromRgbF(rc.r, rc.g, rc.b, rc.a));
+        p.drawPolygon(ring);
+    }
+
+    // Hover hotspot + smart sprout preview (direction dot the next bond will take)
+    if (ov.hoverHit.kind == HitKind::Atom) {
+        if (const Atom* ha = g.findAtom(ov.hoverHit.id)) {
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(hot, 1.3f));
+            p.drawEllipse(P(ha->pos), L * 0.30f, L * 0.30f);
+            if (ov.showHoverSproutDot) {
+                p.setPen(QPen(overlayColor(0x38BDF8, 0.22f), 0.56f));
+                p.drawEllipse(P(ha->pos), L, L);
+                p.setPen(Qt::NoPen);
+                p.setBrush(overlayColor(0x0284C7, 0.32f));
+                for (const Vec2& c : ov.hoverCandidateDotsPt) p.drawEllipse(P(c), 0.9, 0.9);
+                paintOverlayBond(p, P(ha->pos), P(ov.hoverSproutPosPt), ov.rubberBondOrder, ov.rubberBondStereo,
+                                 st, overlayColor(0x10B981, 0.55f));
+                p.setPen(Qt::NoPen);
+                p.setBrush(overlayColor(0x10B981, 0.96f));
+                p.drawEllipse(P(ov.hoverSproutPosPt), 1.55, 1.55);
+            }
+        }
+    } else if (ov.hoverHit.kind == HitKind::Bond) {
+        if (const Bond* hb = g.findBond(ov.hoverHit.id)) {
+            const Atom* a0 = g.findAtom(hb->atomA);
+            const Atom* a1 = g.findAtom(hb->atomB);
+            if (a0 && a1) {
+                p.setPen(QPen(hot, st.boldWidthPt * 1.45f * 2.0f, Qt::SolidLine, Qt::RoundCap));
+                p.drawLine(P(a0->pos), P(a1->pos));
+            }
+        }
+    }
+
+    // Selection frame, corner handles, rotation handle and pivot
+    if (ov.hasSelectionFrame) {
+        const Rect2D& sf = ov.selectionFrameRectPt;
+        const QColor frameCol = overlayColor(0x2563EB, 0.72f);
+        QPen dash(frameCol, 0.7f, Qt::DashLine);
+        p.setPen(dash);
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(QRectF(P({sf.minX, sf.minY}), P({sf.maxX, sf.maxY})), 2.0, 2.0);
+        p.setPen(QPen(overlayColor(0x2563EB, 0.95f), 0.5f));
+        p.setBrush(Qt::white);
+        const Vec2 corners[4] = {{sf.minX, sf.minY}, {sf.maxX, sf.minY}, {sf.maxX, sf.maxY}, {sf.minX, sf.maxY}};
+        for (Vec2 c : corners) p.drawRect(QRectF(P(c) - QPointF(1.8, 1.8), QSizeF(3.6, 3.6)));
+        if (ov.selectionIsRotatable()) {
+            Vec2 topMid{(sf.minX + sf.maxX) * 0.5f, sf.minY};
+            p.setPen(QPen(frameCol, 0.35f));
+            p.drawLine(P(topMid), P(ov.rotationHandlePt));
+            p.setPen(QPen(overlayColor(0x0284C7, 0.98f), 0.58f));
+            p.setBrush(Qt::white);
+            p.drawEllipse(P(ov.rotationHandlePt), 2.3, 2.3);
+            if (!ov.sel.atoms.empty()) {
+                QColor piv = ov.customRotationPivotSet ? overlayColor(0xD97706, 0.95f) : overlayColor(0x0284C7, 0.88f);
+                QPointF pv = P(ov.rotationPivotPt);
+                p.setPen(QPen(piv, 0.42f));
+                p.setBrush(Qt::NoBrush);
+                p.drawEllipse(pv, 2.2, 2.2);
+                p.drawLine(pv - QPointF(3.1, 0), pv + QPointF(3.1, 0));
+                p.drawLine(pv - QPointF(0, 3.1), pv + QPointF(0, 3.1));
+            }
+        }
+    }
+
+    // Live 3-atom bond-angle arc
+    if (ov.hasAngleOverlay) {
+        Vec2 vA = (ov.angleArmAPt - ov.angleVertexPt).normalized();
+        Vec2 vC = (ov.angleArmCPt - ov.angleVertexPt).normalized();
+        float a0 = std::atan2(vA.y, vA.x), a1 = std::atan2(vC.y, vC.x), diff = a1 - a0;
+        while (diff > kPi) diff -= 2.0f * kPi;
+        while (diff < -kPi) diff += 2.0f * kPi;
+        const float r = std::max(7.0f, L * 0.52f);
+        QPainterPath arc;
+        for (int s = 0; s <= 16; ++s) {
+            float ang = a0 + diff * (float(s) / 16.0f);
+            QPointF q = P(ov.angleVertexPt + Vec2{std::cos(ang), std::sin(ang)} * r);
+            if (s == 0) arc.moveTo(q); else arc.lineTo(q);
+        }
+        p.setPen(QPen(overlayColor(0x059669, 0.90f), 0.38f));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(arc);
+        float mid = a0 + diff * 0.5f;
+        QPointF badge = P(ov.angleVertexPt + Vec2{std::cos(mid), std::sin(mid)} * (r + 8.5f));
+        QRectF br(badge - QPointF(13.5, 5.2), QSizeF(27.0, 10.4));
+        p.setBrush(overlayColor(0xECFDF5, 0.95f));
+        p.drawRoundedRect(br, 2.5, 2.5);
+        QFont f(QString::fromStdString(st.fontFamily));
+        f.setPointSizeF(7.2);
+        p.setFont(f);
+        p.setPen(overlayColor(0x065F46, 1.0f));
+        p.drawText(br, Qt::AlignCenter, QString::number(double(ov.angleDeg), 'f', 1) + QChar(0x00B0));
+    }
+
+    // Live previews
+    if (ov.hasRubberBandLine) {
+        paintOverlayBond(p, P(ov.rubberStartPt), P(ov.rubberEndPt), ov.rubberBondOrder, ov.rubberBondStereo, st, preview);
+        p.setPen(Qt::NoPen);
+        p.setBrush(preview);
+        p.drawEllipse(P(ov.rubberEndPt), 1.4, 1.4);
+    }
+    if (ov.hasPreviewChain && ov.previewChainPts.size() >= 2) {
+        p.setPen(QPen(preview, st.lineWidthPt, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        QPolygonF poly;
+        for (const Vec2& v : ov.previewChainPts) poly << P(v);
+        p.drawPolyline(poly);
+        p.setPen(Qt::NoPen);
+        p.setBrush(preview);
+        for (int i = 1; i < poly.size(); ++i) p.drawEllipse(poly[i], 1.25, 1.25);
+        QPointF tip = P(ov.previewChainPts.back() + Vec2{10.0f, -8.0f});
+        QRectF br(tip - QPointF(9.5, 5.5), QSizeF(19.0, 11.0));
+        p.setBrush(overlayColor(0x0284C7, 0.92f));
+        p.drawRoundedRect(br, 3.0, 3.0);
+        QFont f(QString::fromStdString(st.fontFamily));
+        f.setPointSizeF(8.2);
+        p.setFont(f);
+        p.setPen(Qt::white);
+        p.drawText(br, Qt::AlignCenter, QStringLiteral("C%1").arg(ov.previewChainPts.size()));
+    }
+    if (ov.hasPreviewSlash) {
+        p.setPen(QPen(overlayColor(0xDC2626, 0.90f), 1.1f, Qt::DashLine));
+        p.drawLine(P(ov.slashStartPt), P(ov.slashEndPt));
+    }
+    if (ov.hasPreviewArrow) {
+        const ReactionArrow& ar = ov.previewArrow;
+        QPainterPath path(P(ar.p0));
+        Vec2 tangentEnd;
+        if (ar.isLinear()) {
+            path.lineTo(P(ar.p3));
+            tangentEnd = ar.p3 - ar.p0;
+        } else {
+            path.cubicTo(P(ar.p1), P(ar.p2), P(ar.p3));
+            tangentEnd = ar.p3 - ar.p2;
+        }
+        p.setPen(QPen(preview, st.lineWidthPt * 1.2f, Qt::SolidLine, Qt::RoundCap));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(path);
+        if (ar.endTip != ArrowTipStyle::None && tangentEnd.lengthSq() > 1e-6f) {
+            Vec2 d = tangentEnd.normalized();
+            Vec2 n{-d.y, d.x};
+            const float hl = 6.0f * ar.headScale, hw = 2.4f * ar.headScale;
+            p.setPen(Qt::NoPen);
+            p.setBrush(preview);
+            p.drawPolygon(QPolygonF({P(ar.p3), P(ar.p3 - d * hl + n * hw), P(ar.p3 - d * hl - n * hw)}));
+        }
+    }
+    if (ov.hasPreviewCurve && ov.previewCurve.anchors.size() >= 2) {
+        const auto& an = ov.previewCurve.anchors;
+        QPainterPath path(P(an[0]));
+        if (ov.previewCurve.smoothSpline && an.size() > 2) {
+            for (size_t i = 1; i + 1 < an.size(); ++i) {
+                Vec2 m = (an[i] + an[i + 1]) * 0.5f;
+                path.quadTo(P(an[i]), P(m));
+            }
+            path.lineTo(P(an.back()));
+        } else {
+            for (size_t i = 1; i < an.size(); ++i) path.lineTo(P(an[i]));
+        }
+        p.setPen(QPen(preview, std::max(0.4f, ov.previewCurve.lineWidthPt), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(path);
+    }
+    auto drawPreviewRect = [&](const Rect2D& r) {
+        p.setPen(QPen(preview, 0.7f, Qt::DashLine));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(QRectF(P({r.minX, r.minY}), P({r.maxX, r.maxY})));
+    };
+    if (ov.hasPreviewBox) drawPreviewRect(ov.previewBox.rect);
+    if (ov.hasPreviewBracket) drawPreviewRect(ov.previewBracket.rect);
+    if (ov.hasPreviewTlc) drawPreviewRect(ov.previewTlc.rect);
+    if (ov.hasPreviewOrbital) {
+        const auto& o = ov.previewOrbital;
+        Vec2 d{std::cos(o.angleRad), std::sin(o.angleRad)};
+        p.setPen(QPen(preview, 0.8f, Qt::DashLine));
+        p.setBrush(Qt::NoBrush);
+        p.drawLine(P(o.center - d * o.lengthPt), P(o.center + d * o.lengthPt));
+        p.drawEllipse(P(o.center), 1.6, 1.6);
+    }
+    if (ov.hasPreviewTemplate && !ov.previewTemplateGraph.atoms().empty()) {
+        const QColor ghost = overlayColor(0x0284C7, 0.62f);
+        for (const auto& tb : ov.previewTemplateGraph.bonds()) {
+            const Atom* t0 = ov.previewTemplateGraph.findAtom(tb.atomA);
+            const Atom* t1 = ov.previewTemplateGraph.findAtom(tb.atomB);
+            if (t0 && t1) paintOverlayBond(p, P(t0->pos), P(t1->pos), tb.order, tb.stereo, st, ghost);
+        }
+    }
+    if (ov.hasMarqueeBox) {
+        QRectF mr(P({ov.marqueeRectPt.minX, ov.marqueeRectPt.minY}), P({ov.marqueeRectPt.maxX, ov.marqueeRectPt.maxY}));
+        p.setPen(Qt::NoPen);
+        p.setBrush(overlayColor(0x3B82F6, 0.08f));
+        p.drawRect(mr);
+        p.setPen(QPen(overlayColor(0x2563EB, 0.82f), 0.7f, Qt::DashLine));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(mr);
+    }
+    if (ov.hasLassoCurve && ov.lassoPointsPt.size() >= 2) {
+        QPolygonF poly;
+        for (const Vec2& v : ov.lassoPointsPt) poly << P(v);
+        p.setPen(QPen(overlayColor(0x0284C7, 0.85f), 0.84f, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        p.drawPolyline(poly);
+        if (poly.size() >= 3) {
+            p.setPen(QPen(overlayColor(0x0284C7, 0.38f), 0.64f, Qt::DashLine));
+            p.drawLine(poly.back(), poly.front());
+        }
+    }
+    const QPen guidePen(overlayColor(0xEC4899, 0.65f), 0.56f);
+    if (ov.snapGuideXActive) {
+        p.setPen(guidePen);
+        p.drawLine(QPointF(ov.snapGuideX - camTL.x, visibleDocRect.top() - camTL.y),
+                   QPointF(ov.snapGuideX - camTL.x, visibleDocRect.bottom() - camTL.y));
+    }
+    if (ov.snapGuideYActive) {
+        p.setPen(guidePen);
+        p.drawLine(QPointF(visibleDocRect.left() - camTL.x, ov.snapGuideY - camTL.y),
+                   QPointF(visibleDocRect.right() - camTL.x, ov.snapGuideY - camTL.y));
+    }
+    p.restore();
+}
+
+} // namespace
+
+QVulkanInstance* MainWindow::sharedVkInstance_ = nullptr;
+
+void MainWindow::setSharedVulkanInstance(QVulkanInstance* inst) {
+    sharedVkInstance_ = inst;
+}
+
+QList<MainWindow*> MainWindow::documentWindows() {
+    QList<MainWindow*> out;
+    for (QWidget* w : QApplication::topLevelWidgets()) {
+        if (auto* mw = qobject_cast<MainWindow*>(w)) {
+            if (mw->isVisible() || mw->isMinimized()) out.push_back(mw);
+        }
+    }
+    return out;
+}
+
+MainWindow* MainWindow::activeDocumentWindow() {
+    if (auto* mw = qobject_cast<MainWindow*>(QApplication::activeWindow())) return mw;
+    QList<MainWindow*> all = documentWindows();
+    return all.isEmpty() ? nullptr : all.back();
+}
+
+MainWindow* MainWindow::createDocumentWindow(MainWindow* cascadeFrom) {
+    auto* w = new MainWindow(sharedVkInstance_);
+    w->setAttribute(Qt::WA_DeleteOnClose, true);
+    if (cascadeFrom) {
+        w->setScreen(cascadeFrom->screen());
+        w->resize(cascadeFrom->size());
+        w->initialFramePosition_ = cascadeFrom->pos() + QPoint(28, 28);
+    } else if (!w->restoreGeometry(uiSettings().value("ui/windowGeometry").toByteArray())) {
+        const QRect area = w->screen()->availableGeometry();
+        w->resize(QSize(1500, 920).boundedTo(area.size() * 0.9));
+        w->initialFramePosition_ = area.center() - w->rect().center();
+    }
+    if (w->initialFramePosition_) w->move(*w->initialFramePosition_);
+    w->clampToScreen(w->screen());
+    return w;
+}
+
+void MainWindow::clampToScreen(QScreen* target) {
+    if (!target || isMaximized() || isFullScreen()) return;
+    const QRect area = target->availableGeometry();
+    const QMargins frame = windowHandle() ? windowHandle()->frameMargins() : QMargins();
+    const QSize available = area.marginsRemoved(frame).size();
+    setMinimumSize(QSize(560, 420).boundedTo(available));
+    const QSize bounded = size().boundedTo(available);
+    if (size() != bounded) resize(bounded);
+    const QSize outer = bounded.grownBy(frame);
+    const QPoint position(std::clamp(x(), area.x(), area.x() + std::max(0, area.width() - outer.width())),
+                          std::clamp(y(), area.y(), area.y() + std::max(0, area.height() - outer.height())));
+    // restoreGeometry knows whether its position includes the frame. An unnecessary
+    // move before the native window is shown would add the title-bar offset again.
+    if (pos() != position) move(position);
+}
+
+void MainWindow::showEvent(QShowEvent* event) {
+    QMainWindow::showEvent(event);
+    // Decorations and their actual margins are available after the native show.
+    QTimer::singleShot(0, this, [this] {
+        if (initialFramePosition_) {
+            move(*initialFramePosition_);
+            initialFramePosition_.reset();
+        }
+        clampToScreen(screen());
+    });
+}
+
+void MainWindow::closeEvent(QCloseEvent* event) {
+    QMainWindow::closeEvent(event);
+    if (event->isAccepted() && documentWindows().size() == 1)
+        uiSettings().setValue("ui/windowGeometry", saveGeometry());
+}
+
+void MainWindow::resizeEvent(QResizeEvent* event) {
+    QMainWindow::resizeEvent(event);
+    updateRightDrawer();
+}
+
+void MainWindow::updateRightDrawer() {
+    if (!rightDrawer_) return;
+    const bool visible = drawerPreference_.value_or(width() >= 1100);
+    if (rightDrawer_->isHidden() == !visible && !drawerAction_->icon().isNull()) return;
+    rightDrawer_->setVisible(visible);
+    drawerAction_->setChecked(visible);
+    drawerAction_->setIcon(VectorIconFactory::makeDrawerChevron(visible));
+    drawerAction_->setToolTip(visible ? i18n::tr(language_, "隐藏右侧快捷栏") : drawerAction_->text());
+}
+
+MainWindow* MainWindow::openDocumentInBestWindow(const QString& path, MainWindow* preferred) {
+    if (path.isEmpty()) return nullptr;
+    const QString canon = QFileInfo(path).canonicalFilePath();
+    // Already open somewhere? Just bring that window forward instead of opening a second copy.
+    for (MainWindow* mw : documentWindows()) {
+        if (!mw->currentFilePath_.isEmpty() && QFileInfo(mw->currentFilePath_).canonicalFilePath() == canon) {
+            mw->show();
+            mw->raise();
+            mw->activateWindow();
+            return mw;
+        }
+    }
+    if (preferred && preferred->isPristineDocument()) {
+        if (preferred->openDocumentPath(path)) {
+            preferred->raise();
+            preferred->activateWindow();
+            return preferred;
+        }
+        return nullptr;
+    }
+    MainWindow* w = createDocumentWindow(preferred ? preferred : activeDocumentWindow());
+    w->show();
+    if (!w->openDocumentPath(path)) {
+        w->close();
+        return nullptr;
+    }
+    w->raise();
+    w->activateWindow();
+    return w;
+}
+
+bool MainWindow::isPristineDocument() const {
+    if (!currentFilePath_.isEmpty() || inlineEditor_->isEditing() || controller_->hasUncommittedDrawing()) return false;
+    const ChemGraph& g = controller_->graph();
+    return g.atoms().empty() && g.bonds().empty() && g.arrows().empty() && g.curves().empty() &&
+           g.boxes().empty() && g.brackets().empty() && g.captions().empty() && g.symbols().empty() &&
+           g.orbitals().empty() && g.tlcPlates().empty() && g.ringFills().empty() &&
+           !controller_->undoStack().canUndo() && documentDigest() == savedDigest_;
+}
+
+QByteArray MainWindow::documentDigest() const {
+    // Several tools edit annotations, styles or pages directly, outside the graph undo stack.
+    const auto xml = IoChemBridge::writeCdxmlString(controller_->graph(), controller_->style(), controller_->pages());
+    return QCryptographicHash::hash(QByteArrayView(xml.data(), qsizetype(xml.size())), QCryptographicHash::Sha256);
+}
+
+void MainWindow::updateWindowTitleFromPath() {
+    const QString name = currentFilePath_.isEmpty() ? i18n::tr(language_, "未命名.cdxml") : QFileInfo(currentFilePath_).fileName();
+    setWindowTitle(QString("%1 — JChemDraft").arg(name));
+    setWindowFilePath(currentFilePath_);
+}
+
+void MainWindow::updateUndoRedoButtons() {
+    if (btnUndo_) btnUndo_->setEnabled(controller_->undoStack().canUndo());
+    if (btnRedo_) btnRedo_->setEnabled(controller_->undoStack().canRedo());
+}
+
+void MainWindow::rebuildWindowMenu() {
+    if (!windowMenu_) return;
+    windowMenu_->clear();
+    windowMenu_->addAction(i18n::tr(language_, "最小化"), QKeySequence(Qt::CTRL | Qt::Key_M), this, &QWidget::showMinimized);
+    windowMenu_->addSeparator();
+    const QList<MainWindow*> all = documentWindows();
+    int idx = 1;
+    for (MainWindow* mw : all) {
+        const QString name = mw->currentFilePath_.isEmpty() ? i18n::tr(language_, "未命名.cdxml") : QFileInfo(mw->currentFilePath_).fileName();
+        QAction* act = windowMenu_->addAction(QString("%1. %2").arg(idx++).arg(name));
+        act->setCheckable(true);
+        act->setChecked(mw == this);
+        QPointer<MainWindow> target(mw);
+        connect(act, &QAction::triggered, this, [target]() {
+            if (!target) return;
+            if (target->isMinimized()) target->showNormal();
+            target->show();
+            target->raise();
+            target->activateWindow();
+        });
+    }
+}
+
+MainWindow::MainWindow(QVulkanInstance* vkInstance, QWidget* parent)
+    : QMainWindow(parent),
+      vkInstance_(vkInstance),
+      controller_(new ChemCanvasController(this)) {
+    updateWindowTitleFromPath();
+    setMinimumSize(560, 420);
+    applyModernStylesheet();
+    buildMenus();
+
+    auto* rootWidget = new QWidget(this);
+    auto* rootVBox = new QVBoxLayout(rootWidget);
+    rootVBox->setContentsMargins(0, 0, 0, 0);
+    rootVBox->setSpacing(0);
+
+    rootVBox->addWidget(new StudioBarScrollArea(buildTopStudioBars()));
+
+    auto* workspaceHBox = new QHBoxLayout();
+    workspaceHBox->setContentsMargins(0, 0, 0, 0);
+    workspaceHBox->setSpacing(0);
+
+    workspaceHBox->addWidget(buildLeftToolPalette());
+
+    auto* canvasGridWidget = new QWidget(this);
+    auto* grid = new QGridLayout(canvasGridWidget);
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setSpacing(0);
+
+    auto* cornerBox = new QLabel("cm", this);
+    cornerBox->setFixedSize(20, 20);
+    cornerBox->setAlignment(Qt::AlignCenter);
+    cornerBox->setStyleSheet("background:#F1F5F9; color:#64748B; font-size:8pt; border-right:1px solid #CBD5E1; border-bottom:1px solid #CBD5E1;");
+
+    topRuler_ = new CanvasRulerWidget(Qt::Horizontal, this);
+    leftRuler_ = new CanvasRulerWidget(Qt::Vertical, this);
+
+    canvasStack_ = new QStackedWidget(canvasGridWidget);
+    canvasStack_->setMinimumSize(200, 150);
+
+    auto paintCanvasScene = [this](QPainter& p, const VectorSceneSkipFilter& skip) {
+        p.fillRect(QRect(0, 0, canvasStack_->width(), canvasStack_->height()), QColor(0xEE, 0xF2, 0xF7));
+        float ppp = std::max(0.05f, controller_->pixelsPerPt());
+        Vec2 camTL = controller_->camTopLeftPt();
+        p.save();
+        p.scale(ppp, ppp);
+        for (uint32_t r = 0; r < controller_->pages().rows(); ++r) {
+            for (uint32_t c = 0; c < controller_->pages().cols(); ++c) {
+                Rect2D pr = controller_->pages().pageRect(r, c);
+                QRectF qr(pr.minX - camTL.x, pr.minY - camTL.y, pr.width(), pr.height());
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor(0xCB, 0xD5, 0xE1, 185));
+                p.drawRect(qr.translated(2.2, 2.2));
+                p.setPen(QPen(QColor(0x94, 0xA3, 0xB8), 0.7));
+                p.setBrush(Qt::white);
+                p.drawRect(qr);
+                Rect2D mr = controller_->pages().pageInnerMarginRect(r, c);
+                QRectF qm(mr.minX - camTL.x, mr.minY - camTL.y, mr.width(), mr.height());
+                p.setPen(QPen(QColor(0xE2, 0xE8, 0xF0), 0.45, Qt::DashLine));
+                p.setBrush(Qt::NoBrush);
+                p.drawRect(qm);
+            }
+        }
+        IoChemBridge::paintSceneToPainter(
+            p, controller_->graph(), controller_->style(),
+            camTL, /*transparentBackground=*/false, /*outlineTextAsPaths=*/false,
+            controller_->autoFormulaSubscript(), skip);
+        p.restore();
+    };
+
+    if (vkInstance_) {
+        vulkanWin_ = new VulkanChemWindow(vkInstance_, GpuPowerPreference::AutoAdaptive);
+        vulkanWin_->setFrameBuildCallback([this](QSize logicalSz,
+                                                 float dpr,
+                                                 uint64_t vramCap,
+                                                 const SdfGlyphAtlas& atlas,
+                                                 CameraUBO& outUbo,
+                                                 std::vector<SdfInstance>& outInst,
+                                                 uint32_t& outCulled) {
+            uint32_t unusedThreads = 1;
+            controller_->buildGpuFrame(logicalSz, dpr, vramCap, atlas, outUbo, outInst, outCulled, unusedThreads);
+        });
+#if defined(Q_OS_MACOS)
+        // The embedded Vulkan QWindow must never become Qt's focus window: on macOS the native menu bar is
+        // looked up from the focus window when the document window becomes key, and an embedded child window
+        // has no QMenuBar -> File / Edit / ... silently vanished from the system menu bar (0.5.0 regression).
+        // Keyboard input still reaches the canvas through the container widget (StrongFocus) and this
+        // window's app-wide key filter. Linux / Windows keep their in-window QMenuBar and the 0.4.0 behaviour.
+        vulkanWin_->setFlag(Qt::WindowDoesNotAcceptFocus, true);
+#endif
+        vulkanContainer_ = QWidget::createWindowContainer(vulkanWin_, canvasStack_);
+        vulkanContainer_->setFocusPolicy(Qt::StrongFocus);
+    } else {
+        vulkanWin_ = nullptr;
+        vulkanContainer_ = new SoftwareFallbackCanvasWidget(
+            controller_,
+            [this, paintCanvasScene](QPainter& p) {
+                paintCanvasScene(p, VectorSceneSkipFilter{});
+                // Live interaction layer (rubber band, hover/sprout dot, lasso, marquee, selection frame, previews)
+                const float ppp = std::max(0.05f, controller_->pixelsPerPt());
+                const Vec2 camTL = controller_->camTopLeftPt();
+                const QRectF visibleDoc(camTL.x, camTL.y,
+                                        canvasStack_->width() / ppp, canvasStack_->height() / ppp);
+                p.save();
+                p.scale(ppp, ppp);
+                paintInteractionOverlay(p, controller_->graph(), controller_->style(), controller_->overlay(),
+                                        camTL, visibleDoc);
+                p.restore();
+            },
+            [this]() {
+                if (inlineEditor_ && inlineEditor_->isEditing()) inlineEditor_->commitAndClose();
+                restoreCanvasKeyboardFocus();
+            },
+            [this](QPointF pos) { updateRulers(pos); },
+            [this](QPointF localPos, QPoint globalPos) { onCanvasContextMenu(localPos, globalPos); },
+            canvasStack_);
+    }
+
+    editBackdrop_ = new CanvasEditBackdropWidget(
+        paintCanvasScene,
+        [this](QPointF clickPx) {
+            if (inlineEditor_ && inlineEditor_->isEditing()) {
+                inlineEditor_->requestCloseFromOutsideClick(clickPx, [this](QPointF pt) {
+                    if (controller_->activeTool() == ActiveTool::AtomOrCaptionText) {
+                        controller_->triggerInlineEditAtScreenPos(pt);
+                    }
+                });
+            }
+        },
+        canvasStack_);
+
+    inlineEditor_ = new InlineCanvasTextEditor(editBackdrop_);
+
+    canvasStack_->addWidget(vulkanContainer_); // Page 0: Live Vulkan 1.4 SDF Canvas
+    canvasStack_->addWidget(editBackdrop_);    // Page 1: Wayland-Safe Same-Surface Rich Edit Backdrop
+
+    grid->addWidget(cornerBox, 0, 0);
+    grid->addWidget(topRuler_, 0, 1);
+    grid->addWidget(leftRuler_, 1, 0);
+    grid->addWidget(canvasStack_, 1, 1);
+    grid->setRowStretch(1, 1);
+    grid->setColumnStretch(1, 1);
+
+    workspaceHBox->addWidget(canvasGridWidget, 1);
+    rightDrawer_ = buildRightQuickDrawer();
+    workspaceHBox->addWidget(rightDrawer_);
+    updateRightDrawer();
+
+    rootVBox->addLayout(workspaceHBox, 1);
+    setCentralWidget(rootWidget);
+    buildBottomStatusBar();
+
+    qApp->installEventFilter(this);
+
+    if (vulkanWin_) {
+        connect(vulkanWin_, &VulkanChemWindow::canvasMousePressed, this,
+                [this](QPointF pos, Qt::MouseButton btn, Qt::KeyboardModifiers mods) {
+            if (inlineEditor_ && inlineEditor_->isEditing()) {
+                inlineEditor_->commitAndClose();
+            }
+            restoreCanvasKeyboardFocus();
+            controller_->onMousePressed(pos, btn, mods);
+        });
+        connect(vulkanWin_, &VulkanChemWindow::canvasMouseMoved, this,
+                [this](QPointF pos, Qt::MouseButtons btns, Qt::KeyboardModifiers mods) {
+            if (QApplication::activePopupWidget() == nullptr && QApplication::activeModalWidget() == nullptr) {
+                QWidget* fw = QApplication::focusWidget();
+                if (fw && (qobject_cast<QComboBox*>(fw) || qobject_cast<QAbstractSpinBox*>(fw)) && !fw->hasFocus()) {
+                    restoreCanvasKeyboardFocus();
+                }
+            }
+            controller_->onMouseMoved(pos, btns, mods);
+            updateRulers(pos);
+        });
+        connect(vulkanWin_, &VulkanChemWindow::canvasMouseReleased, controller_, &ChemCanvasController::onMouseReleased);
+        connect(vulkanWin_, &VulkanChemWindow::canvasMouseDoubleClicked, controller_, &ChemCanvasController::onMouseDoubleClicked);
+        connect(vulkanWin_, &VulkanChemWindow::canvasWheelScrolled, controller_, &ChemCanvasController::onWheelScrolled);
+        connect(vulkanWin_, &VulkanChemWindow::canvasPinchZoomed, controller_, &ChemCanvasController::onPinchZoomed);
+        connect(vulkanWin_, &VulkanChemWindow::canvasContextMenuRequested, this, &MainWindow::onCanvasContextMenu);
+    }
+
+    connect(controller_, &ChemCanvasController::cursorShapeRequested, this, [this](Qt::CursorShape shape) {
+        if (vulkanWin_) vulkanWin_->setCursor(shape);
+        else if (vulkanContainer_) vulkanContainer_->setCursor(shape);
+    });
+    connect(controller_, &ChemCanvasController::toolStateChanged, this, &MainWindow::syncToolButtonsFromController);
+    connect(controller_, &ChemCanvasController::strokeStateChanged, this, &MainWindow::syncStrokeControlsFromController);
+    connect(controller_, &ChemCanvasController::selectionTypographyChanged, this, &MainWindow::syncTypographyControlsFromController);
+    connect(controller_, &ChemCanvasController::sceneChanged, this, [this]() {
+        if (vulkanWin_) vulkanWin_->requestUpdate();
+        else if (vulkanContainer_) vulkanContainer_->update();
+        if (editBackdrop_ && canvasStack_ && canvasStack_->currentIndex() == 1) editBackdrop_->update();
+        updateFormulaAndPageStatus();
+        updateUndoRedoButtons();
+    });
+    connect(controller_, &ChemCanvasController::viewTransformChanged, this, [this]() {
+        updateRulers();
+        if (!vulkanWin_ && vulkanContainer_) {
+            vulkanContainer_->update();
+        }
+        if (editBackdrop_ && canvasStack_ && canvasStack_->currentIndex() == 1) {
+            editBackdrop_->update();
+        }
+        if (inlineEditor_ && inlineEditor_->isEditing()) {
+            QPoint anchorPx = controller_->docToScreenPx(inlineEditor_->docAnchorPt()).toPoint();
+            inlineEditor_->repositionFromDocAnchor(anchorPx, controller_->pixelsPerPt());
+        }
+        if (zoomCombo_) {
+            zoomCombo_->blockSignals(true);
+            zoomCombo_->setCurrentText(QString("%1%").arg(int(std::round(controller_->zoom() * 100.0f))));
+            zoomCombo_->blockSignals(false);
+        }
+    });
+    connect(controller_, &ChemCanvasController::requestFitPageInView, this, [this]() {
+        controller_->fitPageInView(vulkanContainer_->size());
+    });
+    connect(controller_, &ChemCanvasController::statusMessageRequested, this, [this](const QString& msg) {
+        if (hintLabel_) hintLabel_->setText(msg);
+    });
+    connect(controller_, &ChemCanvasController::requestInlineAtomEditor, this, &MainWindow::onInlineAtomEditorRequested);
+    connect(controller_, &ChemCanvasController::requestInlineCaptionEditor, this, &MainWindow::onInlineCaptionEditorRequested);
+    connect(controller_, &ChemCanvasController::requestInlineTlcLaneEditor, this, &MainWindow::onInlineTlcLaneEditorRequested);
+    connect(controller_, &ChemCanvasController::requestEditTlcPlateDialog, this, &MainWindow::onEditTlcPlateDialog);
+
+    syncUiFromStyle();
+    syncStrokeControlsFromController();
+    syncTypographyControlsFromController();
+    syncToolButtonsFromController();
+    updateFormulaAndPageStatus();
+    updateRulers();
+    savedDigest_ = documentDigest();
+    restoreCanvasKeyboardFocus();
+}
+
+void MainWindow::commitActiveInlineEditor() {
+    if (inlineEditor_ && inlineEditor_->isEditing()) {
+        inlineEditor_->commitAndClose();
+    }
+}
+
+void MainWindow::restoreCanvasKeyboardFocus() {
+    if (inlineEditor_ && inlineEditor_->isEditing()) return;
+    if (QApplication::activePopupWidget() != nullptr || QApplication::activeModalWidget() != nullptr) return;
+    if (vulkanContainer_) vulkanContainer_->setFocus(Qt::MouseFocusReason);
+}
+
+bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == canvasStack_ && event->type() == QEvent::Resize && controller_->isPageFitted())
+        controller_->fitPageInView(static_cast<QResizeEvent*>(event)->size());
+    if (inlineEditor_ && inlineEditor_->isEditing()) return false;
+    if (QApplication::activeModalWidget() != nullptr || QApplication::activePopupWidget() != nullptr) return false;
+    if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease || event->type() == QEvent::ShortcutOverride) {
+        // Several document windows each install this app-wide filter: only handle keys aimed at THIS window.
+        bool mine = (watched == vulkanWin_);
+        if (!mine) {
+            if (auto* w = qobject_cast<QWidget*>(watched)) mine = (w->window() == this);
+            else if (auto* qw = qobject_cast<QWindow*>(watched)) mine = (qw == windowHandle());
+        }
+        if (!mine) return false;
+    }
+
+#if defined(__APPLE__)
+    // macOS: Qt maps Ctrl -> Command, so the documented Ctrl+H (hashed wedge) is Command-H, which Cocoa's
+    // app menu owns as "Hide JChemDraft" -- pressing it hid the whole app. Claim the shortcut while the
+    // drawing canvas has focus (Photoshop-style) so the KeyPress reaches the hotkey handler below; text
+    // fields keep the system behaviour, and Hide stays available from the JChemDraft menu.
+    if (event->type() == QEvent::ShortcutOverride) {
+        auto* ke = static_cast<QKeyEvent*>(event);
+        const Qt::KeyboardModifiers mods = ke->modifiers() & ~Qt::KeypadModifier;
+        if (ke->key() == Qt::Key_H && mods == Qt::ControlModifier) {
+            QWidget* fw = QApplication::focusWidget();
+            const bool textInput = fw && (qobject_cast<QLineEdit*>(fw) || qobject_cast<QTextEdit*>(fw) ||
+                                          qobject_cast<QAbstractSpinBox*>(fw) || qobject_cast<QComboBox*>(fw));
+            if (!textInput) {
+                event->accept();
+                return true;
+            }
+        }
+    }
+#endif
+
+    if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
+        QWidget* fw = QApplication::focusWidget();
+        // Only let text input boxes capture keys while user is actively typing inside a SpinBox/Editable Combo!
+        if (fw && (qobject_cast<QLineEdit*>(fw) || qobject_cast<QTextEdit*>(fw) ||
+                   qobject_cast<QAbstractSpinBox*>(fw) || qobject_cast<QComboBox*>(fw))) {
+            auto* ke = static_cast<QKeyEvent*>(event);
+            if (event->type() == QEvent::KeyPress &&
+                (ke->key() == Qt::Key_Escape || ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter)) {
+                // Let the field commit its value before moving focus back to the canvas.
+                QTimer::singleShot(0, this, &MainWindow::restoreCanvasKeyboardFocus);
+            }
+            return false;
+        }
+
+        auto* ke = static_cast<QKeyEvent*>(event);
+        if (ke->key() == Qt::Key_Space && !ke->isAutoRepeat()) {
+            controller_->setTemporarySpacePan(event->type() == QEvent::KeyPress);
+            return true;
+        }
+        if (event->type() == QEvent::KeyPress) {
+            controller_->onKeyPressed(ke->key(), ke->text(), ke->modifiers());
+            return true;
+        }
+    }
+    return false;
+}
+
+void MainWindow::applyModernStylesheet() {
+    setStyleSheet(R"(
+        QMainWindow, QWidget {
+            background-color: #F8FAFC;
+            color: #1E293B;
+            font-family: "Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Inter", "Segoe UI", "DejaVu Sans", "Droid Sans Fallback", sans-serif;
+            font-size: 9.0pt;
+        }
+        QMenuBar {
+            background-color: #FFFFFF;
+            border-bottom: 1px solid #EAEEF4;
+            padding: 3px 8px;
+            color: #334155;
+        }
+        QMenuBar::item {
+            padding: 4px 9px;
+            border-radius: 5px;
+            background: transparent;
+        }
+        QMenuBar::item:selected {
+            background-color: #F1F5F9;
+            color: #0F172A;
+        }
+        QMenu {
+            background-color: #FFFFFF;
+            border: 1px solid #E2E8F0;
+            border-radius: 8px;
+            padding: 5px;
+        }
+        QMenu::separator {
+            height: 1px;
+            background: #F1F5F9;
+            margin: 4px 6px;
+        }
+        QMenu::item {
+            padding: 6px 18px;
+            border-radius: 5px;
+            color: #1E293B;
+        }
+        QMenu::item:selected {
+            background-color: #EFF6FF;
+            color: #1D4ED8;
+        }
+        QToolButton, QPushButton {
+            background-color: #F8FAFC;
+            border: 1px solid #E2E8F0;
+            border-radius: 6px;
+            padding: 2px 8px;
+            color: #334155;
+        }
+        QToolButton:hover, QPushButton:hover {
+            background-color: #F1F5F9;
+            border-color: #CBD5E1;
+            color: #0F172A;
+        }
+        QToolButton:pressed, QPushButton:pressed {
+            background-color: #E2E8F0;
+        }
+        QToolButton:checked, QPushButton:checked {
+            background-color: #EFF6FF;
+            border: 1px solid #93C5FD;
+            color: #1D4ED8;
+            font-weight: 600;
+        }
+        QWidget#leftPalette QToolButton {
+            background-color: transparent;
+            border: 1px solid transparent;
+            border-radius: 7px;
+            padding: 2px;
+        }
+        QWidget#leftPalette QToolButton:hover {
+            background-color: #F1F5F9;
+            border: 1px solid #E2E8F0;
+        }
+        QWidget#leftPalette QToolButton:checked {
+            background-color: #EFF6FF;
+            border: 1px solid #93C5FD;
+        }
+        QComboBox, QDoubleSpinBox, QSpinBox {
+            background-color: #F8FAFC;
+            border: 1px solid #E2E8F0;
+            border-radius: 6px;
+            padding: 2px 6px;
+            min-height: 22px;
+            color: #1E293B;
+        }
+        QComboBox:hover, QDoubleSpinBox:hover, QSpinBox:hover {
+            background-color: #FFFFFF;
+            border-color: #CBD5E1;
+        }
+        QComboBox:focus, QDoubleSpinBox:focus, QSpinBox:focus {
+            background-color: #FFFFFF;
+            border-color: #3B82F6;
+        }
+        QComboBox:disabled, QDoubleSpinBox:disabled, QSpinBox:disabled {
+            background-color: #F8FAFC;
+            color: #94A3B8;
+            border-color: #F1F5F9;
+        }
+        QComboBox::drop-down {
+            border: none;
+            width: 16px;
+        }
+        QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {
+            border: none;
+            background: transparent;
+            width: 13px;
+        }
+        QCheckBox {
+            color: #475569;
+            spacing: 5px;
+        }
+        QStatusBar {
+            background-color: #FFFFFF;
+            border-top: 1px solid #EAEEF4;
+        }
+    )");
+}
+
+void MainWindow::populateCopyAsMenu(QMenu* menu) {
+    menu->addAction(i18n::tr(language_, "智能复制：1200 DPI 全透明 PNG + 矢量 SVG + CDXML (Ctrl+C)"), this, [this]() {
+        controller_->copySelectionAs(ClipboardCopyFormat::SmartTransparentHdAndVector);
+    });
+    menu->addAction(i18n::tr(language_, "复制为 纯矢量 SVG 通道（透明底 · PPT/AI 无限放大, Ctrl+Shift+C）"), this, [this]() {
+        controller_->copySelectionAs(ClipboardCopyFormat::SvgVectorOnly);
+    });
+    menu->addAction(i18n::tr(language_, "复制为 1200 DPI 超清透明底 PNG（深色/彩色 PPT 完美透底）"), this, [this]() {
+        controller_->copySelectionAs(ClipboardCopyFormat::PngTransparent1200Dpi);
+    });
+    menu->addAction(i18n::tr(language_, "复制为 600 DPI 白底高清 PNG"), this, [this]() {
+        controller_->copySelectionAs(ClipboardCopyFormat::PngWhite600Dpi);
+    });
+    menu->addAction(i18n::tr(language_, "复制为 600 DPI 白底 JPG 图片"), this, [this]() {
+        controller_->copySelectionAs(ClipboardCopyFormat::JpgWhite600Dpi);
+    });
+    menu->addAction(i18n::tr(language_, "复制为 <svg> 矢量源码文本"), this, [this]() {
+        controller_->copySelectionAs(ClipboardCopyFormat::SvgSourceText);
+    });
+    menu->addSeparator();
+    menu->addAction(i18n::tr(language_, "复制为 IUPAC 系统命名文本"), this, [this]() {
+        controller_->copySelectionAs(ClipboardCopyFormat::IupacName);
+    });
+    menu->addAction(i18n::tr(language_, "复制为 SMILES 规范字符串 (Ctrl+Alt+C)"), this, [this]() {
+        controller_->copySelectionAs(ClipboardCopyFormat::Smiles);
+    });
+    menu->addAction(i18n::tr(language_, "复制为 IUPAC InChI 标准标识符"), this, [this]() {
+        controller_->copySelectionAs(ClipboardCopyFormat::InChI);
+    });
+    menu->addAction(i18n::tr(language_, "复制为 InChIKey 文献检索码"), this, [this]() {
+        controller_->copySelectionAs(ClipboardCopyFormat::InChIKey);
+    });
+    menu->addAction(i18n::tr(language_, "复制为 MDL Molfile (V2000 .mol 文本)"), this, [this]() {
+        controller_->copySelectionAs(ClipboardCopyFormat::MolfileV2000);
+    });
+    menu->addAction(i18n::tr(language_, "复制为 XYZ 笛卡尔原子坐标"), this, [this]() {
+        controller_->copySelectionAs(ClipboardCopyFormat::XyzCoords);
+    });
+    menu->addAction(i18n::tr(language_, "复制为 CDXML 结构文档源码"), this, [this]() {
+        controller_->copySelectionAs(ClipboardCopyFormat::CdxmlSource);
+    });
+    menu->addSeparator();
+    menu->addAction(i18n::tr(language_, "复制 分子式 + HRMS 精确质量 ([M+H]+/[M+Na]+) + 元素分析文本"), this, [this]() {
+        controller_->copySelectionAs(ClipboardCopyFormat::FormulaExactMassEA);
+    });
+}
+
+void MainWindow::buildMenus() {
+    QMenu* fileMenu = menuBar()->addMenu(i18n::tr(language_, "文件 (&F)"));
+    fileMenu->addAction(i18n::tr(language_, "新建空白文档（新窗口） (&N)"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N), this, [this]() {
+        commitActiveInlineEditor();
+        MainWindow* w = createDocumentWindow(this);
+        w->show();
+        w->raise();
+        w->activateWindow();
+    });
+    fileMenu->addSeparator();
+    fileMenu->addAction(i18n::tr(language_, "打开 (.cdxml / .mol / .sdf)..."), QKeySequence::Open, this, &MainWindow::onOpenDocument);
+    fileMenu->addAction(i18n::tr(language_, "保存 (.cdxml / .mol)"), QKeySequence::Save, this, &MainWindow::onSaveCdxmlDocument);
+    fileMenu->addAction(i18n::tr(language_, "另存为..."), this, [this]() {
+        const QString keep = currentFilePath_;
+        currentFilePath_.clear();
+        onSaveCdxmlDocument();
+        if (currentFilePath_.isEmpty()) currentFilePath_ = keep;
+        updateWindowTitleFromPath();
+    });
+    fileMenu->addSeparator();
+    fileMenu->addAction(i18n::tr(language_, "导出图片与矢量文档 (SVG / PDF / PNG / JPG)..."), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S),
+                        this, &MainWindow::onExportCustomFormat);
+    fileMenu->addSeparator();
+    fileMenu->addAction(i18n::tr(language_, "关闭窗口 (&W)"), QKeySequence::Close, this, &QWidget::close);
+    fileMenu->addAction(i18n::tr(language_, "退出 (&Q)"), QKeySequence::Quit, qApp, []() { QApplication::closeAllWindows(); });
+
+    QMenu* editMenu = menuBar()->addMenu(i18n::tr(language_, "编辑 (&E)"));
+    editMenu->addAction(i18n::tr(language_, "撤销 (&U)"), QKeySequence::Undo, this, [this]() {
+        commitActiveInlineEditor();
+        controller_->performUndo();
+        updateUndoRedoButtons();
+    });
+    QList<QKeySequence> redoKeys = QKeySequence::keyBindings(QKeySequence::Redo);
+    if (!redoKeys.contains(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z))) redoKeys << QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z);
+    QAction* redoAct = editMenu->addAction(i18n::tr(language_, "重做 (&R)"), this, [this]() {
+        commitActiveInlineEditor();
+        controller_->performRedo();
+        updateUndoRedoButtons();
+    });
+    redoAct->setShortcuts(redoKeys);
+    editMenu->addSeparator();
+    editMenu->addAction(i18n::tr(language_, "剪切选中项 (Ctrl+X)"), QKeySequence::Cut,
+                        controller_, &ChemCanvasController::cutSelectionToClipboard);
+    editMenu->addAction(i18n::tr(language_, "复制 (1200 DPI 全透明 PNG + 矢量 SVG + CDXML)"), QKeySequence::Copy,
+                        controller_, &ChemCanvasController::copySelectionToClipboard);
+    QMenu* copyAsMenu = editMenu->addMenu(i18n::tr(language_, "复制为 (Copy As...)"));
+    populateCopyAsMenu(copyAsMenu);
+
+    editMenu->addAction(i18n::tr(language_, "粘贴结构 / SMILES"), QKeySequence::Paste,
+                        controller_, &ChemCanvasController::pasteFromClipboard);
+    editMenu->addAction(i18n::tr(language_, "全选 (含分子/文本/箭头/方括号)"), QKeySequence::SelectAll,
+                        controller_, &ChemCanvasController::selectAll);
+    editMenu->addAction(i18n::tr(language_, "删除选中项"), QKeySequence::Delete, controller_, &ChemCanvasController::deleteSelectionOrHovered);
+    editMenu->addSeparator();
+    auto* settings = new QAction(i18n::tr(language_, "设置…"), this);
+    settings->setMenuRole(QAction::PreferencesRole);
+    settings->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Comma));
+    connect(settings, &QAction::triggered, this, &MainWindow::showSettings);
+    editMenu->addAction(settings);
+
+    QMenu* structMenu = menuBar()->addMenu(i18n::tr(language_, "结构与高阶化学 (&S)"));
+    structMenu->addAction(i18n::tr(language_, "一键 2D 结构规整美化 — 支持局部选中美化且绝不翻转骨架 (Clean Up 2D)"),
+                          QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K),
+                          controller_, &ChemCanvasController::cleanUpStructure2D);
+    structMenu->addAction(i18n::tr(language_, "一键 3D 空间构象生成 (Clean Up 3D, Ctrl+Shift+D)"),
+                          QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_D),
+                          controller_, &ChemCanvasController::cleanUpStructure3D);
+    structMenu->addAction(i18n::tr(language_, "3D 透视旋转"), this, [this]() {
+        controller_->setActiveTool(ActiveTool::Perspective3D);
+    });
+    structMenu->addAction(i18n::tr(language_, "切换 3D 远近景深浓淡着色 (Alt+D)"), QKeySequence(Qt::ALT | Qt::Key_D),
+                          controller_, &ChemCanvasController::togglePerspectiveDepthShading);
+    structMenu->addAction(i18n::tr(language_, "将选中 3D 结构压平回 2D 纸面 (Flatten Z=0)"),
+                          controller_, &ChemCanvasController::flattenSelection3D);
+    structMenu->addSeparator();
+    structMenu->addAction(i18n::tr(language_, "自动感知并标注全分子 (R)/(S) 与 (E)/(Z) 立体构型"), this, [this]() {
+        controller_->annotateAllStereocenters();
+    });
+    structMenu->addAction(i18n::tr(language_, "清除所有立体构型标识"), this, [this]() { controller_->clearAllStereoLabels(); });
+    structMenu->addAction(i18n::tr(language_, "化学键置于前层 Front — 自动生成交叉断口 (F2)"), QKeySequence(Qt::Key_F2),
+                          controller_, &ChemCanvasController::bringHoveredOrSelectedBondsToFront);
+    structMenu->addAction(i18n::tr(language_, "化学键置于后层 Back — 自动生成交叉断口 (F3)"), QKeySequence(Qt::Key_F3),
+                          controller_, &ChemCanvasController::sendHoveredOrSelectedBondsToBack);
+    structMenu->addSeparator();
+    structMenu->addAction(i18n::tr(language_, "展开官能团缩写为显式结构 (Boc/Ph/CF3/CO2Et/OAc/Fmoc...)"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E),
+                          controller_, &ChemCanvasController::expandSelectedOrHoveredNicknames);
+    structMenu->addAction(i18n::tr(language_, "折叠选中取代基为缩写基团 (Contract to Nickname)..."), this, [this]() {
+        bool ok = false;
+        QString nick = QInputDialog::getText(this, i18n::tr(language_, "折叠为官能团缩写"), i18n::tr(language_, "输入缩写名 (如 Boc, Ph, CF3, tBu, OTBS):"), QLineEdit::Normal, "Boc", &ok);
+        if (ok && !nick.trimmed().isEmpty()) controller_->contractSelectionToNickname(nick.trimmed().toStdString());
+    });
+    structMenu->addAction(i18n::tr(language_, "添加多中心金属配位连接点 ηⁿ (*)"), this, [this]() {
+        controller_->addMultiCenterOrVariableAttachmentOnSelection(false);
+    });
+    structMenu->addAction(i18n::tr(language_, "添加可变位置取代基连接点 (邻/间/对马库什连接)"), this, [this]() {
+        controller_->addMultiCenterOrVariableAttachmentOnSelection(true);
+    });
+    structMenu->addSeparator();
+    structMenu->addAction(i18n::tr(language_, "元素周期表与同位素选择面板 (Periodic Table & Isotopes)..."), this, &MainWindow::onOpenPeriodicTableDialog);
+    structMenu->addAction(i18n::tr(language_, "多肽氨基酸序列构建器 (L/D Peptide Sequence Builder)..."), this, &MainWindow::onOpenPeptideBuilderDialog);
+    structMenu->addAction(i18n::tr(language_, "化学反应方程式精确自动配平 (Balance Reaction Equation)"), this, &MainWindow::onBalanceReactionEquation);
+    structMenu->addAction(i18n::tr(language_, "逆合成断键生成前体工具 (Retrosynthetic Disconnection ✂⇒)"), this, [this]() {
+        controller_->setActiveTool(ActiveTool::RetrosynDisconnect);
+    });
+    structMenu->addAction(i18n::tr(language_, "反应化学计量表计算器 (Reaction Stoichiometry Grid)..."), this, &MainWindow::onOpenStoichiometryGrid);
+    structMenu->addAction(i18n::tr(language_, "¹H NMR 一阶多重峰 J 裂分模拟预览..."), this, &MainWindow::onOpenProtonNmrDialog);
+    structMenu->addAction(i18n::tr(language_, "切换实时化合价超价红框预警 (Check Valence, F7)"), QKeySequence(Qt::Key_F7), this, [this]() {
+        controller_->setShowValenceWarnings(!controller_->showValenceWarnings());
+    });
+    structMenu->addSeparator();
+    structMenu->addAction(i18n::tr(language_, "切换六元芳环 凯库勒/内圆表示法 (Alt+K)"), QKeySequence(Qt::ALT | Qt::Key_K),
+                          controller_, &ChemCanvasController::toggleAromaticDisplay);
+    structMenu->addAction(i18n::tr(language_, "水平镜像翻转 (对映体翻转)"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_H),
+                          controller_, &ChemCanvasController::flipSelectionHorizontal);
+    structMenu->addAction(i18n::tr(language_, "垂直镜像翻转"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_V),
+                          controller_, &ChemCanvasController::flipSelectionVertical);
+    structMenu->addAction(i18n::tr(language_, "三维透视俯仰压扁变换 (Tilt Perspective, Ctrl+Shift+P)"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P),
+                          controller_, &ChemCanvasController::tiltSelectionPerspective);
+    QMenu* alignSub = structMenu->addMenu(i18n::tr(language_, "选中片段边缘对齐与等距分布"));
+    alignSub->addAction(i18n::tr(language_, "左边缘对齐 (Align Left Edges)"), controller_, &ChemCanvasController::alignSelectionLeft);
+    alignSub->addAction(i18n::tr(language_, "右边缘对齐 (Align Right Edges)"), controller_, &ChemCanvasController::alignSelectionRight);
+    alignSub->addAction(i18n::tr(language_, "顶边缘对齐 (Align Top Edges)"), controller_, &ChemCanvasController::alignSelectionTop);
+    alignSub->addAction(i18n::tr(language_, "底边缘对齐 (Align Bottom Edges)"), controller_, &ChemCanvasController::alignSelectionBottom);
+    alignSub->addSeparator();
+    alignSub->addAction(i18n::tr(language_, "横向垂直居中对齐 (Ctrl+Shift+M)"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_M),
+                        controller_, &ChemCanvasController::alignSelectionVerticalMiddle);
+    alignSub->addAction(i18n::tr(language_, "纵向水平中心对齐"), controller_, &ChemCanvasController::alignSelectionHorizontalCenter);
+    alignSub->addAction(i18n::tr(language_, "水平等间隙分布 (Distribute Horizontally)"), controller_, &ChemCanvasController::distributeSelectionHorizontally);
+    alignSub->addAction(i18n::tr(language_, "垂直等间隙分布 (Distribute Vertically)"), controller_, &ChemCanvasController::distributeSelectionVertically);
+    structMenu->addSeparator();
+    structMenu->addAction(i18n::tr(language_, "由结构生成 IUPAC 系统命名标签 (Ctrl+N)"), QKeySequence(Qt::CTRL | Qt::Key_N),
+                          this, &MainWindow::onGenerateIupacCaptionBelowSelection);
+    structMenu->addAction(i18n::tr(language_, "由 SMILES 或 IUPAC 英文名生成结构..."), this, &MainWindow::onImportSmilesPrompt);
+    structMenu->addAction(i18n::tr(language_, "二维分子模板库与交互接点接枝 (25 类 / 372 结构)..."), this, &MainWindow::onOpenChemDoodleTemplatesDialog);
+    structMenu->addAction(i18n::tr(language_, "加载期刊排版预设 (内置 14 套 / .cds)..."), this, &MainWindow::onImportChemDoodleCdsStyle);
+
+    QMenu* viewMenu = menuBar()->addMenu(i18n::tr(language_, "页面与视图 (&V)"));
+    drawerAction_ = viewMenu->addAction(i18n::tr(language_, "显示右侧快捷栏"));
+    drawerAction_->setCheckable(true);
+    const QVariant preference = uiSettings().value("ui/rightDrawerVisible");
+    if (preference.isValid()) drawerPreference_ = preference.toBool();
+    connect(drawerAction_, &QAction::triggered, this, [this](bool visible) {
+        // Opening the drawer in Split View pins it open. Opening it at desktop width
+        // restores automatic collapse on the next narrow resize.
+        auto settings = uiSettings();
+        if (visible && width() >= 1100) {
+            drawerPreference_.reset();
+            settings.remove("ui/rightDrawerVisible");
+        } else {
+            drawerPreference_ = visible;
+            settings.setValue("ui/rightDrawerVisible", visible);
+        }
+        updateRightDrawer();
+    });
+    viewMenu->addSeparator();
+    viewMenu->addAction(i18n::tr(language_, "恢复 100% 实际尺寸 (F5)"), QKeySequence(Qt::Key_F5), this, [this]() { controller_->setZoom(1.0f); });
+    viewMenu->addAction(i18n::tr(language_, "适配整页视图 (F6)"), QKeySequence(Qt::Key_F6), this, [this]() { controller_->fitPageInView(vulkanContainer_->size()); });
+    viewMenu->addSeparator();
+    viewMenu->addAction(i18n::tr(language_, "向右增添页面 (横向扩展)"), this, [this]() {
+        controller_->pages().addColumnRight();
+        controller_->fitPageInView(vulkanContainer_->size());
+    });
+    viewMenu->addAction(i18n::tr(language_, "向下增添页面 (纵向扩展)"), this, [this]() {
+        controller_->pages().addRowBottom();
+        controller_->fitPageInView(vulkanContainer_->size());
+    });
+    viewMenu->addAction(i18n::tr(language_, "切换 A4 纸张横纵方向"), this, [this]() {
+        controller_->pages().toggleOrientation();
+        controller_->fitPageInView(vulkanContainer_->size());
+    });
+
+    windowMenu_ = menuBar()->addMenu(i18n::tr(language_, "窗口 (&W)"));
+    connect(windowMenu_, &QMenu::aboutToShow, this, &MainWindow::rebuildWindowMenu);
+    rebuildWindowMenu();
+
+    QMenu* helpMenu = menuBar()->addMenu(i18n::tr(language_, "帮助 (&H)"));
+    helpMenu->addAction(i18n::tr(language_, "关于 JChemDraft (About)..."), this, [this]() {
+        QMessageBox box(this);
+        box.setWindowTitle(i18n::tr(language_, "关于 JChemDraft"));
+        box.setIconPixmap(QPixmap(QStringLiteral(":/icons/jchemdraft_256.png")).scaled(72, 72, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        box.setTextFormat(Qt::RichText);
+        box.setText(
+            i18n::tr(language_, "<div style='font-size:11pt; font-weight:700; color:#0F172A;'>JChemDraft %1</div>"
+            "<div style='color:#475569; margin-top:4px;'>出版级化学结构、反应机理与实验图谱绘图工作室</div>"
+            "<div style='margin-top:8px; color:#1E293B;'>"
+            "<b>作者 (Author):</b> Jimmy Chen<br>"
+            "<b>许可协议:</b> Copyright &copy; 2026 Jimmy Chen. GNU GPL-3.0-or-later."
+            "</div>").arg(QStringLiteral(JCHEMDRAFT_VERSION_STRING)));
+        box.exec();
+    });
+}
+
+void MainWindow::showSettings() {
+    QDialog dialog(this);
+    dialog.setWindowTitle(i18n::tr(language_, "设置… / Settings"));
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->addWidget(new QLabel(i18n::tr(language_, "界面语言 / Language"), &dialog));
+    QButtonGroup choices(&dialog);
+    using Preference = i18n::LanguagePreference;
+    auto choice = [&](Preference value, const QString& label) {
+        auto* button = new QRadioButton(label, &dialog);
+        choices.addButton(button, int(value));
+        button->setChecked(value == i18n::preference());
+        layout->addWidget(button);
+    };
+    choice(Preference::System, i18n::tr(language_, "跟随系统 / Follow system"));
+    choice(Preference::Chinese, i18n::tr(language_, "中文 / Chinese"));
+    choice(Preference::English, i18n::tr(language_, "英文 / English"));
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted) return;
+    const auto selected = static_cast<Preference>(choices.checkedId());
+    if (selected == i18n::preference()) return;
+    i18n::setPreference(selected);
+    const bool canRestart = canRestartWithSavedDocuments();
+    for (auto* window : documentWindows()) window->showLanguageNotice(canRestart);
+}
+
+bool MainWindow::canRestartWithSavedDocuments() {
+    for (auto* window : documentWindows()) {
+        if (window->inlineEditor_->isEditing() || window->controller_->hasUncommittedDrawing() ||
+            window->documentDigest() != window->savedDigest_) return false;
+    }
+    return true;
+}
+
+void MainWindow::showLanguageNotice(bool canRestart) {
+    if (languageNotice_) languageNotice_->close();
+    auto* box = new QMessageBox(QMessageBox::Information, i18n::tr("界面语言 / Language"),
+                                i18n::tr("新语言将应用于新窗口，并在重启后生效。"), QMessageBox::Ok, this);
+    languageNotice_ = box;
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setWindowModality(Qt::NonModal);
+    box->setEscapeButton(box->button(QMessageBox::Ok));
+    if (canRestart) {
+        auto* restart = box->addButton(i18n::tr("立即重启"), QMessageBox::ActionRole);
+        // Let the message box finish closing before asking Qt to close every window.
+        connect(restart, &QPushButton::clicked, this, [this] {
+            if (!canRestartWithSavedDocuments()) {
+                showLanguageNotice(false);
+                return;
+            }
+            if (QProcess::startDetached(QCoreApplication::applicationFilePath(), QStringList{}))
+                QApplication::closeAllWindows();
+            else
+                hintLabel_->setText(i18n::tr("无法重新启动应用程序。"));
+        }, Qt::QueuedConnection);
+    } else {
+        box->setInformativeText(i18n::tr("请先保存所有文档，再重新启动应用程序。"));
+    }
+    box->show();
+}
+
+QWidget* MainWindow::buildTopStudioBars() {
+    auto* container = new QWidget(this);
+    container->setObjectName("topStudioContainer");
+    container->setStyleSheet("QWidget#topStudioContainer { background-color: #FFFFFF; border-bottom: 1px solid #EAEEF4; } QWidget#studioGroup { background: transparent; }");
+
+    auto* vbox = new QVBoxLayout(container);
+    vbox->setContentsMargins(10, 5, 10, 5);
+    vbox->setSpacing(4);
+
+    auto makeSep = [&]() {
+        auto* line = new QFrame(container);
+        line->setFrameShape(QFrame::VLine);
+        line->setFixedWidth(1);
+        line->setFixedHeight(18);
+        line->setStyleSheet("background-color: #E2E8F0; border: none;");
+        return line;
+    };
+
+    auto makeFieldLabel = [&](const QString& txt) {
+        auto* lbl = new QLabel(txt, container);
+        lbl->setStyleSheet("color: #64748B; font-size: 8.6pt; background: transparent;");
+        return lbl;
+    };
+
+    // ========================================================================
+    // ROW 1 (TOP-LEFT): Start/End Arrowheads, Stroke Pattern, Width, Ink Color & Fluorescent Marker!
+    // ========================================================================
+    auto* row1 = new FlowLayout;
+    auto* group = row1->addGroup();
+    group->addWidget(makeFieldLabel(i18n::tr(language_, "起点箭头")));
+    startArrowCombo_ = new QComboBox(container);
+    startArrowCombo_->setFocusPolicy(Qt::NoFocus);
+    startArrowCombo_->addItems({
+        i18n::tr(language_, "无 (None)"), i18n::tr(language_, "← 实心燕尾"), i18n::tr(language_, "↽ 左鱼钩(1e⁻)"),
+        i18n::tr(language_, "↾ 右鱼钩(1e⁻)"), i18n::tr(language_, "⇐ 空心三角"), i18n::tr(language_, "< 折线箭头"),
+        i18n::tr(language_, "◀ 实心三角")
+    });
+    connect(startArrowCombo_, &QComboBox::currentIndexChanged, this, [this](int idx) {
+        if (!updatingStrokeUi_) controller_->setActiveStartArrowTip(static_cast<ArrowTipStyle>(idx));
+        restoreCanvasKeyboardFocus();
+    });
+    group->addWidget(startArrowCombo_);
+
+    group = row1->addGroup();
+    group->addWidget(makeFieldLabel(i18n::tr(language_, "线型")));
+    strokePatternCombo_ = new QComboBox(container);
+    strokePatternCombo_->setFocusPolicy(Qt::NoFocus);
+    strokePatternCombo_->addItems({
+        i18n::tr(language_, "——— 实线"), i18n::tr(language_, "- - - 虚线"), i18n::tr(language_, "· · · 点线"),
+        i18n::tr(language_, "~~~ 波浪线"), i18n::tr(language_, "⋀⋁⋀ 锯齿线"), i18n::tr(language_, "—✕— 禁阻叉"),
+        i18n::tr(language_, "—//— 双斜杠")
+    });
+    connect(strokePatternCombo_, &QComboBox::currentIndexChanged, this, [this](int idx) {
+        if (!updatingStrokeUi_) controller_->setActiveStrokePattern(static_cast<StrokePattern>(idx));
+        restoreCanvasKeyboardFocus();
+    });
+    group->addWidget(strokePatternCombo_);
+
+    group = row1->addGroup();
+    group->addWidget(makeFieldLabel(i18n::tr(language_, "末端箭头")));
+    endArrowCombo_ = new QComboBox(container);
+    endArrowCombo_->setFocusPolicy(Qt::NoFocus);
+    endArrowCombo_->addItems({
+        i18n::tr(language_, "无 (None)"), i18n::tr(language_, "→ 实心燕尾"), i18n::tr(language_, "⇀ 左鱼钩(1e⁻)"),
+        i18n::tr(language_, "⇁ 右鱼钩(1e⁻)"), i18n::tr(language_, "⇒ 空心三角"), i18n::tr(language_, "> 折线箭头"),
+        i18n::tr(language_, "▶ 实心三角")
+    });
+    connect(endArrowCombo_, &QComboBox::currentIndexChanged, this, [this](int idx) {
+        if (!updatingStrokeUi_) controller_->setActiveEndArrowTip(static_cast<ArrowTipStyle>(idx));
+        restoreCanvasKeyboardFocus();
+    });
+    group->addWidget(endArrowCombo_);
+
+    group = row1->addGroup();
+    group->addWidget(makeFieldLabel(i18n::tr(language_, "箭头大小")));
+    arrowHeadScaleSpin_ = new QDoubleSpinBox(container);
+    arrowHeadScaleSpin_->setMaximumWidth(72);
+    arrowHeadScaleSpin_->setFocusPolicy(Qt::ClickFocus);
+    arrowHeadScaleSpin_->setRange(0.35, 4.50);
+    arrowHeadScaleSpin_->setSingleStep(0.10);
+    arrowHeadScaleSpin_->setDecimals(2);
+    arrowHeadScaleSpin_->setValue(1.00);
+    arrowHeadScaleSpin_->setSuffix(" ×");
+    arrowHeadScaleSpin_->setToolTip(i18n::tr(language_, "调整选中或新建箭头的头部缩放倍数（亦可选中箭头后直接拖拽箭头绿色翼尖手柄无级放大缩小！）"));
+    connect(arrowHeadScaleSpin_, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        if (!updatingStrokeUi_ && !updatingStyleUi_) controller_->setSelectionOrGlobalArrowHeadScale(float(v));
+    });
+    group->addWidget(arrowHeadScaleSpin_);
+
+
+    group = row1->addGroup();
+    group->addWidget(makeSep());
+    group->addWidget(makeFieldLabel(i18n::tr(language_, "粗细")));
+    auto* btnThin = new QPushButton("−", container);
+    btnThin->setFixedSize(22, 24);
+    btnThin->setFocusPolicy(Qt::NoFocus);
+    btnThin->setStyleSheet("QPushButton { padding: 0px; font-weight: 600; color: #475569; }");
+    group->addWidget(btnThin);
+
+    lineWidthSpin_ = new QDoubleSpinBox(container);
+    lineWidthSpin_->setMaximumWidth(61);
+    lineWidthSpin_->setFocusPolicy(Qt::ClickFocus);
+    lineWidthSpin_->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    lineWidthSpin_->setRange(0.15, 6.00);
+    lineWidthSpin_->setSingleStep(0.05);
+    lineWidthSpin_->setDecimals(2);
+    lineWidthSpin_->setSuffix(" pt");
+    connect(lineWidthSpin_, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        if (!updatingStrokeUi_ && !updatingStyleUi_) controller_->setSelectionOrGlobalLineWidth(float(v));
+    });
+    group->addWidget(lineWidthSpin_);
+
+    auto* btnThick = new QPushButton("+", container);
+    btnThick->setFixedSize(22, 24);
+    btnThick->setFocusPolicy(Qt::NoFocus);
+    btnThick->setStyleSheet("QPushButton { padding: 0px; font-weight: 600; color: #475569; }");
+    group->addWidget(btnThick);
+
+    connect(btnThin, &QPushButton::clicked, this, [this]() {
+        lineWidthSpin_->setValue(std::max(0.15, lineWidthSpin_->value() - 0.10));
+        restoreCanvasKeyboardFocus();
+    });
+    connect(btnThick, &QPushButton::clicked, this, [this]() {
+        lineWidthSpin_->setValue(std::min(6.00, lineWidthSpin_->value() + 0.10));
+        restoreCanvasKeyboardFocus();
+    });
+
+
+    group = row1->addGroup();
+    group->addWidget(makeSep());
+    group->setSpacing(3);
+    group->addWidget(makeFieldLabel(i18n::tr(language_, "墨色")));
+    const uint32_t quickHex[6] = {0x111111, 0xDC2626, 0x2563EB, 0x059669, 0x7C3AED, 0xD97706};
+    for (int i = 0; i < 6; ++i) {
+        auto* cbtn = new QPushButton(container);
+        cbtn->setFixedSize(18, 18);
+        cbtn->setFocusPolicy(Qt::NoFocus);
+        QColor qc(quickHex[i]);
+        cbtn->setStyleSheet(QString(
+            "QPushButton { background-color:%1; border:1px solid rgba(15,23,42,36); border-radius:5px; padding:0px; }"
+            "QPushButton:hover { border:1.5px solid #0F172A; }").arg(qc.name()));
+        uint32_t hx = quickHex[i];
+        connect(cbtn, &QPushButton::clicked, this, [this, hx, qc]() {
+            ColorRGBA col = ColorRGBA::fromHex(hx);
+            inkColorBtn_->setIcon(VectorIconFactory::makeColorDotIcon(qc));
+            if (inlineEditor_ && inlineEditor_->isEditing()) {
+                inlineEditor_->applyInkColor(col);
+                return;
+            }
+            controller_->setActiveInkColor(col);
+            restoreCanvasKeyboardFocus();
+        });
+        group->addWidget(cbtn);
+    }
+
+    const QString ghostChipStyle =
+        "QPushButton { background-color:#F8FAFC; color:#334155; font-weight:500; border:1px solid #E2E8F0; border-radius:6px; padding:2px 5px; }"
+        "QPushButton:hover { background-color:#F1F5F9; color:#0F172A; border-color:#CBD5E1; }";
+
+    inkColorBtn_ = new QPushButton(i18n::tr(language_, "自选色"), container);
+    inkColorBtn_->setFocusPolicy(Qt::NoFocus);
+    inkColorBtn_->setFixedHeight(24);
+    inkColorBtn_->setIcon(VectorIconFactory::makeColorDotIcon(QColor(0x11, 0x11, 0x11)));
+    inkColorBtn_->setIconSize(QSize(13, 13));
+    inkColorBtn_->setStyleSheet(ghostChipStyle);
+    connect(inkColorBtn_, &QPushButton::clicked, this, [this]() {
+        ColorRGBA cur = controller_->activeInkColor();
+        QColor chosen = QColorDialog::getColor(QColor::fromRgbF(cur.r, cur.g, cur.b), this, i18n::tr(language_, "选择线条/原子/文字颜色"));
+        if (chosen.isValid()) {
+            ColorRGBA nc{float(chosen.redF()), float(chosen.greenF()), float(chosen.blueF()), 1.0f};
+            inkColorBtn_->setIcon(VectorIconFactory::makeColorDotIcon(chosen));
+            if (inlineEditor_ && inlineEditor_->isEditing()) {
+                inlineEditor_->applyInkColor(nc);
+                return;
+            }
+            controller_->setActiveInkColor(nc);
+        }
+        restoreCanvasKeyboardFocus();
+    });
+    group->addWidget(inkColorBtn_);
+
+
+    // Fluorescent Marker Swatches right in Top Studio Bar!
+    group = row1->addGroup();
+    group->addWidget(makeSep());
+    group->setSpacing(3);
+    group->addWidget(makeFieldLabel(i18n::tr(language_, "荧光高亮")));
+    const uint32_t glowHex[5] = {0xFDE047, 0x7DD3FC, 0x86EFAC, 0xFDA4AF, 0xD8B4FE};
+    const QString glowTips[5] = {
+        i18n::tr(language_, "荧光柠檬黄"), i18n::tr(language_, "荧光冰蓝"), i18n::tr(language_, "荧光薄荷绿"),
+        i18n::tr(language_, "荧光珊瑚粉"), i18n::tr(language_, "荧光薰衣紫")
+    };
+    for (int i = 0; i < 5; ++i) {
+        auto* gbtn = new QPushButton(container);
+        gbtn->setFixedSize(18, 18);
+        gbtn->setFocusPolicy(Qt::NoFocus);
+        gbtn->setToolTip(i18n::tr(language_, "%1：选中分子后点击直接高亮骨架/原子名，或切换为荧光笔涂抹").arg(glowTips[i]));
+        QColor qc(glowHex[i]);
+        gbtn->setStyleSheet(QString(
+            "QPushButton { background-color:%1; border:1px solid rgba(15,23,42,38); border-radius:9px; padding:0px; }"
+            "QPushButton:hover { border:1.5px solid #334155; }").arg(qc.name()));
+        uint32_t hx = glowHex[i];
+        connect(gbtn, &QPushButton::clicked, this, [this, hx, qc]() {
+            bool hadSel = !controller_->overlay().sel.atoms.empty() || !controller_->overlay().sel.bonds.empty();
+            controller_->setActiveHighlightColor(ColorRGBA::fromHex(hx, 0.56f), true);
+            customGlowBtn_->setIcon(VectorIconFactory::makeColorDotIcon(qc, true));
+            if (!hadSel) controller_->setActiveTool(ActiveTool::HighlightMarker);
+            restoreCanvasKeyboardFocus();
+        });
+        group->addWidget(gbtn);
+    }
+    customGlowBtn_ = new QPushButton(i18n::tr(language_, "自选荧光"), container);
+    customGlowBtn_->setFocusPolicy(Qt::NoFocus);
+    customGlowBtn_->setFixedHeight(24);
+    customGlowBtn_->setIcon(VectorIconFactory::makeColorDotIcon(QColor(0xFD, 0xE0, 0x47), true));
+    customGlowBtn_->setIconSize(QSize(14, 14));
+    customGlowBtn_->setStyleSheet(ghostChipStyle);
+    connect(customGlowBtn_, &QPushButton::clicked, this, [this]() {
+        ColorRGBA cur = controller_->activeHighlightColor();
+        QColor initCol = QColor::fromRgbF(cur.r, cur.g, cur.b, std::clamp(cur.a, 0.35f, 0.85f));
+        QColor chosen = QColorDialog::getColor(initCol, this, i18n::tr(language_, "选择自定义荧光高亮色"), QColorDialog::ShowAlphaChannel);
+        if (chosen.isValid()) {
+            float alpha = (chosen.alpha() >= 250) ? 0.54f : std::clamp(float(chosen.alphaF()), 0.20f, 0.88f);
+            bool hadSel = !controller_->overlay().sel.atoms.empty() || !controller_->overlay().sel.bonds.empty();
+            controller_->setActiveHighlightColor({float(chosen.redF()), float(chosen.greenF()), float(chosen.blueF()), alpha}, true);
+            customGlowBtn_->setIcon(VectorIconFactory::makeColorDotIcon(chosen, true));
+            if (!hadSel) controller_->setActiveTool(ActiveTool::HighlightMarker);
+        }
+        restoreCanvasKeyboardFocus();
+    });
+    group->addWidget(customGlowBtn_);
+
+    auto* btnClearGlow = new QPushButton(i18n::tr(language_, "消荧光"), container);
+    btnClearGlow->setFocusPolicy(Qt::NoFocus);
+    btnClearGlow->setFixedHeight(24);
+    btnClearGlow->setToolTip(i18n::tr(language_, "清除选中区域（或全部）的荧光高亮"));
+    btnClearGlow->setStyleSheet(
+        "QPushButton { background-color:transparent; color:#64748B; font-weight:500; border:1px solid transparent; border-radius:6px; padding:2px 7px; }"
+        "QPushButton:hover { background-color:#FEF2F2; color:#DC2626; border-color:#FECACA; }");
+    connect(btnClearGlow, &QPushButton::clicked, this, [this]() {
+        controller_->clearHighlightOnSelection();
+        restoreCanvasKeyboardFocus();
+    });
+    group->addWidget(btnClearGlow);
+
+    vbox->addLayout(row1);
+
+    // ========================================================================
+    // ROW 2: Local Typography (Font / Size / B / I / X₂ / X² / Auto-Subscript) | Style & Bond Length | Copy As & Export
+    // ========================================================================
+    auto* row2 = new FlowLayout;
+    group = row2->addGroup();
+    group->addWidget(makeFieldLabel(i18n::tr(language_, "字体")));
+    fontCombo_ = new QFontComboBox(container);
+    fontCombo_->setFocusPolicy(Qt::NoFocus);
+    fontCombo_->setMaximumWidth(148);
+    connect(fontCombo_, &QFontComboBox::currentFontChanged, this, [this](const QFont& f) {
+        if (updatingStyleUi_) return;
+        if (inlineEditor_ && inlineEditor_->isEditing()) {
+            inlineEditor_->applyFontFamily(f.family());
+            return;
+        }
+        controller_->setSelectionFontFamily(f.family().toStdString());
+        restoreCanvasKeyboardFocus();
+    });
+    group->addWidget(fontCombo_);
+
+    group = row2->addGroup();
+    group->addWidget(makeFieldLabel(i18n::tr(language_, "字号")));
+    fontSizeSpin_ = new QDoubleSpinBox(container);
+    fontSizeSpin_->setMaximumWidth(76);
+    fontSizeSpin_->setFocusPolicy(Qt::ClickFocus);
+    fontSizeSpin_->setRange(4.0, 48.0);
+    fontSizeSpin_->setSingleStep(0.5);
+    fontSizeSpin_->setDecimals(1);
+    fontSizeSpin_->setSuffix(" pt");
+    fontSizeSpin_->setToolTip(i18n::tr(language_, "调整当前选中原子、文本框、反应条件、电荷符号(⊕)或轨道的大小"));
+    connect(fontSizeSpin_, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        if (!updatingStyleUi_) {
+            if (inlineEditor_ && inlineEditor_->isEditing()) {
+                inlineEditor_->applyFontSizePt(float(v));
+                return;
+            }
+            controller_->setSelectionFontSizeOrScale(float(v));
+        }
+    });
+    group->addWidget(fontSizeSpin_);
+
+    group = row2->addGroup();
+    btnBold_ = new QToolButton(container);
+    btnBold_->setText("B");
+    btnBold_->setCheckable(true);
+    btnBold_->setFocusPolicy(Qt::NoFocus);
+    btnBold_->setFixedSize(26, 24);
+    btnBold_->setStyleSheet("padding:0px; font-weight:700;");
+    btnBold_->setToolTip(i18n::tr(language_, "加粗 (Ctrl+B)"));
+    connect(btnBold_, &QToolButton::clicked, this, [this]() {
+        if (inlineEditor_ && inlineEditor_->isEditing()) {
+            inlineEditor_->toggleBoldFormat();
+            return;
+        }
+        controller_->toggleSelectionBold();
+        restoreCanvasKeyboardFocus();
+    });
+    group->addWidget(btnBold_);
+
+    btnItalic_ = new QToolButton(container);
+    btnItalic_->setText("I");
+    btnItalic_->setCheckable(true);
+    btnItalic_->setFocusPolicy(Qt::NoFocus);
+    btnItalic_->setFixedSize(26, 24);
+    btnItalic_->setStyleSheet("padding:0px; font-style:italic; font-family:serif; font-weight:600;");
+    btnItalic_->setToolTip(i18n::tr(language_, "斜体 (Ctrl+I)"));
+    connect(btnItalic_, &QToolButton::clicked, this, [this]() {
+        if (inlineEditor_ && inlineEditor_->isEditing()) {
+            inlineEditor_->toggleItalicFormat();
+            return;
+        }
+        controller_->toggleSelectionItalic();
+        restoreCanvasKeyboardFocus();
+    });
+    group->addWidget(btnItalic_);
+
+    btnSubscript_ = new QToolButton(container);
+    btnSubscript_->setText("X₂");
+    btnSubscript_->setCheckable(true);
+    btnSubscript_->setFocusPolicy(Qt::NoFocus);
+    btnSubscript_->setFixedSize(30, 24);
+    btnSubscript_->setStyleSheet("padding:0px;");
+    btnSubscript_->setToolTip(i18n::tr(language_, "下标 (Ctrl+=)：在原位编辑框中刷选字符点击可设为局部下标，或对选中文本整体切换下标"));
+    connect(btnSubscript_, &QToolButton::clicked, this, [this]() {
+        if (inlineEditor_ && inlineEditor_->isEditing()) {
+            inlineEditor_->toggleScriptFormat(false);
+            btnSubscript_->setChecked(false);
+            return;
+        }
+        controller_->setSelectionScriptMode(TextScriptMode::Subscript);
+        restoreCanvasKeyboardFocus();
+    });
+    group->addWidget(btnSubscript_);
+
+    btnSuperscript_ = new QToolButton(container);
+    btnSuperscript_->setText("X²");
+    btnSuperscript_->setCheckable(true);
+    btnSuperscript_->setFocusPolicy(Qt::NoFocus);
+    btnSuperscript_->setFixedSize(30, 24);
+    btnSuperscript_->setStyleSheet("padding:0px;");
+    btnSuperscript_->setToolTip(i18n::tr(language_, "上标 (Ctrl+Shift+=)：在原位编辑框中刷选字符点击可设为局部上标，或对选中文本整体切换上标"));
+    connect(btnSuperscript_, &QToolButton::clicked, this, [this]() {
+        if (inlineEditor_ && inlineEditor_->isEditing()) {
+            inlineEditor_->toggleScriptFormat(true);
+            btnSuperscript_->setChecked(false);
+            return;
+        }
+        controller_->setSelectionScriptMode(TextScriptMode::Superscript);
+        restoreCanvasKeyboardFocus();
+    });
+    group->addWidget(btnSuperscript_);
+
+    group = row2->addGroup();
+    autoSubCheck_ = new QCheckBox(i18n::tr(language_, "结构式数字自动下标"), container);
+    autoSubCheck_->setFocusPolicy(Qt::NoFocus);
+    autoSubCheck_->setChecked(true);
+    autoSubCheck_->setToolTip(i18n::tr(language_, "开启后，输入化学式（如 CH3CH2OH、Pd(PPh3)4、K2CO3）自动将化学计量数字转为下标，而 80 °C、5 mol% 保持常规数字"));
+    connect(autoSubCheck_, &QCheckBox::toggled, this, [this](bool checked) {
+        if (!updatingStyleUi_) controller_->setAutoFormulaSubscript(checked);
+        restoreCanvasKeyboardFocus();
+    });
+    group->addWidget(autoSubCheck_);
+
+
+    group = row2->addGroup();
+    group->addWidget(makeSep());
+    group->addWidget(makeFieldLabel(i18n::tr(language_, "规范")));
+    presetCombo_ = new QComboBox(container);
+    presetCombo_->setFocusPolicy(Qt::NoFocus);
+    presetCombo_->addItems({"ACS 1996 (JACS)", "RSC", "Nature", "Science", "Wiley (Angew.)"});
+    connect(presetCombo_, &QComboBox::currentIndexChanged, this, [this](int idx) {
+        if (updatingStyleUi_) return;
+        const JournalPreset map[5] = {
+            JournalPreset::ACS_1996, JournalPreset::RSC,
+            JournalPreset::Nature, JournalPreset::Science, JournalPreset::Wiley
+        };
+        if (idx >= 0 && idx < 5) {
+            controller_->applyJournalPreset(map[idx], true);
+            syncUiFromStyle();
+        }
+        restoreCanvasKeyboardFocus();
+    });
+    group->addWidget(presetCombo_);
+
+    group = row2->addGroup();
+    group->addWidget(makeFieldLabel(i18n::tr(language_, "键长")));
+    bondLenSpin_ = new QDoubleSpinBox(container);
+    bondLenSpin_->setMaximumWidth(76);
+    bondLenSpin_->setFocusPolicy(Qt::ClickFocus);
+    bondLenSpin_->setRange(6.0, 48.0);
+    bondLenSpin_->setDecimals(1);
+    bondLenSpin_->setSuffix(" pt");
+    bondLenSpin_->setToolTip(i18n::tr(language_, "选中单根键（或 2 个相连原子）时仅无损调整该键及远端取代基长度，不改动主环骨架；未选中时设置全局键长"));
+    connect(bondLenSpin_, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        if (!updatingStyleUi_) controller_->setSelectionOrGlobalBondLength(float(v));
+    });
+    group->addWidget(bondLenSpin_);
+
+    group = row2->addGroup();
+    group->addWidget(makeFieldLabel(i18n::tr(language_, "键角")));
+    bondAngleSpin_ = new QDoubleSpinBox(container);
+    bondAngleSpin_->setMaximumWidth(76);
+    bondAngleSpin_->setFocusPolicy(Qt::ClickFocus);
+    bondAngleSpin_->setRange(5.0, 179.5);
+    bondAngleSpin_->setSingleStep(1.0);
+    bondAngleSpin_->setDecimals(1);
+    bondAngleSpin_->setValue(120.0);
+    bondAngleSpin_->setSuffix("°");
+    bondAngleSpin_->setEnabled(false);
+    bondAngleSpin_->setToolTip(i18n::tr(language_, "按住 Shift 点选或框选相连的三个原子 A—B—C，即可实时显示并精确设定 ∠ABC 键角（自动固定大骨架一侧不动！）"));
+    connect(bondAngleSpin_, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        if (!updatingStyleUi_) controller_->setSelectedBondAngleDeg(float(v));
+    });
+    group->addWidget(bondAngleSpin_);
+
+    group = row2->addGroup();
+    snapCheck_ = new QCheckBox(i18n::tr(language_, "磁吸"), container);
+    snapCheck_->setFocusPolicy(Qt::NoFocus);
+    snapCheck_->setChecked(true);
+    connect(snapCheck_, &QCheckBox::toggled, controller_, &ChemCanvasController::setMagneticSnapEnabled);
+    group->addWidget(snapCheck_);
+
+    group = row2->addGroup(Qt::AlignRight);
+
+    // History pair: ← Undo / Redo → (enabled state follows the undo stack)
+    auto makeHistoryBtn = [&](bool redo) {
+        auto* b = new QToolButton(container);
+        b->setObjectName(redo ? "btnRedo" : "btnUndo");
+        b->setIcon(VectorIconFactory::makeHistoryArrowIcon(redo));
+        b->setIconSize(QSize(16, 16));
+        b->setFixedSize(30, 26);
+        b->setFocusPolicy(Qt::NoFocus);
+#if defined(__APPLE__)
+        b->setToolTip(redo ? i18n::tr(language_, "重做 (⌘⇧Z)") : i18n::tr(language_, "撤销 (⌘Z)"));
+#else
+        b->setToolTip(redo ? i18n::tr(language_, "重做 (Ctrl+Y / Ctrl+Shift+Z)") : i18n::tr(language_, "撤销 (Ctrl+Z)"));
+#endif
+        b->setStyleSheet(QString(
+            "QToolButton#%1 { background-color:#F8FAFC; border:1px solid #E2E8F0; border-radius:6px; padding:0; }"
+            "QToolButton#%1:hover { background-color:#F1F5F9; border-color:#CBD5E1; }"
+            "QToolButton#%1:pressed { background-color:#E2E8F0; }"
+            "QToolButton#%1:disabled { background-color:#FFFFFF; border-color:#F1F5F9; }").arg(b->objectName()));
+        connect(b, &QToolButton::clicked, this, [this, redo]() {
+            commitActiveInlineEditor();
+            if (redo) controller_->performRedo();
+            else controller_->performUndo();
+            updateUndoRedoButtons();
+            restoreCanvasKeyboardFocus();
+        });
+        group->addWidget(b);
+        return b;
+    };
+    btnUndo_ = makeHistoryBtn(false);
+    btnRedo_ = makeHistoryBtn(true);
+    group->addSpacing(6);
+    updateUndoRedoButtons();
+
+    // Minimalist Flat Action Pair: `复制为 ▾` (ghost pill, single chevron) + `导出` (modern dark-slate / indigo accent pill)
+    auto* btnCopyAs = new QToolButton(container);
+    btnCopyAs->setObjectName("btnCopyAs");
+    btnCopyAs->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    btnCopyAs->setIcon(VectorIconFactory::makeCopyActionIcon(QColor(0x33, 0x41, 0x55)));
+    btnCopyAs->setIconSize(QSize(14, 14));
+    btnCopyAs->setText(i18n::tr(language_, "复制为 ▾"));
+    btnCopyAs->setFixedHeight(26);
+    btnCopyAs->setPopupMode(QToolButton::InstantPopup);
+    btnCopyAs->setFocusPolicy(Qt::NoFocus);
+    btnCopyAs->setToolTip(i18n::tr(language_, "将选中结构或整页复制为 PNG / SVG / SMILES / InChI / IUPAC 名称 / CDXML"));
+    btnCopyAs->setStyleSheet(
+        "QToolButton#btnCopyAs { background-color:#F8FAFC; color:#1E293B; font-weight:500; border:1px solid #E2E8F0; border-radius:6px; padding:0px 10px; }"
+        "QToolButton#btnCopyAs:hover { background-color:#F1F5F9; color:#0F172A; border-color:#CBD5E1; }"
+        "QToolButton#btnCopyAs::menu-indicator { image: none; width: 0px; }");
+    auto* topCopyMenu = new QMenu(btnCopyAs);
+    populateCopyAsMenu(topCopyMenu);
+    btnCopyAs->setMenu(topCopyMenu);
+    group->addWidget(btnCopyAs);
+
+    auto* btnExport = new QPushButton(i18n::tr(language_, "导出 SVG / PDF / PNG"), container);
+    btnExport->setIcon(VectorIconFactory::makeExportActionIcon(QColor(0xFF, 0xFF, 0xFF)));
+    btnExport->setIconSize(QSize(14, 14));
+    btnExport->setFixedHeight(26);
+    btnExport->setFocusPolicy(Qt::NoFocus);
+    btnExport->setToolTip(i18n::tr(language_, "导出出版级矢量图 (SVG / PDF) 或高分辨率位图 (PNG / JPG)"));
+    btnExport->setStyleSheet(
+        "QPushButton { background-color:#1E293B; color:#FFFFFF; font-weight:500; border:1px solid #0F172A; border-radius:6px; padding:0px 12px; }"
+        "QPushButton:hover { background-color:#2563EB; border-color:#1D4ED8; }");
+    connect(btnExport, &QPushButton::clicked, this, &MainWindow::onExportCustomFormat);
+    group->addWidget(btnExport);
+
+    vbox->addLayout(row2);
+    return container;
+}
+
+QWidget* MainWindow::buildLeftToolPalette() {
+    auto* panel = new QWidget(this);
+    panel->setObjectName("leftPalette");
+    panel->setStyleSheet("QWidget#leftPalette { background-color: #FFFFFF; border-right: 1px solid #EAEEF4; }");
+
+    auto* v = new QVBoxLayout(panel);
+    v->setContentsMargins(6, 5, 6, 5);
+    v->setSpacing(3);
+
+    leftToolGroup_ = new QButtonGroup(this);
+    leftToolGroup_->setExclusive(true);
+    connect(leftToolGroup_, &QButtonGroup::buttonClicked, this, [this](QAbstractButton*) {
+        commitActiveInlineEditor();
+    });
+
+    auto makeExpBtn = [&](ToolIconId ico, const QString& tip) {
+        auto* b = new ExpandableToolButton(panel);
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setIcon(VectorIconFactory::make(ico));
+        b->setToolTip(tip);
+        leftToolGroup_->addButton(b);
+        v->addWidget(b);
+        return b;
+    };
+
+    // #0 Dedicated Hand / Pan Page Tool (`✋ 拖动页面`) right at #1 position!
+    btnPan_ = makeExpBtn(ToolIconId::HandPan,
+        i18n::tr(language_, "拖动页面工具（按住 Space 可临时拖页）\n• 单击原子或键选中它，拖动可调整位置；单击空白处取消选中\n• 双击原子或键选中整个片段，拖动选区可整体移动\n• 在空白处拖动或用触控板双指平移页面，捏合或 Ctrl+滚轮缩放"));
+    connect(btnPan_, &QToolButton::clicked, this, [this]() { controller_->setActiveTool(ActiveTool::PanCanvas); });
+
+    // #1 Lasso & Marquee Selection
+    btnLasso_ = makeExpBtn(ToolIconId::SelectLasso,
+        i18n::tr(language_, "自由套索选取 (V)\n• 完整支持选取分子、文本框、箭头、过渡态方括号、曲线与轨道！\n• 悬停任意原子直接按 1/2/3/W/H 原位插入化学键且【不切换当前工具】！"));
+    connect(btnLasso_, &QToolButton::clicked, this, [this]() { controller_->setActiveTool(ActiveTool::SelectLasso); });
+
+    btnMarquee_ = makeExpBtn(ToolIconId::SelectMarquee,
+        i18n::tr(language_, "矩形方框选取 (M)\n• 完整支持框选分子、文本框、立体构型标识、箭头、方括号、圆弧、轨道与 TLC 板！"));
+    connect(btnMarquee_, &QToolButton::clicked, this, [this]() { controller_->setActiveTool(ActiveTool::SelectMarquee); });
+
+    // Rotate the molecular structure in 3D on the canvas.
+    btnPerspective3D_ = makeExpBtn(ToolIconId::Perspective3D,
+        i18n::tr(language_, "3D 透视旋转 (Ctrl+Shift+D 生成三维构象)\n"
+        "拖动可旋转整个分子，或绕单键旋转取代基。\n"
+        "按住 Shift 可锁定旋转轴，按 Alt+D 可切换景深着色。"));
+    connect(btnPerspective3D_, &QToolButton::clicked, this, [this]() { controller_->setActiveTool(ActiveTool::Perspective3D); });
+
+    btnEraser_ = makeExpBtn(ToolIconId::Eraser,
+        i18n::tr(language_, "精准橡皮擦工具\n• 点击或按住滑过即可精准擦除原子、化学键、文本框、立体构型标识或单个 TLC 斑点！"));
+    connect(btnEraser_, &QToolButton::clicked, this, [this]() { controller_->setActiveTool(ActiveTool::Eraser); });
+
+    // #2 Fluorescent Skeleton & Atom Highlighter Marker
+    btnHighlight_ = makeExpBtn(ToolIconId::HighlighterMarker,
+        i18n::tr(language_, "荧光高亮笔工具\n• 按住滑过化学键骨架或原子名即可涂抹荧光高亮（按住 Alt 擦除）\n• 顶栏右侧可切换黄/蓝/绿/粉/紫荧光色"));
+    connect(btnHighlight_, &QToolButton::clicked, this, [this]() { controller_->setActiveTool(ActiveTool::HighlightMarker); });
+
+    // #3 Curve Pen Tool
+    btnPen_ = makeExpBtn(ToolIconId::PenFreehand,
+        i18n::tr(language_, "曲线绘笔工具 (P — 点右下角三角切换【自由曲线】或【多节点样条】)\n• 虚线/点线/波浪线自动在箭头颈部优雅裁剪，绝不穿入箭头！"));
+    auto* penGrid = new IconGridPopup(2, this);
+    penGrid->addTile(ToolIconId::PenFreehand, i18n::tr(language_, "自由手绘平滑曲线绘笔"), [this]() {
+        btnPen_->setIcon(VectorIconFactory::make(ToolIconId::PenFreehand));
+        controller_->setActiveTool(ActiveTool::PenFreehand);
+    });
+    penGrid->addTile(ToolIconId::PenSplineNodes, i18n::tr(language_, "多节点控制样条曲线 (双击或 Enter 结束)"), [this]() {
+        btnPen_->setIcon(VectorIconFactory::make(ToolIconId::PenSplineNodes));
+        controller_->setActiveTool(ActiveTool::PenControlSpline);
+    });
+    btnPen_->setGridPopup(penGrid);
+    connect(btnPen_, &QToolButton::clicked, this, [this]() { controller_->setActiveTool(ActiveTool::PenFreehand); });
+
+    // #4 PPT-Style Direct In-Place Text Box & Atom Label Tool
+    btnAtomText_ = makeExpBtn(ToolIconId::AtomText,
+        i18n::tr(language_, "画布原位文本框与原子基团输入 (T)\n"
+        "• 点击空白处直接输入，选中文本框后可拖拽顶部旋转柄自由旋转任意角度！"));
+    connect(btnAtomText_, &QToolButton::clicked, this, [this]() { controller_->setActiveTool(ActiveTool::AtomOrCaptionText); });
+
+    // ========================================================================
+    // PALETTE 1: Full 24 Bond Forms (`6 rows × 4 cols`)!
+    // ========================================================================
+    btnBond_ = makeExpBtn(ToolIconId::BondSingle,
+        i18n::tr(language_, "全系列 24 种化学键工具面板 (点右下角展开 6×4 = 24 种完整键型)\n"
+        "• 含零级配位点键、半键虚线、锯齿键、波浪键、单/双/三/四/五/六重键、双电子点键、配位箭头键 (→)、锯齿楔键、波浪楔键\n"
+        "• 快捷键：实心锥形楔键 Ctrl+B (再按切换粗直键)，虚线锥形楔键 Ctrl+H (再按切换平行排线键)"));
+    auto* bondGrid = new IconGridPopup(4, this);
+    auto addBond24 = [&](const QString& tip, BondOrder ord, BondStereo st) {
+        QIcon ico = VectorIconFactory::makeBondPaletteIcon(ord, st);
+        bondGrid->addCustomTile(ico, tip, [this, ico, ord, st]() {
+            btnBond_->setIcon(ico);
+            controller_->setBondSubMode(ord, st);
+        });
+    };
+    // Row 1
+    addBond24(i18n::tr(language_, "零级键 / 氢键点线 (Zero Bond, 0 价态消耗)"), BondOrder::Zero, BondStereo::Plain);
+    addBond24(i18n::tr(language_, "半单键 / 过渡态虚线键 (Half Single, 0 价态消耗) [D]"), BondOrder::Single, BondStereo::Dashed);
+    addBond24(i18n::tr(language_, "锯齿共价键 (ZigZag Bond)"), BondOrder::Single, BondStereo::ZigZag);
+    addBond24(i18n::tr(language_, "波浪未知立体构型键 (Wavy Bond) [Y / ~]"), BondOrder::Single, BondStereo::Wavy);
+    // Row 2
+    addBond24(i18n::tr(language_, "标准共价单键 (Single Bond) [1]"), BondOrder::Single, BondStereo::Plain);
+    addBond24(i18n::tr(language_, "等宽平行排线直键 — 相对构型朝后 (Bold Dashed) [Ctrl+H 二次切换 / Shift+H]"), BondOrder::Single, BondStereo::HashedParallel);
+    addBond24(i18n::tr(language_, "等宽粗直键 — 相对构型朝前 (Bold Single) [Ctrl+B 二次切换 / B]"), BondOrder::Single, BondStereo::Bold);
+    addBond24(i18n::tr(language_, "等宽空心粗直键 (Bold Hollow)"), BondOrder::Single, BondStereo::BoldHollow);
+    // Row 3
+    addBond24(i18n::tr(language_, "1.5 级共振半双键 (Resonance Bond) [Shift+D]"), BondOrder::Single, BondStereo::PartialDouble);
+    addBond24(i18n::tr(language_, "虚线锥形楔键 — 绝对构型朝后 (Recessed Hashed Wedge) [Ctrl+H / H]"), BondOrder::Single, BondStereo::HashedWedge);
+    addBond24(i18n::tr(language_, "实心锥形楔键 — 绝对构型朝前 (Protruding Solid Wedge) [Ctrl+B / W]"), BondOrder::Single, BondStereo::SolidWedge);
+    addBond24(i18n::tr(language_, "空心锥形楔键 — 相对/消旋立体键 (Hollow Wedge) [Shift+W]"), BondOrder::Single, BondStereo::HollowWedge);
+    // Row 4
+    addBond24(i18n::tr(language_, "标准共价双键 (Double Bond) [2]"), BondOrder::Double, BondStereo::Plain);
+    addBond24(i18n::tr(language_, "双虚线离域共振键 (Double Resonance)"), BondOrder::Double, BondStereo::DoubleResonance);
+    addBond24(i18n::tr(language_, "一粗一细哈沃斯环前双键 (Bold & Thin Double)"), BondOrder::Double, BondStereo::BoldAndThinDouble);
+    addBond24(i18n::tr(language_, "顺反异构未知交叉双键 (Ambiguous Crossed Double)"), BondOrder::Double, BondStereo::CrossedDouble);
+    // Row 5
+    addBond24(i18n::tr(language_, "三重键 (Triple Bond) [3]"), BondOrder::Triple, BondStereo::Plain);
+    addBond24(i18n::tr(language_, "四重金属-金属键 (Quadruple Bond, δ 键)"), BondOrder::Quadruple, BondStereo::Plain);
+    addBond24(i18n::tr(language_, "五重金属-金属键 (Quintuple Bond)"), BondOrder::Quintuple, BondStereo::Plain);
+    addBond24(i18n::tr(language_, "六重双金属键 (Sextuple Bond, 如 W₂ / Mo₂)"), BondOrder::Sextuple, BondStereo::Plain);
+    // Row 6
+    addBond24(i18n::tr(language_, "路易斯双电子共享点键 (Two-Electron Bond ••)"), BondOrder::Single, BondStereo::TwoElectronDots);
+    addBond24(i18n::tr(language_, "配位共价箭头键 (Dative Coordinate Bond →, 不扣减隐式氢)"), BondOrder::Single, BondStereo::Dative);
+    addBond24(i18n::tr(language_, "锥形锯齿楔键 (ZigZag Wedge)"), BondOrder::Single, BondStereo::ZigZagWedge);
+    addBond24(i18n::tr(language_, "锥形波浪楔键 (Wavy Wedge)"), BondOrder::Single, BondStereo::WavyWedge);
+    btnBond_->setGridPopup(bondGrid);
+    btnBond_->setIcon(VectorIconFactory::makeBondPaletteIcon(BondOrder::Single, BondStereo::Plain));
+    connect(btnBond_, &QToolButton::clicked, this, [this]() { controller_->setActiveTool(ActiveTool::DrawBond); });
+
+    btnChain_ = makeExpBtn(ToolIconId::AcyclicChain,
+        i18n::tr(language_, "无环长碳链拖拽计数工具 (Shift+X)\n• 按住鼠标拉出任意长度锯齿正构烷烃链，实时浮动显示碳数 C1..C32！"));
+    connect(btnChain_, &QToolButton::clicked, this, [this]() { controller_->setActiveTool(ActiveTool::DrawAcyclicChain); });
+
+    // #7 Rings + Chairs + Newman + Sawhorse + 3D Bridged Norbornane + Indole!
+    btnRing_ = makeExpBtn(ToolIconId::RingBenzene,
+        i18n::tr(language_, "环、椅式构象、纽曼投影与桥环模板 (点右下角展开 15 种立体与芳杂环模板！)"));
+    auto* ringGrid = new IconGridPopup(3, this);
+    auto addRingTile = [&](ToolIconId ico, const QString& tip, int sz, bool arom, RingTemplateKind tpl) {
+        ringGrid->addTile(ico, tip, [this, ico, sz, arom, tpl]() {
+            btnRing_->setIcon(VectorIconFactory::make(ico));
+            controller_->setRingSubMode(sz, arom, tpl);
+        });
+    };
+    addRingTile(ToolIconId::RingBenzene,         i18n::tr(language_, "苯环 [A] (Alt+K 切内圆)"), 6, true, RingTemplateKind::RegularPolygon);
+    addRingTile(ToolIconId::RingCyclohexane,     i18n::tr(language_, "环己烷 [6]"), 6, false, RingTemplateKind::RegularPolygon);
+    addRingTile(ToolIconId::RingCyclopentane,    i18n::tr(language_, "环戊烷 [5]"), 5, false, RingTemplateKind::RegularPolygon);
+    addRingTile(ToolIconId::RingCyclopentadiene, i18n::tr(language_, "环戊二烯 [Z]"), 5, true, RingTemplateKind::RegularPolygon);
+    addRingTile(ToolIconId::RingCyclobutane,     i18n::tr(language_, "环丁烷 [4]"), 4, false, RingTemplateKind::RegularPolygon);
+    addRingTile(ToolIconId::RingCyclopropane,    i18n::tr(language_, "环丙烷"), 3, false, RingTemplateKind::RegularPolygon);
+    addRingTile(ToolIconId::RingCycloheptane,    i18n::tr(language_, "环庚烷 [7]"), 7, false, RingTemplateKind::RegularPolygon);
+    addRingTile(ToolIconId::RingCyclooctane,     i18n::tr(language_, "环辛烷 [8]"), 8, false, RingTemplateKind::RegularPolygon);
+    addRingTile(ToolIconId::RingChair1,          i18n::tr(language_, "环己烷椅式构象 1"), 6, false, RingTemplateKind::Chair1);
+    addRingTile(ToolIconId::RingChair2,          i18n::tr(language_, "环己烷椅式构象 2"), 6, false, RingTemplateKind::Chair2);
+    addRingTile(ToolIconId::RingNewmanStag,      i18n::tr(language_, "纽曼投影式 — 交叉式 (带后碳圆盘遮挡消隐！)"), 6, false, RingTemplateKind::NewmanStaggered);
+    addRingTile(ToolIconId::RingNewmanStag,      i18n::tr(language_, "纽曼投影式 — 重叠式"), 6, false, RingTemplateKind::NewmanEclipsed);
+    addRingTile(ToolIconId::RingSawhorse,        i18n::tr(language_, "锯架式立体构象 (Sawhorse)"), 6, false, RingTemplateKind::Sawhorse);
+    addRingTile(ToolIconId::RingNorbornane,      i18n::tr(language_, "降冰片烷 3D 桥环 (自动三维交叉键留白断口！)"), 6, false, RingTemplateKind::Norbornane3D);
+    addRingTile(ToolIconId::RingIndole,          i18n::tr(language_, "吲哚稠杂环 (Indole)"), 6, true, RingTemplateKind::Indole);
+    btnRing_->setGridPopup(ringGrid);
+    connect(btnRing_, &QToolButton::clicked, this, [this]() { controller_->setActiveTool(ActiveTool::DrawRing); });
+
+    btnRingFill_ = makeExpBtn(ToolIconId::RingColorFill, i18n::tr(language_, "给环上色 [G] (左键填色，右键清除)"));
+    connect(btnRingFill_, &QToolButton::clicked, this, [this]() { controller_->setActiveTool(ActiveTool::ColorRing); });
+
+    // ========================================================================
+    // PALETTE 2: 14 Charge, Dipole, Radical, Lone-Pair & Auto-Counter Tools (`7 rows × 2 cols`)!
+    // ========================================================================
+    btnSymbols_ = makeExpBtn(ToolIconId::SymPlusCircle,
+        i18n::tr(language_, "化学电荷、偶极、自由基、孤对电子与自动递增编号工具 (点右下角展开 7×2 = 14 种符号)"));
+    auto* symGrid = new IconGridPopup(2, this);
+    auto addSym14 = [&](const QString& tip, ChemSymbolKind k) {
+        QIcon ico = VectorIconFactory::makeSymbolOrCounterIcon(k, 0);
+        symGrid->addCustomTile(ico, tip, [this, ico, k]() {
+            btnSymbols_->setIcon(ico);
+            controller_->setSymbolSubKind(k);
+        });
+    };
+    auto addCounterTile = [&](const QString& tip, int code, CounterStyle cs) {
+        QIcon ico = VectorIconFactory::makeSymbolOrCounterIcon(ChemSymbolKind::PlusCircle, code);
+        symGrid->addCustomTile(ico, tip, [this, ico, cs]() {
+            btnSymbols_->setIcon(ico);
+            controller_->setCounterSubMode(cs);
+        });
+    };
+    addSym14(i18n::tr(language_, "圆圈形式正电荷 (⊕)"), ChemSymbolKind::PlusCircle);
+    addSym14(i18n::tr(language_, "圆圈形式负电荷 (⊖)"), ChemSymbolKind::MinusCircle);
+    addSym14(i18n::tr(language_, "部分正偶极电荷 (δ+)"), ChemSymbolKind::PartialPlus);
+    addSym14(i18n::tr(language_, "部分负偶极电荷 (δ−)"), ChemSymbolKind::PartialMinus);
+    addSym14(i18n::tr(language_, "孤对电子双圆点 (••)"), ChemSymbolKind::LonePairDots);
+    addSym14(i18n::tr(language_, "自由基单电子圆点 (•)"), ChemSymbolKind::RadicalDot);
+    addSym14(i18n::tr(language_, "自由基阳离子 (•+)"), ChemSymbolKind::RadicalCation);
+    addSym14(i18n::tr(language_, "自由基阴离子 (•−)"), ChemSymbolKind::RadicalAnion);
+    addSym14(i18n::tr(language_, "路易斯孤对电子短横杆 (▬, 可随原子方向自动排布并自由旋转)"), ChemSymbolKind::LonePairBar);
+    addSym14(i18n::tr(language_, "手性/同位素/激发态星号标记 (*)"), ChemSymbolKind::Asterisk);
+    addCounterTile(i18n::tr(language_, "阿拉伯数字自动递增编号 (1, 2, 3...)"), 1, CounterStyle::Arabic123);
+    addCounterTile(i18n::tr(language_, "罗马数字自动递增编号 (I, II, III, IV...)"), 2, CounterStyle::RomanIII);
+    addCounterTile(i18n::tr(language_, "英文字母自动递增编号 (a, b, c...)"), 3, CounterStyle::AlphaAbc);
+    addCounterTile(i18n::tr(language_, "希腊字母自动递增碳位编号 (α, β, γ, δ...)"), 4, CounterStyle::GreekAlphaBeta);
+    btnSymbols_->setGridPopup(symGrid);
+    connect(btnSymbols_, &QToolButton::clicked, this, [this]() { controller_->setActiveTool(ActiveTool::PlaceSymbol); });
+
+    // ========================================================================
+    // PALETTE 3: Full 34 Orbital Variants across 10 Rows (Open + 3D Shaded + Pure Filled)!
+    // ========================================================================
+    btnOrbitals_ = makeExpBtn(ToolIconId::OrbitalPLobe,
+        i18n::tr(language_, "全系列 34 种原子轨道 / 杂化轨道 / 离域键合轨道工具 (含纯白空心、3D Shadow 立体阴影渲染与纯实心相位波瓣！)\n"
+        "• 点击原子或空白处并拖动鼠标即可自由调整轨道旋转朝向与尺寸！"));
+    auto* orbGrid = new IconGridPopup(5, this);
+    auto addOrbAt = [&](int r, int c, const QString& tip, OrbitalKind k, bool shaded, uint8_t mask) {
+        QIcon ico = VectorIconFactory::makeOrbitalPaletteIcon(k, shaded, mask);
+        orbGrid->addCustomTileAt(r, c, ico, tip, [this, ico, k, shaded, mask]() {
+            btnOrbitals_->setIcon(ico);
+            controller_->setOrbitalVariant(k, shaded, mask);
+        }, 34);
+    };
+    // Row 0: s orbital
+    addOrbAt(0, 0, i18n::tr(language_, "s 球形轨道 — 空心 (Open)"), OrbitalKind::SOrbitalSphere, false, 0x00);
+    addOrbAt(0, 1, i18n::tr(language_, "s 球形轨道 — 3D 立体阴影渲染 (Shaded)"), OrbitalKind::SOrbitalSphere, true, 0x01);
+    addOrbAt(0, 2, i18n::tr(language_, "s 球形轨道 — 纯实心 (Filled)"), OrbitalKind::SOrbitalSphere, false, 0x01);
+    // Row 1: p orbital
+    addOrbAt(1, 0, i18n::tr(language_, "p 哑铃轨道 — 双叶空心 (Open)"), OrbitalKind::PLobeDumbbell, false, 0x00);
+    addOrbAt(1, 1, i18n::tr(language_, "p 哑铃轨道 — 上叶 3D 阴影异相 (Shaded +/-)"), OrbitalKind::PLobeDumbbell, true, 0x01);
+    addOrbAt(1, 2, i18n::tr(language_, "p 哑铃轨道 — 上叶纯实心异相 (Filled +/-)"), OrbitalKind::PLobeDumbbell, false, 0x01);
+    // Row 2: d clover orbital
+    addOrbAt(2, 0, i18n::tr(language_, "d 四叶草轨道 — 空心 (Open)"), OrbitalKind::DOrbitalClover, false, 0x00);
+    addOrbAt(2, 1, i18n::tr(language_, "d 四叶草轨道 — 对角双叶 3D 阴影 (Shaded)"), OrbitalKind::DOrbitalClover, true, 0x05);
+    addOrbAt(2, 2, i18n::tr(language_, "d 四叶草轨道 — 对角双叶纯实心 (Filled)"), OrbitalKind::DOrbitalClover, false, 0x05);
+    // Row 3: dz2 orbital (5 columns!)
+    addOrbAt(3, 0, i18n::tr(language_, "dz² 轨道 — 空心 (Open)"), OrbitalKind::DZ2Collar, false, 0x00);
+    addOrbAt(3, 1, i18n::tr(language_, "dz² 轨道 — 上下双叶 3D 阴影 (Lobes Shaded)"), OrbitalKind::DZ2Collar, true, 0x05);
+    addOrbAt(3, 2, i18n::tr(language_, "dz² 轨道 — 中央节面环 3D 阴影 (Collar Shaded)"), OrbitalKind::DZ2Collar, true, 0x02);
+    addOrbAt(3, 3, i18n::tr(language_, "dz² 轨道 — 上下双叶纯实心 (Lobes Filled)"), OrbitalKind::DZ2Collar, false, 0x05);
+    addOrbAt(3, 4, i18n::tr(language_, "dz² 轨道 — 中央节面环纯实心 (Collar Filled)"), OrbitalKind::DZ2Collar, false, 0x02);
+    // Row 4: f 6-lobe rosette
+    addOrbAt(4, 0, i18n::tr(language_, "f 六叶花瓣轨道 — 空心 (Open)"), OrbitalKind::FRosette6, false, 0x00);
+    addOrbAt(4, 1, i18n::tr(language_, "f 六叶花瓣轨道 — 交替三叶 3D 阴影 (Shaded)"), OrbitalKind::FRosette6, true, 0x15);
+    addOrbAt(4, 2, i18n::tr(language_, "f 六叶花瓣轨道 — 交替三叶纯实心 (Filled)"), OrbitalKind::FRosette6, false, 0x15);
+    // Row 5: fz3 double-collar orbital
+    addOrbAt(5, 0, i18n::tr(language_, "fz³ 双环哑铃轨道 — 空心 (Open)"), OrbitalKind::FZ3DoubleCollar, false, 0x00);
+    addOrbAt(5, 1, i18n::tr(language_, "fz³ 双环哑铃轨道 — 交替相位 3D 阴影 (Shaded)"), OrbitalKind::FZ3DoubleCollar, true, 0x05);
+    addOrbAt(5, 2, i18n::tr(language_, "fz³ 双环哑铃轨道 — 交替相位纯实心 (Filled)"), OrbitalKind::FZ3DoubleCollar, false, 0x05);
+    // Row 6: sp3 hybrid orbital (5 columns!)
+    addOrbAt(6, 0, i18n::tr(language_, "sp³ 杂化轨道 — 空心 (Open)"), OrbitalKind::HybridSp3Lobe, false, 0x00);
+    addOrbAt(6, 1, i18n::tr(language_, "sp³ 杂化轨道 — 主波瓣 3D 阴影 (Major Lobe Shaded)"), OrbitalKind::HybridSp3Lobe, true, 0x01);
+    addOrbAt(6, 2, i18n::tr(language_, "sp³ 杂化轨道 — 尾小叶 3D 阴影 (Minor Lobe Shaded)"), OrbitalKind::HybridSp3Lobe, true, 0x02);
+    addOrbAt(6, 3, i18n::tr(language_, "sp³ 杂化轨道 — 主波瓣纯实心 (Major Lobe Filled)"), OrbitalKind::HybridSp3Lobe, false, 0x01);
+    addOrbAt(6, 4, i18n::tr(language_, "sp³ 杂化轨道 — 尾小叶纯实心 (Minor Lobe Filled)"), OrbitalKind::HybridSp3Lobe, false, 0x02);
+    // Row 7: sp single teardrop lobe
+    addOrbAt(7, 0, i18n::tr(language_, "单水滴孤对/杂化波瓣 — 空心 (Open)"), OrbitalKind::HybridSpSingle, false, 0x00);
+    addOrbAt(7, 1, i18n::tr(language_, "单水滴孤对/杂化波瓣 — 3D 阴影 (Shaded)"), OrbitalKind::HybridSpSingle, true, 0x01);
+    addOrbAt(7, 2, i18n::tr(language_, "单水滴孤对/杂化波瓣 — 纯实心 (Filled)"), OrbitalKind::HybridSpSingle, false, 0x01);
+    // Row 8: Single oval bonding orbital
+    addOrbAt(8, 0, i18n::tr(language_, "单椭圆离域轨道 — 空心 (Open)"), OrbitalKind::BondingOvalSingle, false, 0x00);
+    addOrbAt(8, 1, i18n::tr(language_, "单椭圆离域轨道 — 3D 立体阴影 (Shaded)"), OrbitalKind::BondingOvalSingle, true, 0x01);
+    addOrbAt(8, 2, i18n::tr(language_, "单椭圆离域轨道 — 纯实心 (Filled)"), OrbitalKind::BondingOvalSingle, false, 0x01);
+    // Row 9: Double stacked oval π-bonding orbital
+    addOrbAt(9, 0, i18n::tr(language_, "双椭圆 π 键合轨道 — 双叶空心 (Open)"), OrbitalKind::BondingOvalDouble, false, 0x00);
+    addOrbAt(9, 1, i18n::tr(language_, "双椭圆 π 键合轨道 — 上瓣 3D 立体阴影 (Top Shaded)"), OrbitalKind::BondingOvalDouble, true, 0x01);
+    addOrbAt(9, 2, i18n::tr(language_, "双椭圆 π 键合轨道 — 上瓣纯实心 (Top Filled)"), OrbitalKind::BondingOvalDouble, false, 0x01);
+    btnOrbitals_->setGridPopup(orbGrid);
+    btnOrbitals_->setIcon(VectorIconFactory::makeOrbitalPaletteIcon(OrbitalKind::PLobeDumbbell, true, 0x01));
+    connect(btnOrbitals_, &QToolButton::clicked, this, [this]() { controller_->setActiveTool(ActiveTool::DrawOrbital); });
+
+    // ========================================================================
+    // PALETTE 4: Arrow Popup with Top 3 Header Combos + `2×6 = 12` Arrow/Pusher/Atom-Map Tools!
+    // ========================================================================
+    btnArrow2e_ = makeExpBtn(ToolIconId::ArrowStraight,
+        i18n::tr(language_, "全系列反应箭头、固定圆弧箭头 (90°/120°/180°/270°)、推电子机理弯箭头与反应原子映射工具 (E)\n"
+        "• 弹窗顶部可直接切换起点箭头、中轴线型（含禁阻 ✕ / 双斜杠 //）与末端箭头\n"
+        "• 选中任意箭头后可直接拖拽箭头绿色翼尖手柄自由无级放大缩小箭头！"));
+    auto* arrowGrid = new IconGridPopup(6, this);
+    auto* arrowHdr = new QWidget(arrowGrid);
+    auto* hdrBox = new QHBoxLayout(arrowHdr);
+    hdrBox->setContentsMargins(0, 0, 0, 2);
+    hdrBox->setSpacing(4);
+    popupStartArrowCombo_ = new QComboBox(arrowHdr);
+    popupStartArrowCombo_->addItems({
+        i18n::tr(language_, "无"), i18n::tr(language_, "← 燕尾"), i18n::tr(language_, "↽ 左钩"),
+        i18n::tr(language_, "↾ 右钩"), i18n::tr(language_, "⇐ 空心"), i18n::tr(language_, "< 折线"),
+        i18n::tr(language_, "◀ 三角")
+    });
+    popupShaftPatternCombo_ = new QComboBox(arrowHdr);
+    popupShaftPatternCombo_->addItems({
+        i18n::tr(language_, "——— 实线"), i18n::tr(language_, "- - - 虚线"), i18n::tr(language_, "· · · 点线"),
+        i18n::tr(language_, "~~~ 波浪"), i18n::tr(language_, "⋀⋁ 锯齿"), i18n::tr(language_, "—✕— 禁阻"),
+        i18n::tr(language_, "—//— 斜杠")
+    });
+    popupEndArrowCombo_ = new QComboBox(arrowHdr);
+    popupEndArrowCombo_->addItems({
+        i18n::tr(language_, "无"), i18n::tr(language_, "→ 燕尾"), i18n::tr(language_, "⇀ 左钩"),
+        i18n::tr(language_, "⇁ 右钩"), i18n::tr(language_, "⇒ 空心"), i18n::tr(language_, "> 折线"),
+        i18n::tr(language_, "▶ 三角")
+    });
+    popupEndArrowCombo_->setCurrentIndex(1);
+    connect(popupStartArrowCombo_, &QComboBox::currentIndexChanged, this, [this](int idx) {
+        if (!updatingStrokeUi_) controller_->setActiveStartArrowTip(static_cast<ArrowTipStyle>(idx));
+    });
+    connect(popupShaftPatternCombo_, &QComboBox::currentIndexChanged, this, [this](int idx) {
+        if (!updatingStrokeUi_) controller_->setActiveStrokePattern(static_cast<StrokePattern>(idx));
+    });
+    connect(popupEndArrowCombo_, &QComboBox::currentIndexChanged, this, [this](int idx) {
+        if (!updatingStrokeUi_) controller_->setActiveEndArrowTip(static_cast<ArrowTipStyle>(idx));
+    });
+    hdrBox->addWidget(popupStartArrowCombo_);
+    hdrBox->addWidget(popupShaftPatternCombo_, 1);
+    hdrBox->addWidget(popupEndArrowCombo_);
+    arrowGrid->setHeaderWidget(arrowHdr);
+
+    auto addArrow12 = [&](int vIdx, const QString& tip, std::function<void()> act) {
+        QIcon ico = VectorIconFactory::makeArrowPaletteIcon(vIdx);
+        arrowGrid->addCustomTile(ico, tip, [this, ico, act = std::move(act)]() {
+            btnArrow2e_->setIcon(ico);
+            act();
+        });
+    };
+    // Row 0: [1][1] Atom Mapping, 270° Arced Arrow, 180° Arced Arrow, 120° Arced Arrow, 90° Arced Arrow, Straight Arrow
+    addArrow12(0, i18n::tr(language_, "反应原子一对一映射工具 ([1] -> [1]：按住反应物原子拖向产物对应原子)"), [this]() {
+        controller_->setActiveTool(ActiveTool::AtomMapping);
+    });
+    addArrow12(1, i18n::tr(language_, "270° 固定圆弧反应箭头 (拖拽时按住 Shift 翻转弧线凸向)"), [this]() {
+        controller_->setArrowArcSubMode(1.5f * kPi, true, controller_->activeStrokePattern());
+    });
+    addArrow12(2, i18n::tr(language_, "180° 半圆弧反应箭头 (拖拽时按住 Shift 翻转弧线凸向)"), [this]() {
+        controller_->setArrowArcSubMode(kPi, true, controller_->activeStrokePattern());
+    });
+    addArrow12(3, i18n::tr(language_, "120° 固定圆弧反应箭头 (拖拽时按住 Shift 翻转弧线凸向)"), [this]() {
+        controller_->setArrowArcSubMode((2.0f * kPi) / 3.0f, true, controller_->activeStrokePattern());
+    });
+    addArrow12(4, i18n::tr(language_, "90° 固定圆弧反应箭头 (拖拽时按住 Shift 翻转弧线凸向)"), [this]() {
+        controller_->setArrowArcSubMode(0.5f * kPi, true, controller_->activeStrokePattern());
+    });
+    addArrow12(5, i18n::tr(language_, "标准直线反应箭头 (→)"), [this]() {
+        controller_->setArrowSubKind(ArrowKind::Straight);
+    });
+    // Row 1: Retrosynthetic ==>, Hollow Block ⇨, Equilibrium ⇌, Single-Electron Pusher •↶, Electron-Pair Pusher ••↶, Bond-Forming Pusher
+    addArrow12(6, i18n::tr(language_, "逆合成双线开放箭头 (==>)"), [this]() {
+        controller_->setArrowSubKind(ArrowKind::Retrosynthetic);
+    });
+    addArrow12(7, i18n::tr(language_, "宽体空心大块箭头 (⇨ Hollow Block Arrow)"), [this]() {
+        controller_->setArrowSubKind(ArrowKind::HollowBlock);
+    });
+    addArrow12(8, i18n::tr(language_, "可逆化学平衡鱼钩双箭头 (⇌)"), [this]() {
+        controller_->setArrowSubKind(ArrowKind::Equilibrium);
+    });
+    addArrow12(9, i18n::tr(language_, "单电子自由基机理推电子鱼钩弯箭头 (• 1e⁻ Pusher)"), [this]() {
+        controller_->setArrowPusherSubMode(ArrowKind::BezierFishhookLeft, 1);
+    });
+    addArrow12(10, i18n::tr(language_, "孤对电子双电子机理推电子弯箭头 (•• 2e⁻ Pusher)"), [this]() {
+        controller_->setArrowPusherSubMode(ArrowKind::BezierFull, 2);
+    });
+    addArrow12(11, i18n::tr(language_, "双自由基协同偶联成键双鱼钩推电子工具 (Bond-Forming Pusher)"), [this]() {
+        controller_->setActiveTool(ActiveTool::BondFormingPusher);
+    });
+    btnArrow2e_->setGridPopup(arrowGrid);
+    btnArrow2e_->setIcon(VectorIconFactory::makeArrowPaletteIcon(5));
+    connect(btnArrow2e_, &QToolButton::clicked, this, [this]() { controller_->setActiveTool(ActiveTool::DrawArrow); });
+
+    // ========================================================================
+    // PALETTE 5: 20 Graphic Lines, Fixed-Angle Arcs (`90°/120°/180°/270°`) & 4-Style Borders (`5×4`)!
+    // ========================================================================
+    btnShapesAndArcs_ = makeExpBtn(ToolIconId::BoxSolid,
+        i18n::tr(language_, "图形直线、固定弧度圆弧曲线 (90° / 120° / 180° / 270° Arc) 与四风格椭圆/矩形/圆角边框工具\n"
+        "• 含纯绘图实线/虚线/波浪线/锯齿线（绝不误生碳原子！）\n"
+        "• 含普通、虚线、投射阴影 (Shadowed) 与 3D 渐变立体阴影 (Shaded) 椭圆/矩形/圆角框\n"
+        "• 双击边框或框体内部即可选中并按住拖动，点击空白区域立即取消选中！"));
+    auto* shapeGrid = new IconGridPopup(4, this);
+    auto addLineOrArcTile = [&](int kindCode, float param, const QString& tip, float sweepRad, StrokePattern pat) {
+        QIcon ico = VectorIconFactory::makeShapeOrArcIcon(kindCode, param, BoxShapeKind::Rectangle, BoxVisualStyle::Plain);
+        shapeGrid->addCustomTile(ico, tip, [this, ico, sweepRad, pat]() {
+            btnShapesAndArcs_->setIcon(ico);
+            controller_->setArrowArcSubMode(sweepRad, /*withArrowHead=*/false, pat);
+        });
+    };
+    auto addBoxStyleTile = [&](BoxShapeKind sh, BoxVisualStyle vs, const QString& tip) {
+        QIcon ico = VectorIconFactory::makeShapeOrArcIcon(2, 0.0f, sh, vs);
+        shapeGrid->addCustomTile(ico, tip, [this, ico, sh, vs]() {
+            btnShapesAndArcs_->setIcon(ico);
+            controller_->setBoxVariant(sh, vs);
+        });
+    };
+    // Row 0: 4 Graphic Straight Lines (NO arrowheads, NO carbon atoms!)
+    addLineOrArcTile(0, 0.0f, i18n::tr(language_, "绘图直线 — 实线 (Solid Line)"), 0.0f, StrokePattern::Solid);
+    addLineOrArcTile(0, 1.0f, i18n::tr(language_, "绘图直线 — 虚线 (Dashed Line)"), 0.0f, StrokePattern::Dashed);
+    addLineOrArcTile(0, 2.0f, i18n::tr(language_, "绘图直线 — 波浪线 (Wavy Line)"), 0.0f, StrokePattern::Wavy);
+    addLineOrArcTile(0, 3.0f, i18n::tr(language_, "绘图直线 — 锯齿折线 (ZigZag Line)"), 0.0f, StrokePattern::ZigZag);
+    // Row 1: 4 Fixed-Angle Circular Arcs (90°, 120°, 180°, 270° Arc — Shift flips arch side!)
+    addLineOrArcTile(1, 0.5f * kPi,         i18n::tr(language_, "90° 固定圆弧曲线 (90° Arc — 拖拽按 Shift 翻转弧线方向)"), 0.5f * kPi, StrokePattern::Solid);
+    addLineOrArcTile(1, (2.0f * kPi) / 3.0f,i18n::tr(language_, "120° 固定圆弧曲线 (120° Arc — 拖拽按 Shift 翻转弧线方向)"), (2.0f * kPi) / 3.0f, StrokePattern::Solid);
+    addLineOrArcTile(1, kPi,                i18n::tr(language_, "180° 半圆弧曲线 (180° Arc — 拖拽按 Shift 翻转弧线方向)"), kPi, StrokePattern::Solid);
+    addLineOrArcTile(1, 1.5f * kPi,         i18n::tr(language_, "270° 优弧圆弧曲线 (270° Arc — 拖拽按 Shift 翻转弧线方向)"), 1.5f * kPi, StrokePattern::Solid);
+    // Row 2: Oval (Plain, Dashed, Shadowed, Shaded)
+    addBoxStyleTile(BoxShapeKind::Oval, BoxVisualStyle::Plain,    i18n::tr(language_, "椭圆边框 (Oval)"));
+    addBoxStyleTile(BoxShapeKind::Oval, BoxVisualStyle::Dashed,   i18n::tr(language_, "虚线椭圆边框 (Dashed Oval)"));
+    addBoxStyleTile(BoxShapeKind::Oval, BoxVisualStyle::Shadowed, i18n::tr(language_, "投射阴影椭圆 (Shadowed Oval)"));
+    addBoxStyleTile(BoxShapeKind::Oval, BoxVisualStyle::Shaded,   i18n::tr(language_, "3D 渐变立体椭圆 (Shaded Oval)"));
+    // Row 3: Rectangle (Plain, Dashed, Shadowed, Shaded)
+    addBoxStyleTile(BoxShapeKind::Rectangle, BoxVisualStyle::Plain,    i18n::tr(language_, "直角矩形边框 (Rectangle)"));
+    addBoxStyleTile(BoxShapeKind::Rectangle, BoxVisualStyle::Dashed,   i18n::tr(language_, "虚线矩形边框 (Dashed Rectangle)"));
+    addBoxStyleTile(BoxShapeKind::Rectangle, BoxVisualStyle::Shadowed, i18n::tr(language_, "投射阴影矩形边框 (Shadowed Rectangle)"));
+    addBoxStyleTile(BoxShapeKind::Rectangle, BoxVisualStyle::Shaded,   i18n::tr(language_, "3D 渐变立体矩形 (Shaded Rectangle)"));
+    // Row 4: Rounded Rectangle (Plain, Dashed, Shadowed, Shaded)
+    addBoxStyleTile(BoxShapeKind::RoundedRect, BoxVisualStyle::Plain,    i18n::tr(language_, "圆角矩形边框 (Rounded Rectangle)"));
+    addBoxStyleTile(BoxShapeKind::RoundedRect, BoxVisualStyle::Dashed,   i18n::tr(language_, "虚线圆角矩形边框 (Dashed Rounded Rectangle)"));
+    addBoxStyleTile(BoxShapeKind::RoundedRect, BoxVisualStyle::Shadowed, i18n::tr(language_, "投射阴影圆角矩形 (Shadowed Rounded Rectangle)"));
+    addBoxStyleTile(BoxShapeKind::RoundedRect, BoxVisualStyle::Shaded,   i18n::tr(language_, "3D 渐变立体圆角矩形 (Shaded Rounded Rectangle)"));
+    btnShapesAndArcs_->setGridPopup(shapeGrid);
+    btnShapesAndArcs_->setIcon(VectorIconFactory::makeShapeOrArcIcon(2, 0.0f, BoxShapeKind::Rectangle, BoxVisualStyle::Plain));
+    connect(btnShapesAndArcs_, &QToolButton::clicked, this, [this]() {
+        controller_->setBoxVariant(BoxShapeKind::Rectangle, BoxVisualStyle::Plain);
+    });
+
+    // #10 Transition-State, Polymer, Square, Curly Brace & Round Brackets
+    btnBracket_ = makeExpBtn(ToolIconId::BracketTS,
+        i18n::tr(language_, "成对括号工具：[ ]‡ 过渡态 / [ ]n 聚合物 / [ ] 方括号 / { } 花括号 / ( ) 圆括号 (Shift+T)"));
+    auto* brkGrid = new IconGridPopup(5, this);
+    auto selectBracketPreset = [this](ToolIconId ico, BracketStyle st, const std::string& sup, const std::string& sub) {
+        lastBracketStyle_ = st;
+        lastBracketSup_ = sup;
+        lastBracketSub_ = sub;
+        btnBracket_->setIcon(VectorIconFactory::make(ico));
+        controller_->setBracketSuperscriptMode(sup, sub, st);
+    };
+    brkGrid->addTile(ToolIconId::BracketTS, i18n::tr(language_, "过渡态方括号 [ ]‡"), [selectBracketPreset]() {
+        selectBracketPreset(ToolIconId::BracketTS, BracketStyle::Square, "‡", "");
+    });
+    brkGrid->addTile(ToolIconId::BracketPolymer, i18n::tr(language_, "聚合物重复单元括号 [ ]n"), [selectBracketPreset]() {
+        selectBracketPreset(ToolIconId::BracketPolymer, BracketStyle::Square, "", "n");
+    });
+    brkGrid->addTile(ToolIconId::BracketPlainSquare, i18n::tr(language_, "标准方括号 [ ]"), [selectBracketPreset]() {
+        selectBracketPreset(ToolIconId::BracketPlainSquare, BracketStyle::Square, "", "");
+    });
+    brkGrid->addTile(ToolIconId::BracketCurly, i18n::tr(language_, "对称花括号 { }"), [selectBracketPreset]() {
+        selectBracketPreset(ToolIconId::BracketCurly, BracketStyle::Curly, "", "");
+    });
+    brkGrid->addTile(ToolIconId::BracketRound, i18n::tr(language_, "圆括号 ( )"), [selectBracketPreset]() {
+        selectBracketPreset(ToolIconId::BracketRound, BracketStyle::Round, "", "");
+    });
+    btnBracket_->setGridPopup(brkGrid);
+    connect(btnBracket_, &QToolButton::clicked, this, [this]() {
+        controller_->setBracketSuperscriptMode(lastBracketSup_, lastBracketSub_, lastBracketStyle_);
+    });
+
+    // #12 Lab, Mass Spec & Retrosynthetic Disconnection Tools!
+    btnLabTools_ = makeExpBtn(ToolIconId::TlcPlate,
+        i18n::tr(language_, "实验、谱图与逆合成分析组件 (TLC 薄层色谱板 / 质谱断裂 m/z 切割刀 / 逆合成断键生成前体 ✂⇒)"));
+    auto* labGrid = new IconGridPopup(3, this);
+    labGrid->addTile(ToolIconId::TlcPlate, i18n::tr(language_, "TLC 薄层色谱板 (拖拽绘制，自动计算标注 Rf 值)"), [this]() {
+        btnLabTools_->setIcon(VectorIconFactory::make(ToolIconId::TlcPlate));
+        controller_->setActiveTool(ActiveTool::DrawTlcPlate);
+    });
+    labGrid->addTile(ToolIconId::MassFrag, i18n::tr(language_, "质谱断裂切割工具 (划过单键自动生成裂解符号并计算两侧精确 m/z！)"), [this]() {
+        btnLabTools_->setIcon(VectorIconFactory::make(ToolIconId::MassFrag));
+        controller_->setActiveTool(ActiveTool::MassFragmentation);
+    });
+    labGrid->addTile(ToolIconId::RetrosynCut, i18n::tr(language_, "逆合成断键工具 ✂⇒ (划过化学键自动生成逆合成箭头与合成子前体！)"), [this]() {
+        btnLabTools_->setIcon(VectorIconFactory::make(ToolIconId::RetrosynCut));
+        controller_->setActiveTool(ActiveTool::RetrosynDisconnect);
+    });
+    btnLabTools_->setGridPopup(labGrid);
+    connect(btnLabTools_, &QToolButton::clicked, this, [this]() { controller_->setActiveTool(ActiveTool::DrawTlcPlate); });
+
+    v->addStretch(1);
+    return scrollablePalette(panel, 52);
+}
+
+QWidget* MainWindow::buildRightQuickDrawer() {
+    auto* drawer = new QWidget(this);
+    drawer->setObjectName("rightDrawer");
+    drawer->setStyleSheet("QWidget#rightDrawer { background-color: #FFFFFF; border-left: 1px solid #EAEEF4; }");
+
+    auto* v = new QVBoxLayout(drawer);
+    v->setContentsMargins(10, 10, 10, 10);
+    v->setSpacing(6);
+
+    auto makeHeader = [&](const QString& txt, bool withDivider = true) {
+        if (withDivider) {
+            auto* sep = new QFrame(drawer);
+            sep->setFrameShape(QFrame::HLine);
+            sep->setFixedHeight(1);
+            sep->setStyleSheet("background-color: #F1F5F9; border: none; margin-top: 2px;");
+            v->addWidget(sep);
+        }
+        auto* lbl = new QLabel(txt, drawer);
+        lbl->setWordWrap(true);
+        lbl->setStyleSheet("color:#64748B; font-weight:600; font-size:8.2pt; background:transparent; margin-top:2px;");
+        v->addWidget(lbl);
+    };
+
+    const QString drawerGhostBtnStyle =
+        "QPushButton { background-color:#F8FAFC; color:#334155; font-weight:500; border:1px solid #EAEEF4; border-radius:6px; padding:5px 8px; font-size:8.5pt; }"
+        "QPushButton:hover { background-color:#EFF6FF; color:#1D4ED8; border-color:#BFDBFE; }";
+
+    makeHeader(i18n::tr(language_, "环填充柔和色板"), false);
+    auto* swatchGrid = new QGridLayout();
+    swatchGrid->setSpacing(5);
+    const uint32_t ringHex[6] = {0x38BDF8, 0x34D399, 0xFB7185, 0xFBBF24, 0xA78BFA, 0xA3E635};
+    for (int i = 0; i < 6; ++i) {
+        auto* sb = new QPushButton(drawer);
+        sb->setFixedHeight(20);
+        sb->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        sb->setFocusPolicy(Qt::NoFocus);
+        QColor qc(ringHex[i]);
+        sb->setStyleSheet(QString(
+            "QPushButton { background-color:%1; border:1px solid rgba(15,23,42,26); border-radius:5px; }"
+            "QPushButton:hover { border:1.5px solid %2; }")
+            .arg(qc.lighter(148).name(), qc.darker(115).name()));
+        uint32_t hx = ringHex[i];
+        connect(sb, &QPushButton::clicked, this, [this, hx]() {
+            controller_->setActiveRingFillColor(ColorRGBA::fromHex(hx, 0.34f));
+            if (controller_->overlay().sel.atoms.size() < 3) controller_->setActiveTool(ActiveTool::ColorRing);
+            restoreCanvasKeyboardFocus();
+        });
+        swatchGrid->addWidget(sb, i / 3, i % 3);
+    }
+    v->addLayout(swatchGrid);
+
+    // Ring fill style: flat tint, 3D "shadow" gradient or soft fade (0.6.0). Also restyles selected filled rings.
+    {
+        auto* styleRow = new QHBoxLayout();
+        styleRow->setSpacing(4);
+        auto* grp = new QButtonGroup(drawer);
+        grp->setExclusive(true);
+        const struct { const char* zh; FillStyle st; const char* tip; } styles[3] = {
+            {"平涂", FillStyle::Solid, "环填充：平涂单色"},
+            {"阴影", FillStyle::Shaded, "环填充：立体阴影渐变"},
+            {"渐隐", FillStyle::Faded, "环填充：从边缘向中心渐隐"},
+        };
+        for (const auto& st : styles) {
+            auto* b = new QPushButton(i18n::tr(language_, st.zh), drawer);
+            b->setCheckable(true);
+            b->setChecked(st.st == controller_->activeRingFillStyle());
+            b->setFocusPolicy(Qt::NoFocus);
+            b->setToolTip(i18n::tr(language_, st.tip));
+            b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+            b->setStyleSheet(drawerGhostBtnStyle + "QPushButton:checked { background-color:#DBEAFE; color:#1D4ED8; border-color:#93C5FD; }");
+            grp->addButton(b);
+            const FillStyle fs = st.st;
+            connect(b, &QPushButton::clicked, this, [this, fs]() {
+                controller_->setActiveRingFillStyle(fs);
+                restoreCanvasKeyboardFocus();
+            });
+            styleRow->addWidget(b);
+        }
+        v->addLayout(styleRow);
+    }
+
+    auto* btnCustomRing = new QPushButton(i18n::tr(language_, "自选环填充色..."), drawer);
+    btnCustomRing->setFocusPolicy(Qt::NoFocus);
+    btnCustomRing->setStyleSheet(drawerGhostBtnStyle);
+    connect(btnCustomRing, &QPushButton::clicked, this, [this]() {
+        ColorRGBA cur = controller_->activeRingFillColor();
+        QColor chosen = QColorDialog::getColor(QColor::fromRgbF(cur.r, cur.g, cur.b), this, i18n::tr(language_, "选择环填充颜色"));
+        if (chosen.isValid()) {
+            controller_->setActiveRingFillColor({float(chosen.redF()), float(chosen.greenF()), float(chosen.blueF()), 0.34f});
+            if (controller_->overlay().sel.atoms.size() < 3) controller_->setActiveTool(ActiveTool::ColorRing);
+        }
+        restoreCanvasKeyboardFocus();
+    });
+    v->addWidget(btnCustomRing);
+
+    makeHeader(i18n::tr(language_, "精确质量与元素分析"));
+    hrmsCardLabel_ = new QLabel("", drawer);
+    hrmsCardLabel_->setWordWrap(true);
+    hrmsCardLabel_->setStyleSheet("background:#F8FAFC; border:1px solid #EAEEF4; border-radius:8px; padding:8px 9px; font-size:8.0pt; color:#1E293B;");
+    v->addWidget(hrmsCardLabel_);
+
+    auto* btnCopyEA = new QPushButton(i18n::tr(language_, "复制分析数据"), drawer);
+    btnCopyEA->setIcon(VectorIconFactory::makeCopyActionIcon(QColor(0x47, 0x55, 0x69)));
+    btnCopyEA->setIconSize(QSize(13, 13));
+    btnCopyEA->setFocusPolicy(Qt::NoFocus);
+    btnCopyEA->setStyleSheet(drawerGhostBtnStyle);
+    connect(btnCopyEA, &QPushButton::clicked, this, [this]() {
+        controller_->copySelectionAs(ClipboardCopyFormat::FormulaExactMassEA);
+        restoreCanvasKeyboardFocus();
+    });
+    v->addWidget(btnCopyEA);
+
+    makeHeader(i18n::tr(language_, "模板与命名直通"));
+    auto* btnCdtLib = new QPushButton(i18n::tr(language_, "模板库 (25 类 · 372 结构)"), drawer);
+    btnCdtLib->setFocusPolicy(Qt::NoFocus);
+    btnCdtLib->setStyleSheet(drawerGhostBtnStyle);
+    connect(btnCdtLib, &QPushButton::clicked, this, &MainWindow::onOpenChemDoodleTemplatesDialog);
+    v->addWidget(btnCdtLib);
+
+    auto* btnNameSmi = new QPushButton(i18n::tr(language_, "名称 / SMILES 转结构"), drawer);
+    btnNameSmi->setFocusPolicy(Qt::NoFocus);
+    btnNameSmi->setStyleSheet(drawerGhostBtnStyle);
+    connect(btnNameSmi, &QPushButton::clicked, this, &MainWindow::onImportSmilesPrompt);
+    v->addWidget(btnNameSmi);
+
+    auto* btnGenIupac = new QPushButton(i18n::tr(language_, "结构生成 IUPAC 名 (Ctrl+N)"), drawer);
+    btnGenIupac->setFocusPolicy(Qt::NoFocus);
+    btnGenIupac->setToolTip(i18n::tr(language_, "选中分子后按 Ctrl+N（或点击此处），自动在结构正下方生成 IUPAC 系统命名文本框"));
+    btnGenIupac->setStyleSheet(drawerGhostBtnStyle);
+    connect(btnGenIupac, &QPushButton::clicked, this, &MainWindow::onGenerateIupacCaptionBelowSelection);
+    v->addWidget(btnGenIupac);
+
+    makeHeader(i18n::tr(language_, "页面扩展"));
+    auto* pageRow = new QHBoxLayout();
+    pageRow->setContentsMargins(0, 0, 0, 0);
+    pageRow->setSpacing(5);
+    auto* btnAddCol = new QPushButton(i18n::tr(language_, "+ 右侧页"), drawer);
+    btnAddCol->setFocusPolicy(Qt::NoFocus);
+    btnAddCol->setToolTip(i18n::tr(language_, "在当前文档右侧扩展一列页面"));
+    btnAddCol->setStyleSheet(drawerGhostBtnStyle);
+    connect(btnAddCol, &QPushButton::clicked, this, [this]() {
+        controller_->pages().addColumnRight();
+        controller_->fitPageInView(vulkanContainer_->size());
+    });
+    pageRow->addWidget(btnAddCol);
+
+    auto* btnAddRow = new QPushButton(i18n::tr(language_, "+ 下方页"), drawer);
+    btnAddRow->setFocusPolicy(Qt::NoFocus);
+    btnAddRow->setToolTip(i18n::tr(language_, "在当前文档下方扩展一行页面"));
+    btnAddRow->setStyleSheet(drawerGhostBtnStyle);
+    connect(btnAddRow, &QPushButton::clicked, this, [this]() {
+        controller_->pages().addRowBottom();
+        controller_->fitPageInView(vulkanContainer_->size());
+    });
+    pageRow->addWidget(btnAddRow);
+    v->addLayout(pageRow);
+
+    v->addStretch(1);
+    return scrollablePalette(drawer, 188);
+}
+
+void MainWindow::buildBottomStatusBar() {
+    statusBar()->setContentsMargins(8, 2, 8, 2);
+
+    zoomCombo_ = new QComboBox(this);
+    zoomCombo_->setEditable(true);
+    zoomCombo_->setFocusPolicy(Qt::ClickFocus);
+    zoomCombo_->addItems({"50%", "75%", "100%", "125%", "150%", "200%", "300%"});
+    zoomCombo_->addItem(i18n::tr(language_, "适配页面"), true);
+    zoomCombo_->setInsertPolicy(QComboBox::NoInsert);
+    zoomCombo_->setCurrentText("100%");
+    zoomCombo_->setFixedWidth(92);
+    auto applyZoom = [this] {
+        QString clean = zoomCombo_->currentText();
+        clean.remove('%');
+        bool ok = false;
+        float val = clean.toFloat(&ok);
+        if (ok && val > 5.0f) {
+            controller_->setZoom(val / 100.0f, QPointF(vulkanContainer_->width() * 0.5, vulkanContainer_->height() * 0.5));
+        }
+        restoreCanvasKeyboardFocus();
+    };
+    connect(zoomCombo_, &QComboBox::activated, this, [this, applyZoom](int index) {
+        if (zoomCombo_->itemData(index).toBool()) {
+            controller_->fitPageInView(vulkanContainer_->size());
+            restoreCanvasKeyboardFocus();
+        } else {
+            applyZoom();
+        }
+    });
+    connect(zoomCombo_->lineEdit(), &QLineEdit::returnPressed, this, [this, applyZoom] {
+        if (zoomCombo_->findText(zoomCombo_->currentText()) < 0) applyZoom();
+    });
+    statusBar()->addWidget(zoomCombo_);
+
+    pageBadgeLabel_ = new ElidedLabel(QString(), this);
+    pageBadgeLabel_->setStyleSheet("color:#334155; font-weight:600; padding:0 8px;");
+    statusBar()->addWidget(pageBadgeLabel_);
+
+    hintLabel_ = new ElidedLabel(i18n::tr(language_, "就绪"), this);
+    hintLabel_->setStyleSheet("color:#64748B;");
+    statusBar()->addWidget(hintLabel_, 1);
+
+    formulaMwLabel_ = new ElidedLabel(QString(), this);
+    formulaMwLabel_->setStyleSheet("color:#0F172A; font-weight:600; padding:0 8px;");
+    statusBar()->addPermanentWidget(formulaMwLabel_);
+
+    auto* drawerToggle = new QToolButton(this);
+    drawerToggle->setStyleSheet("padding: 0;");
+    drawerToggle->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    drawerToggle->setIconSize(QSize(16, 16));
+    drawerToggle->setFixedSize(24, 24);
+    drawerToggle->setFocusPolicy(Qt::NoFocus);
+    drawerToggle->setDefaultAction(drawerAction_);
+    statusBar()->addPermanentWidget(drawerToggle);
+}
+
+void MainWindow::syncStrokeControlsFromController() {
+    updatingStrokeUi_ = true;
+    if (startArrowCombo_) startArrowCombo_->setCurrentIndex(int(controller_->activeStartArrowTip()));
+    if (endArrowCombo_) endArrowCombo_->setCurrentIndex(int(controller_->activeEndArrowTip()));
+    if (strokePatternCombo_) strokePatternCombo_->setCurrentIndex(int(controller_->activeStrokePattern()));
+    if (popupStartArrowCombo_) popupStartArrowCombo_->setCurrentIndex(int(controller_->activeStartArrowTip()));
+    if (popupEndArrowCombo_) popupEndArrowCombo_->setCurrentIndex(int(controller_->activeEndArrowTip()));
+    if (popupShaftPatternCombo_) popupShaftPatternCombo_->setCurrentIndex(int(controller_->activeStrokePattern()));
+    if (arrowHeadScaleSpin_) arrowHeadScaleSpin_->setValue(controller_->activeOrSelectedArrowHeadScale());
+    if (lineWidthSpin_) lineWidthSpin_->setValue(controller_->activeStrokeWidthPt());
+    updatingStrokeUi_ = false;
+}
+
+void MainWindow::syncTypographyControlsFromController() {
+    updatingStyleUi_ = true;
+    if (fontCombo_) fontCombo_->setCurrentFont(QFont(QString::fromStdString(controller_->activeOrSelectedFontFamily())));
+    if (fontSizeSpin_) fontSizeSpin_->setValue(controller_->activeOrSelectedFontSizePt());
+    if (btnBold_) btnBold_->setChecked(controller_->isSelectionBold());
+    if (btnItalic_) btnItalic_->setChecked(controller_->isSelectionItalic());
+    TextScriptMode sm = controller_->selectionScriptMode();
+    if (btnSubscript_) btnSubscript_->setChecked(sm == TextScriptMode::Subscript);
+    if (btnSuperscript_) btnSuperscript_->setChecked(sm == TextScriptMode::Superscript);
+    if (autoSubCheck_) autoSubCheck_->setChecked(controller_->autoFormulaSubscript());
+    if (bondAngleSpin_) {
+        float ang = 0.0f;
+        bool hasAng = controller_->selectedBondAngleDeg(ang);
+        bondAngleSpin_->setEnabled(hasAng);
+        if (hasAng) bondAngleSpin_->setValue(ang);
+    }
+    updatingStyleUi_ = false;
+}
+
+void MainWindow::syncToolButtonsFromController() {
+    ActiveTool t = controller_->activeTool();
+    if (t == ActiveTool::PanCanvas && btnPan_) btnPan_->setChecked(true);
+    else if (t == ActiveTool::SelectLasso && btnLasso_) btnLasso_->setChecked(true);
+    else if (t == ActiveTool::SelectMarquee && btnMarquee_) btnMarquee_->setChecked(true);
+    else if (t == ActiveTool::Perspective3D && btnPerspective3D_) btnPerspective3D_->setChecked(true);
+    else if (t == ActiveTool::Eraser && btnEraser_) btnEraser_->setChecked(true);
+    else if (t == ActiveTool::HighlightMarker && btnHighlight_) btnHighlight_->setChecked(true);
+    else if ((t == ActiveTool::PenFreehand || t == ActiveTool::PenControlSpline) && btnPen_) btnPen_->setChecked(true);
+    else if (t == ActiveTool::AtomOrCaptionText && btnAtomText_) btnAtomText_->setChecked(true);
+    else if (t == ActiveTool::DrawBond && btnBond_) {
+        btnBond_->setChecked(true);
+        btnBond_->setIcon(VectorIconFactory::makeBondPaletteIcon(controller_->bondSubOrder(), controller_->bondSubStereo()));
+    }
+    else if (t == ActiveTool::DrawAcyclicChain && btnChain_) btnChain_->setChecked(true);
+    else if ((t == ActiveTool::DrawRing || t == ActiveTool::StampCustomTemplate) && btnRing_) btnRing_->setChecked(true);
+    else if (t == ActiveTool::ColorRing && btnRingFill_) btnRingFill_->setChecked(true);
+    else if (t == ActiveTool::DrawArrow || t == ActiveTool::AtomMapping || t == ActiveTool::BondFormingPusher) {
+        if (t == ActiveTool::DrawArrow && !controller_->arrowArcHasHead() && btnShapesAndArcs_) {
+            btnShapesAndArcs_->setChecked(true);
+        } else if (btnArrow2e_) {
+            btnArrow2e_->setChecked(true);
+        }
+    } else if (t == ActiveTool::DrawFrameBox && btnShapesAndArcs_) {
+        btnShapesAndArcs_->setChecked(true);
+    } else if (t == ActiveTool::DrawBracket && btnBracket_) {
+        btnBracket_->setChecked(true);
+    } else if (t == ActiveTool::PlaceSymbol && btnSymbols_) {
+        btnSymbols_->setChecked(true);
+    } else if (t == ActiveTool::DrawOrbital && btnOrbitals_) {
+        btnOrbitals_->setChecked(true);
+    } else if ((t == ActiveTool::DrawTlcPlate || t == ActiveTool::MassFragmentation || t == ActiveTool::RetrosynDisconnect) && btnLabTools_) {
+        btnLabTools_->setChecked(true);
+    }
+}
+
+void MainWindow::syncUiFromStyle() {
+    updatingStyleUi_ = true;
+    fontCombo_->setCurrentFont(QFont(QString::fromStdString(controller_->style().fontFamily)));
+    fontSizeSpin_->setValue(controller_->style().fontSizePt);
+    bondLenSpin_->setValue(controller_->style().fixedBondLengthPt);
+    lineWidthSpin_->setValue(controller_->style().lineWidthPt);
+    updatingStyleUi_ = false;
+}
+
+void MainWindow::updateRulers(QPointF cursorPx) {
+    if (!topRuler_ || !leftRuler_) return;
+    Vec2 tl = controller_->camTopLeftPt();
+    float ppp = controller_->pixelsPerPt();
+    topRuler_->updateTransform(tl.x, ppp, float(cursorPx.x()));
+    leftRuler_->updateTransform(tl.y, ppp, float(cursorPx.y()));
+}
+
+void MainWindow::updateFormulaAndPageStatus() {
+    uint32_t pRows = controller_->pages().rows();
+    uint32_t pCols = controller_->pages().cols();
+    if (pageBadgeLabel_ && (pRows != cachedPageRows_ || pCols != cachedPageCols_)) {
+        cachedPageRows_ = pRows;
+        cachedPageCols_ = pCols;
+        pageBadgeLabel_->setText(i18n::tr(language_, "页面: %1 × %2").arg(pRows).arg(pCols));
+    }
+
+    std::unordered_set<uint32_t> subset = controller_->overlay().sel.atoms;
+    for (uint32_t bid : controller_->overlay().sel.bonds) {
+        if (const Bond* b = controller_->graph().findBond(bid)) {
+            subset.insert(b->atomA);
+            subset.insert(b->atomB);
+        }
+    }
+    uint64_t rev = controller_->graph().revision();
+    if (rev == cachedFormulaRev_ && subset.size() == cachedFormulaSelCount_) {
+        return; // Skip redundant formula/HRMS string rebuilds on pure hover repaints!
+    }
+    cachedFormulaRev_ = rev;
+    cachedFormulaSelCount_ = subset.size();
+
+    FormulaStats fs = controller_->graph().computeFormulaAndWeight(subset);
+    if (fs.atomCount == 0) {
+        if (formulaMwLabel_) formulaMwLabel_->setText("");
+        if (hrmsCardLabel_) hrmsCardLabel_->setText(i18n::tr(language_, "画布暂无分子"));
+    } else {
+        QString scope = subset.empty() ? i18n::tr(language_, "总式") : i18n::tr(language_, "选中");
+        if (formulaMwLabel_) {
+            formulaMwLabel_->setText(i18n::tr(language_, "%1: %2  ·  精确质量: %3  ·  分子量: %4 g/mol")
+                .arg(scope)
+                .arg(QString::fromStdString(fs.hillFormula))
+                .arg(fs.exactMass, 0, 'f', 4)
+                .arg(fs.molecularWeight, 0, 'f', 2));
+        }
+        if (hrmsCardLabel_) {
+            hrmsCardLabel_->setText(QString(
+                i18n::tr(language_, "<b>%1:</b> %2<br>"
+                "<b>精确质量:</b> %3<br>"
+                "<b>[M+H]<sup>+</sup>:</b> %4<br>"
+                "<b>[M+Na]<sup>+</sup>:</b> %5<br>"
+                "<b>分子量:</b> %6<br>"
+                "<b>元素分析:</b> %7"))
+                .arg(scope)
+                .arg(QString::fromStdString(fs.hillFormula))
+                .arg(fs.exactMass, 0, 'f', 4)
+                .arg(fs.exactMass + 1.007276, 0, 'f', 4)
+                .arg(fs.exactMass + 22.989218, 0, 'f', 4)
+                .arg(fs.molecularWeight, 0, 'f', 2)
+                .arg(QString::fromStdString(fs.elementalAnalysis)));
+        }
+    }
+}
+
+// ============================================================================
+// Wayland-Safe Same-Surface Rich In-Place Canvas Text / Atom / Stereo / TLC Editor!
+// ============================================================================
+void MainWindow::onInlineAtomEditorRequested(uint32_t atomId, QPointF /*anchorLocalPx*/, QString /*currentLabel*/) {
+    uint64_t expectedGen = controller_->docGeneration();
+    QTimer::singleShot(0, this, [this, atomId, expectedGen]() {
+        if (controller_->docGeneration() != expectedGen) return;
+        commitActiveInlineEditor();
+        const Atom* a = controller_->graph().findAtom(atomId);
+        if (!a) return;
+
+        Vec2 docAnchor = a->pos;
+        QPoint livePx = controller_->docToScreenPx(docAnchor).toPoint();
+        QString liveMarkup = QString::fromStdString(controller_->graph().editableAtomInitialMarkup(atomId));
+        QString fam = QString::fromStdString(!a->customFontFamily.empty() ? a->customFontFamily : controller_->style().fontFamily);
+        float fs = (a->customFontSizePt > 1.0f) ? a->customFontSizePt : controller_->style().fontSizePt;
+        ColorRGBA initCol = a->customColor.value_or(controller_->style().defaultInkColor);
+
+        VectorSceneSkipFilter skip;
+        skip.skipAtomLabelId = atomId;
+        editBackdrop_->setSkipFilter(skip);
+        canvasStack_->setCurrentIndex(1);
+
+        inlineEditor_->openAtParentPos(
+            livePx,
+            docAnchor,
+            fam,
+            fs,
+            controller_->pixelsPerPt(),
+            initCol,
+            liveMarkup,
+            i18n::tr(language_, "输入元素或官能团 (如 O, NHBoc, CF3, B(OH)2, 13CH3)..."),
+            /*singleLineAtomMode=*/true,
+            [this, atomId, expectedGen](const InlineRichEditResult& res) {
+                if (controller_->docGeneration() != expectedGen) return;
+                controller_->commitInlineAtomLabel(
+                    atomId,
+                    res.markupText,
+                    res.fontChanged ? res.fontFamily.toStdString() : std::string{},
+                    res.sizeChanged ? res.fontSizePt : 0.0f,
+                    res.colorChanged ? std::optional<ColorRGBA>(res.color) : std::nullopt);
+            },
+            [this]() {
+                editBackdrop_->setSkipFilter({});
+                if (canvasStack_) canvasStack_->setCurrentIndex(0);
+                if (vulkanWin_) vulkanWin_->requestUpdate();
+                restoreCanvasKeyboardFocus();
+            });
+    });
+}
+
+void MainWindow::onInlineCaptionEditorRequested(Vec2 posPt,
+                                                QPointF /*anchorLocalPx*/,
+                                                uint32_t existingId,
+                                                QString currentText,
+                                                CaptionOwnerKind newOwnerKind,
+                                                uint32_t newOwnerId) {
+    uint64_t expectedGen = controller_->docGeneration();
+    QTimer::singleShot(0, this, [this, posPt, existingId, currentText, newOwnerKind, newOwnerId, expectedGen]() {
+        if (controller_->docGeneration() != expectedGen) return;
+        commitActiveInlineEditor();
+        const TextCaption* tc = (existingId != 0) ? controller_->graph().findCaption(existingId) : nullptr;
+        if (existingId != 0 && !tc) return;
+
+        Vec2 docAnchor = tc ? tc->pos : posPt;
+        QPoint livePx = controller_->docToScreenPx(docAnchor).toPoint();
+        QString liveText = tc ? QString::fromStdString(tc->text) : currentText;
+        QString fam = QString::fromStdString((tc && !tc->fontFamily.empty()) ? tc->fontFamily : controller_->activeOrSelectedFontFamily());
+        float fs = tc ? tc->fontSizePt : controller_->activeOrSelectedFontSizePt();
+        ColorRGBA initCol = tc ? tc->color : controller_->activeInkColor();
+
+        VectorSceneSkipFilter skip;
+        skip.skipCaptionId = existingId;
+        editBackdrop_->setSkipFilter(skip);
+        canvasStack_->setCurrentIndex(1);
+
+        QString placeholder = (newOwnerKind == CaptionOwnerKind::ArrowAbove || newOwnerKind == CaptionOwnerKind::ArrowBelow)
+            ? i18n::tr(language_, "输入反应条件 (如 Pd(PPh3)4, K2CO3, THF, 80 °C; Shift+Enter 换行)...")
+            : i18n::tr(language_, "输入文本、试剂或构型标识 (Enter 确认, Shift+Enter 换行)...");
+
+        inlineEditor_->openAtParentPos(
+            livePx,
+            docAnchor,
+            fam,
+            fs,
+            controller_->pixelsPerPt(),
+            initCol,
+            liveText,
+            placeholder,
+            /*singleLineAtomMode=*/false,
+            [this, docAnchor, existingId, newOwnerKind, newOwnerId, expectedGen](const InlineRichEditResult& res) {
+                if (controller_->docGeneration() != expectedGen) return;
+                controller_->commitInlineCaption(
+                    docAnchor,
+                    existingId,
+                    res.markupText,
+                    res.fontChanged ? res.fontFamily.toStdString() : std::string{},
+                    res.sizeChanged ? res.fontSizePt : 0.0f,
+                    res.colorChanged ? std::optional<ColorRGBA>(res.color) : std::nullopt,
+                    newOwnerKind,
+                    newOwnerId);
+            },
+            [this]() {
+                editBackdrop_->setSkipFilter({});
+                if (canvasStack_) canvasStack_->setCurrentIndex(0);
+                if (vulkanWin_) vulkanWin_->requestUpdate();
+                restoreCanvasKeyboardFocus();
+            });
+    });
+}
+
+void MainWindow::onInlineTlcLaneEditorRequested(uint32_t tlcId, int fieldCode, QPointF anchorLocalPx, QString currentText) {
+    uint64_t expectedGen = controller_->docGeneration();
+    Vec2 docAnchor = controller_->screenToDocPt(anchorLocalPx);
+    QTimer::singleShot(0, this, [this, tlcId, fieldCode, docAnchor, currentText, expectedGen]() {
+        if (controller_->docGeneration() != expectedGen) return;
+        commitActiveInlineEditor();
+        const TlcPlateAnnotation* tp = controller_->graph().findTlcPlate(tlcId);
+        if (!tp) return;
+
+        QString liveText = currentText;
+        if (fieldCode == TlcHitSub::EluentHeader) {
+            liveText = QString::fromStdString(tp->eluentText);
+        } else if (fieldCode >= 0 && fieldCode < TlcHitSub::LaneBase) {
+            liveText = (fieldCode < int(tp->laneCaptions.size())) ? QString::fromStdString(tp->laneCaptions[size_t(fieldCode)]) : QString();
+        } else if (fieldCode >= TlcHitSub::RfLabelBase) {
+            int si = fieldCode - TlcHitSub::RfLabelBase;
+            if (si < 0 || si >= int(tp->spots.size())) return;
+            const auto& sp = tp->spots[size_t(si)];
+            liveText = QString::number(sp.rf, 'f', std::clamp(sp.rfDecimals, 2, 4));
+        }
+
+        VectorSceneSkipFilter skip;
+        skip.skipTlcId = tlcId;
+        skip.skipTlcSub = (fieldCode >= 0 && fieldCode < TlcHitSub::LaneBase) ? (TlcHitSub::LaneBase + fieldCode) : fieldCode;
+        editBackdrop_->setSkipFilter(skip);
+        canvasStack_->setCurrentIndex(1);
+
+        QString placeholder = i18n::tr(language_, "输入泳道名称 (如 原料 / 共点 / 产物)...");
+        if (fieldCode == TlcHitSub::EluentHeader) placeholder = i18n::tr(language_, "输入顶部展开剂 (如 PE / EtOAc = 4 : 1)...");
+        else if (fieldCode >= TlcHitSub::RfLabelBase) placeholder = i18n::tr(language_, "输入斑点精确 Rf 值 (0.00 ~ 1.00)...");
+
+        inlineEditor_->openAtParentPos(
+            controller_->docToScreenPx(docAnchor).toPoint(),
+            docAnchor,
+            QString::fromStdString(controller_->style().fontFamily),
+            std::max(8.0f, controller_->style().fontSizePt * 0.85f),
+            controller_->pixelsPerPt(),
+            ColorRGBA::fromHex(0x1E293B),
+            liveText,
+            placeholder,
+            /*singleLineAtomMode=*/true,
+            [this, tlcId, fieldCode, expectedGen](const InlineRichEditResult& res) {
+                if (controller_->docGeneration() != expectedGen) return;
+                controller_->commitInlineTlcLaneCaption(tlcId, fieldCode, res.markupText);
+            },
+            [this]() {
+                editBackdrop_->setSkipFilter({});
+                if (canvasStack_) canvasStack_->setCurrentIndex(0);
+                if (vulkanWin_) vulkanWin_->requestUpdate();
+                restoreCanvasKeyboardFocus();
+            });
+    });
+}
+
+// ============================================================================
+// Rich Chemistry Right-Click Context Menu:
+// Single-Stereocenter Checkable `(R)/(S)/(E)/(Z)` Toggle + Interactive TLC Editor + Copy As!
+// ============================================================================
+void MainWindow::onCanvasContextMenu(QPointF localPx, QPoint globalPos) {
+    Vec2 docPt = controller_->screenToDocPt(localPx);
+    controller_->onMouseMoved(localPx, Qt::NoButton, Qt::NoModifier);
+    HitResult hit = controller_->overlay().hoverHit;
+
+    QMenu menu(this);
+
+    // 1. Single-Stereocenter CIP `(R)/(S)` or `(E)/(Z)` checkable toggle ONLY when right-clicking a stereocenter!
+    bool cipCurrentlyShown = false;
+    std::string cip = controller_->perceiveHitCIP(hit, &cipCurrentlyShown);
+    if (!cip.empty()) {
+        QAction* actCip = menu.addAction(i18n::tr(language_, "显示此立体中心构型标识 %1").arg(QString::fromStdString(cip)));
+        actCip->setCheckable(true);
+        actCip->setChecked(cipCurrentlyShown);
+        QFont bf = actCip->font();
+        bf.setBold(true);
+        actCip->setFont(bf);
+        connect(actCip, &QAction::triggered, this, [this, hit]() {
+            controller_->toggleOrApplyHitCIP(hit);
+        });
+        menu.addSeparator();
+    }
+
+    if (hit.kind == HitKind::Atom) {
+        if (const Atom* a = controller_->graph().findAtom(hit.id)) {
+            uint32_t aid = a->id;
+            Vec2 apos = a->pos;
+            std::string initMarkup = controller_->graph().editableAtomInitialMarkup(aid);
+            menu.addAction(i18n::tr(language_, "编辑原子 / 基团标签"), this, [this, aid, apos, initMarkup]() {
+                onInlineAtomEditorRequested(aid, controller_->docToScreenPx(apos), QString::fromStdString(initMarkup));
+            });
+            if (!a->customLabel.empty()) {
+                menu.addAction(i18n::tr(language_, "展开缩写基团 '%1' 为显式结构 (Ctrl+Shift+E)").arg(QString::fromStdString(stripChemMarkup(a->customLabel))),
+                               this, [this]() { controller_->expandSelectedOrHoveredNicknames(); });
+            }
+            if (controller_->graph().hasValenceWarning(a->id)) {
+                menu.addAction(i18n::tr(language_, "忽略此原子的化合价预警"), this, [this, aid]() {
+                    if (Atom* ma = controller_->graph().findAtomMutable(aid)) {
+                        ma->ignoreValenceWarning = true;
+                        emit controller_->sceneChanged();
+                    }
+                });
+            }
+            menu.addSeparator();
+        }
+    } else if (hit.kind == HitKind::Bond) {
+        uint32_t bid = hit.id;
+        // Ring fill / ring shadow of the smallest ring through this bond
+        {
+            auto ring = controller_->graph().findSmallestRingForBond(bid);
+            uint32_t rfId = 0;
+            FillStyle curStyle = FillStyle::Solid;
+            if (ring.size() >= 3) {
+                std::vector<uint32_t> s2 = ring;
+                std::sort(s2.begin(), s2.end());
+                for (const auto& rf : controller_->graph().ringFills()) {
+                    std::vector<uint32_t> s1 = rf.atomIds;
+                    std::sort(s1.begin(), s1.end());
+                    if (s1 == s2) { rfId = rf.id; curStyle = rf.style; break; }
+                }
+            }
+            if (ring.size() >= 3) {
+                QMenu* ringMenu = menu.addMenu(i18n::tr(language_, "环填充 / 环阴影"));
+                const struct { const char* zh; FillStyle st; } items[3] = {
+                    {"平涂填充", FillStyle::Solid}, {"阴影 (Shaded)", FillStyle::Shaded}, {"渐隐 (Faded)", FillStyle::Faded}};
+                for (const auto& it : items) {
+                    QAction* a = ringMenu->addAction(i18n::tr(language_, it.zh));
+                    a->setCheckable(true);
+                    a->setChecked(rfId != 0 && curStyle == it.st);
+                    const FillStyle fs = it.st;
+                    connect(a, &QAction::triggered, this, [this, ring, rfId, fs]() {
+                        controller_->undoStack().pushState(controller_->graph());
+                        ColorRGBA col = controller_->activeRingFillColor();
+                        if (rfId != 0) {
+                            if (const RingFill* rf = controller_->graph().findRingFill(rfId)) col = rf->color;
+                        }
+                        controller_->graph().setOrUpdateRingFill(ring, col, fs);
+                        emit controller_->sceneChanged();
+                    });
+                }
+                ringMenu->addSeparator();
+                ringMenu->addAction(i18n::tr(language_, "填充颜色..."), this, [this, ring, rfId]() {
+                    ColorRGBA cur = controller_->activeRingFillColor();
+                    FillStyle st = controller_->activeRingFillStyle();
+                    if (const RingFill* rf = controller_->graph().findRingFill(rfId)) { cur = rf->color; st = rf->style; }
+                    QColor chosen = QColorDialog::getColor(QColor::fromRgbF(cur.r, cur.g, cur.b), this, i18n::tr(language_, "选择环填充颜色"));
+                    if (!chosen.isValid()) return;
+                    controller_->undoStack().pushState(controller_->graph());
+                    controller_->graph().setOrUpdateRingFill(ring, {float(chosen.redF()), float(chosen.greenF()), float(chosen.blueF()),
+                                                                     st == FillStyle::Solid ? std::max(0.34f, cur.a) : 1.0f}, st);
+                    emit controller_->sceneChanged();
+                });
+                if (rfId != 0) {
+                    ringMenu->addAction(i18n::tr(language_, "移除环填充"), this, [this, rfId]() {
+                        controller_->undoStack().pushState(controller_->graph());
+                        controller_->graph().removeRingFill(rfId);
+                        emit controller_->sceneChanged();
+                    });
+                }
+                menu.addSeparator();
+            }
+        }
+        menu.addAction(i18n::tr(language_, "将此键置于前层 Front — 下层交叉键自动留白断口 (F2)"), this, [this, bid]() {
+            controller_->bringBondToFront(bid);
+        });
+        menu.addAction(i18n::tr(language_, "将此键置于后层 Back — 与前层交叉处自动留白断口 (F3)"), this, [this, bid]() {
+            controller_->undoStack().pushState(controller_->graph());
+            controller_->graph().sendBondsToBack({bid});
+            emit controller_->sceneChanged();
+        });
+        menu.addSeparator();
+    } else if (hit.kind == HitKind::Caption) {
+        if (const TextCaption* tc = controller_->graph().findCaption(hit.id)) {
+            uint32_t tcid = tc->id;
+            Vec2 tcpos = tc->pos;
+            QString curTxt = QString::fromStdString(tc->text);
+            menu.addAction(i18n::tr(language_, "编辑文本与字体颜色"), this, [this, tcpos, tcid, curTxt]() {
+                onInlineCaptionEditorRequested(tcpos, controller_->docToScreenPx(tcpos), tcid, curTxt, CaptionOwnerKind::None, 0);
+            });
+            if (tc->ownerKind == CaptionOwnerKind::StereoAtom || tc->ownerKind == CaptionOwnerKind::StereoBond) {
+                if (!tc->isAutoText) {
+                    menu.addAction(i18n::tr(language_, "恢复自动感知构型文字"), this, [this, tcid]() {
+                        if (TextCaption* mtc = controller_->graph().findCaptionMutable(tcid)) {
+                            controller_->undoStack().pushState(controller_->graph());
+                            mtc->isAutoText = true;
+                            IoChemBridge::refreshAutoCIP(controller_->graph(), controller_->style().fontSizePt);
+                            emit controller_->sceneChanged();
+                        }
+                    });
+                }
+                if (tc->hasCustomOffset) {
+                    menu.addAction(i18n::tr(language_, "恢复默认立体构型位置"), this, [this, tcid]() {
+                        if (TextCaption* mtc = controller_->graph().findCaptionMutable(tcid)) {
+                            controller_->undoStack().pushState(controller_->graph());
+                            mtc->hasCustomOffset = false;
+                            controller_->graph().syncOwnedCaptions();
+                            emit controller_->sceneChanged();
+                        }
+                    });
+                }
+            }
+            menu.addSeparator();
+        }
+    } else if (hit.kind == HitKind::Curve) {
+        // Applying a fill closes the pen curve. Shaded and faded fills also hide its outline.
+        if (const PenCurve* cv = controller_->graph().findCurve(hit.id)) {
+            const uint32_t cid = cv->id;
+            auto mutateCurve = [this, cid](auto&& fn) {
+                if (PenCurve* mc = controller_->graph().findCurveMutable(cid)) {
+                    controller_->undoStack().pushState(controller_->graph());
+                    fn(*mc);
+                    controller_->graph().bumpRevision();
+                    emit controller_->sceneChanged();
+                }
+            };
+            QMenu* fillMenu = menu.addMenu(i18n::tr(language_, "钢笔形状填充 / 阴影"));
+            const struct { const char* zh; FillStyle st; } items[4] = {
+                {"无填充", FillStyle::None}, {"实心填充 (Filled)", FillStyle::Solid},
+                {"阴影 (Shaded)", FillStyle::Shaded}, {"渐隐 (Faded)", FillStyle::Faded}};
+            for (const auto& it : items) {
+                QAction* a = fillMenu->addAction(i18n::tr(language_, it.zh));
+                a->setCheckable(true);
+                a->setChecked(cv->fill == it.st);
+                const FillStyle fs = it.st;
+                connect(a, &QAction::triggered, this, [mutateCurve, fs]() {
+                    mutateCurve([fs](PenCurve& c) {
+                        c.fill = fs;
+                        if (fs != FillStyle::None) {
+                            c.closed = true;
+                            c.startTip = ArrowTipStyle::None;
+                            c.endTip = ArrowTipStyle::None;
+                        }
+                        c.hideOutline = (fs == FillStyle::Shaded || fs == FillStyle::Faded);
+                    });
+                });
+            }
+            fillMenu->addSeparator();
+            fillMenu->addAction(i18n::tr(language_, "填充颜色..."), this, [this, cid, mutateCurve]() {
+                const PenCurve* c0 = controller_->graph().findCurve(cid);
+                if (!c0) return;
+                const ColorRGBA cur = c0->fillColor.value_or(c0->color);
+                QColor chosen = QColorDialog::getColor(QColor::fromRgbF(cur.r, cur.g, cur.b), this, i18n::tr(language_, "选择填充颜色"));
+                if (!chosen.isValid()) return;
+                const ColorRGBA nc{float(chosen.redF()), float(chosen.greenF()), float(chosen.blueF()), 1.0f};
+                mutateCurve([nc](PenCurve& c) {
+                    c.fillColor = nc;
+                    if (c.fill == FillStyle::None) { c.fill = FillStyle::Shaded; c.closed = true; c.hideOutline = true; }
+                });
+            });
+            if (cv->fill != FillStyle::None) {
+                QAction* outlineAct = fillMenu->addAction(i18n::tr(language_, "显示轮廓线"));
+                outlineAct->setCheckable(true);
+                outlineAct->setChecked(!cv->hideOutline);
+                connect(outlineAct, &QAction::triggered, this, [mutateCurve](bool on) {
+                    mutateCurve([on](PenCurve& c) { c.hideOutline = !on; });
+                });
+            }
+            QAction* closedAct = menu.addAction(i18n::tr(language_, "闭合曲线"));
+            closedAct->setCheckable(true);
+            closedAct->setChecked(cv->closed || cv->fill != FillStyle::None);
+            closedAct->setEnabled(cv->fill == FillStyle::None);
+            connect(closedAct, &QAction::triggered, this, [mutateCurve](bool on) {
+                mutateCurve([on](PenCurve& c) { c.closed = on; });
+            });
+            menu.addSeparator();
+        }
+    } else if (hit.kind == HitKind::Symbol) {
+        uint32_t sid = hit.id;
+        menu.addAction(i18n::tr(language_, "设置电荷 / 符号颜色..."), this, [this, sid]() {
+            if (ChemSymbolAnnotation* s = controller_->graph().findSymbolMutable(sid)) {
+                QColor chosen = QColorDialog::getColor(QColor::fromRgbF(s->color.r, s->color.g, s->color.b), this, i18n::tr(language_, "选择符号颜色"));
+                if (chosen.isValid()) {
+                    controller_->undoStack().pushState(controller_->graph());
+                    s->color = {float(chosen.redF()), float(chosen.greenF()), float(chosen.blueF()), 1.0f};
+                    emit controller_->sceneChanged();
+                }
+            }
+        });
+        menu.addSeparator();
+    } else if (hit.kind == HitKind::TlcPlate) {
+        uint32_t tid = hit.id;
+        int subIdx = hit.subIndex;
+        menu.addAction(i18n::tr(language_, "编辑 TLC 板内容 (泳道名称 / 展开剂 / 斑点列表)..."), this, [this, tid]() {
+            onEditTlcPlateDialog(tid);
+        });
+        if (subIdx >= 0 && subIdx < TlcHitSub::LaneBase) {
+            menu.addAction(i18n::tr(language_, "切换此斑点 实心显色 / 紫外空心圈 (UV254)"), this, [this, tid, subIdx]() {
+                if (TlcPlateAnnotation* tp = controller_->graph().findTlcPlateMutable(tid)) {
+                    if (subIdx < int(tp->spots.size())) {
+                        controller_->undoStack().pushState(controller_->graph());
+                        tp->spots[size_t(subIdx)].hollowUv = !tp->spots[size_t(subIdx)].hollowUv;
+                        emit controller_->sceneChanged();
+                    }
+                }
+            });
+            menu.addAction(i18n::tr(language_, "更改此斑点颜色..."), this, [this, tid, subIdx]() {
+                if (TlcPlateAnnotation* tp = controller_->graph().findTlcPlateMutable(tid)) {
+                    if (subIdx < int(tp->spots.size())) {
+                        ColorRGBA c = tp->spots[size_t(subIdx)].color;
+                        QColor chosen = QColorDialog::getColor(QColor::fromRgbF(c.r, c.g, c.b), this, i18n::tr(language_, "选择斑点显色颜色"));
+                        if (chosen.isValid()) {
+                            controller_->undoStack().pushState(controller_->graph());
+                            tp->spots[size_t(subIdx)].color = {float(chosen.redF()), float(chosen.greenF()), float(chosen.blueF()), 0.90f};
+                            emit controller_->sceneChanged();
+                        }
+                    }
+                }
+            });
+            if (const TlcPlateAnnotation* ctp = controller_->graph().findTlcPlate(tid); ctp && subIdx < int(ctp->spots.size())) {
+                QAction* actSpotRf = menu.addAction(i18n::tr(language_, "显示此斑点 Rf 值"));
+                actSpotRf->setCheckable(true);
+                actSpotRf->setChecked(ctp->spots[size_t(subIdx)].showRf);
+                connect(actSpotRf, &QAction::triggered, this, [this, tid, subIdx](bool on) {
+                    if (TlcPlateAnnotation* tp = controller_->graph().findTlcPlateMutable(tid)) {
+                        if (subIdx < int(tp->spots.size())) {
+                            controller_->undoStack().pushState(controller_->graph());
+                            tp->spots[size_t(subIdx)].showRf = on;
+                            emit controller_->sceneChanged();
+                        }
+                    }
+                });
+            }
+            menu.addAction(i18n::tr(language_, "删除此斑点"), this, [this, tid, subIdx]() {
+                if (TlcPlateAnnotation* tp = controller_->graph().findTlcPlateMutable(tid)) {
+                    if (subIdx < int(tp->spots.size())) {
+                        controller_->undoStack().pushState(controller_->graph());
+                        tp->spots.erase(tp->spots.begin() + subIdx);
+                        emit controller_->sceneChanged();
+                    }
+                }
+            });
+        } else {
+            menu.addAction(i18n::tr(language_, "在此位置添加斑点"), this, [this, tid, docPt]() {
+                if (TlcPlateAnnotation* tp = controller_->graph().findTlcPlateMutable(tid)) {
+                    float yBase = tp->rect.minY + tp->rect.height() * tp->baselineRatio;
+                    float yFront = tp->rect.minY + tp->rect.height() * tp->solventFrontRatio;
+                    float rf = std::clamp((yBase - docPt.y) / std::max(5.0f, yBase - yFront), 0.02f, 0.98f);
+                    int lane = std::clamp(int(((docPt.x - tp->rect.minX) / std::max(5.0f, tp->rect.width())) * tp->numLanes), 0, tp->numLanes - 1);
+                    controller_->undoStack().pushState(controller_->graph());
+                    TlcSpot nsp{lane, rf, 3.0f, 0.0f, false, true, ColorRGBA::fromHex(0xDC2626, 0.90f)};
+                    nsp.id = controller_->graph().allocateTlcSpotId();
+                    tp->spots.push_back(nsp);
+                    emit controller_->sceneChanged();
+                }
+            });
+        }
+        menu.addAction(i18n::tr(language_, "切换显示全部斑点 Rf 数值"), this, [this, tid]() {
+            if (TlcPlateAnnotation* tp = controller_->graph().findTlcPlateMutable(tid)) {
+                controller_->undoStack().pushState(controller_->graph());
+                tp->showRfLabels = !tp->showRfLabels;
+                emit controller_->sceneChanged();
+            }
+        });
+        menu.addSeparator();
+    }
+
+    if (!controller_->overlay().sel.bonds.empty()) {
+        menu.addAction(i18n::tr(language_, "选中化学键置于前层 Front (F2)"), controller_, &ChemCanvasController::bringHoveredOrSelectedBondsToFront);
+        menu.addAction(i18n::tr(language_, "选中化学键置于后层 Back (F3)"), controller_, &ChemCanvasController::sendHoveredOrSelectedBondsToBack);
+        menu.addSeparator();
+    }
+
+    float curAngVal = 0.0f;
+    if (controller_->selectedBondAngleDeg(curAngVal)) {
+        menu.addAction(i18n::tr(language_, "精确设定键角 ∠ABC (当前 %1°)...").arg(curAngVal, 0, 'f', 1), this, [this, curAngVal]() {
+            bool ok = false;
+            double v = QInputDialog::getDouble(this, i18n::tr(language_, "精确调整键角 ∠ABC"), i18n::tr(language_, "目标键角 (度, 5° ~ 179.5°):"), curAngVal, 5.0, 179.5, 1, &ok);
+            if (ok) controller_->setSelectedBondAngleDeg(float(v));
+        });
+    }
+
+    if (!controller_->overlay().sel.empty()) {
+        QMenu* alignMenu = menu.addMenu(i18n::tr(language_, "选中对象边缘对齐与分布"));
+        alignMenu->addAction(i18n::tr(language_, "左边缘对齐 (Align Left Edges)"), controller_, &ChemCanvasController::alignSelectionLeft);
+        alignMenu->addAction(i18n::tr(language_, "右边缘对齐 (Align Right Edges)"), controller_, &ChemCanvasController::alignSelectionRight);
+        alignMenu->addAction(i18n::tr(language_, "顶边缘对齐 (Align Top Edges)"), controller_, &ChemCanvasController::alignSelectionTop);
+        alignMenu->addAction(i18n::tr(language_, "底边缘对齐 (Align Bottom Edges)"), controller_, &ChemCanvasController::alignSelectionBottom);
+        alignMenu->addSeparator();
+        alignMenu->addAction(i18n::tr(language_, "横向垂直居中对齐 (Ctrl+Shift+M)"), controller_, &ChemCanvasController::alignSelectionVerticalMiddle);
+        alignMenu->addAction(i18n::tr(language_, "纵向水平中心对齐"), controller_, &ChemCanvasController::alignSelectionHorizontalCenter);
+        alignMenu->addAction(i18n::tr(language_, "水平等间隙分布"), controller_, &ChemCanvasController::distributeSelectionHorizontally);
+        alignMenu->addAction(i18n::tr(language_, "垂直等间隙分布"), controller_, &ChemCanvasController::distributeSelectionVertically);
+    }
+
+    if (!controller_->overlay().sel.atoms.empty() || hit.kind == HitKind::Atom || hit.kind == HitKind::Bond) {
+        menu.addAction(i18n::tr(language_, "在结构下方生成 IUPAC 系统命名 (Ctrl+N)"), this, &MainWindow::onGenerateIupacCaptionBelowSelection);
+        menu.addSeparator();
+    }
+
+    if (controller_->overlay().sel.atoms.size() >= 2) {
+        menu.addAction(i18n::tr(language_, "添加多中心金属配位连接点 ηⁿ (*)"), this, [this]() {
+            controller_->addMultiCenterOrVariableAttachmentOnSelection(false);
+        });
+        menu.addAction(i18n::tr(language_, "添加可变位置取代基连接点 (邻/间/对)"), this, [this]() {
+            controller_->addMultiCenterOrVariableAttachmentOnSelection(true);
+        });
+        QMenu* contractMenu = menu.addMenu(i18n::tr(language_, "折叠选中取代基为官能团缩写"));
+        for (const char* nk : {"Boc", "Ph", "CF3", "tBu", "iPr", "Et", "Ac", "CO2Me", "OTBS"}) {
+            QString qnk(nk);
+            contractMenu->addAction(i18n::tr(language_, "折叠为 %1").arg(qnk), this, [this, qnk]() {
+                controller_->contractSelectionToNickname(qnk.toStdString());
+            });
+        }
+    }
+
+    QMenu* copyAsSub = menu.addMenu(i18n::tr(language_, "复制为 (Copy As...)"));
+    populateCopyAsMenu(copyAsSub);
+
+    menu.addAction(i18n::tr(language_, "在此处原位插入文本框"), this, [this, docPt, localPx]() {
+        onInlineCaptionEditorRequested(docPt, localPx, 0, QString(), CaptionOwnerKind::None, 0);
+    });
+
+    menu.exec(globalPos);
+    restoreCanvasKeyboardFocus();
+}
+
+void MainWindow::onEditTlcPlateDialog(uint32_t tlcId) {
+    commitActiveInlineEditor();
+    TlcPlateAnnotation* tp = controller_->graph().findTlcPlateMutable(tlcId);
+    if (!tp) return;
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(i18n::tr(language_, "编辑 TLC 薄层层析板"));
+    dlg.resize(700, 440);
+    auto* vbox = new QVBoxLayout(&dlg);
+
+    auto* form = new QFormLayout();
+    auto* laneCountSpin = new QSpinBox(&dlg);
+    laneCountSpin->setRange(1, 10);
+    laneCountSpin->setValue(std::max(1, tp->numLanes));
+    form->addRow(i18n::tr(language_, "泳道数量:"), laneCountSpin);
+
+    QStringList curLanes;
+    for (int i = 0; i < std::max(1, tp->numLanes); ++i) {
+        curLanes << ((i < int(tp->laneCaptions.size())) ? QString::fromStdString(tp->laneCaptions[size_t(i)]) : QString::number(i + 1));
+    }
+    auto* laneNamesEdit = new QLineEdit(curLanes.join(", "), &dlg);
+    laneNamesEdit->setPlaceholderText(i18n::tr(language_, "以逗号分隔，例如: 原料, 共点, 反应液, 产物"));
+    form->addRow(i18n::tr(language_, "各泳道下方文字 (逗号分隔):"), laneNamesEdit);
+
+    auto* eluentEdit = new QLineEdit(QString::fromStdString(tp->eluentText), &dlg);
+    eluentEdit->setPlaceholderText(i18n::tr(language_, "可选，例如: PE / EtOAc = 4 : 1"));
+    form->addRow(i18n::tr(language_, "顶部展开剂标注:"), eluentEdit);
+
+    auto* showRfCheck = new QCheckBox(i18n::tr(language_, "显示斑点旁斜体 Rf 数值"), &dlg);
+    showRfCheck->setChecked(tp->showRfLabels);
+    form->addRow("", showRfCheck);
+    vbox->addLayout(form);
+
+    auto* spotTable = new QTableWidget(int(tp->spots.size()), 7, &dlg);
+    spotTable->setHorizontalHeaderLabels({
+        i18n::tr(language_, "泳道 (1..N)"), "Rf (0..1)", i18n::tr(language_, "半径 (pt)"),
+        i18n::tr(language_, "拖尾 (0..2.5)"), i18n::tr(language_, "紫外空心 (0/1)"), i18n::tr(language_, "显示 Rf (0/1)"),
+        i18n::tr(language_, "显色颜色")
+    });
+    spotTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+
+    auto makeColorBtn = [&](ColorRGBA col) {
+        auto* cb = new QPushButton(&dlg);
+        QColor qc = QColor::fromRgbF(std::clamp(col.r, 0.0f, 1.0f), std::clamp(col.g, 0.0f, 1.0f), std::clamp(col.b, 0.0f, 1.0f));
+        cb->setProperty("colHex", int(col.toHexRGB()));
+        cb->setProperty("colAlpha", double(col.a));
+        cb->setText(qc.name());
+        QString fg = (qc.lightness() < 135) ? "#FFFFFF" : "#0F172A";
+        cb->setStyleSheet(QString("background-color:%1; color:%2; font-weight:600; border-radius:4px; padding:2px 4px;").arg(qc.name(), fg));
+        connect(cb, &QPushButton::clicked, &dlg, [this, cb, &dlg]() {
+            QColor cur(uint32_t(cb->property("colHex").toInt()));
+            QColor chosen = QColorDialog::getColor(cur, &dlg, i18n::tr(language_, "选择斑点显色颜色"));
+            if (chosen.isValid()) {
+                ColorRGBA nc{float(chosen.redF()), float(chosen.greenF()), float(chosen.blueF()), 0.90f};
+                cb->setProperty("colHex", int(nc.toHexRGB()));
+                cb->setProperty("colAlpha", 0.90);
+                cb->setText(chosen.name());
+                QString nfg = (chosen.lightness() < 135) ? "#FFFFFF" : "#0F172A";
+                cb->setStyleSheet(QString("background-color:%1; color:%2; font-weight:600; border-radius:4px; padding:2px 4px;").arg(chosen.name(), nfg));
+            }
+        });
+        return cb;
+    };
+
+    auto populateRow = [&](int r, const TlcSpot& sp) {
+        int decs = std::clamp(int(sp.rfDecimals), 2, 4);
+        spotTable->setItem(r, 0, new QTableWidgetItem(QString::number(sp.laneIndex + 1)));
+        QString rfInit = QString::number(sp.rf, 'f', decs);
+        auto* rfItem = new QTableWidgetItem(rfInit);
+        rfItem->setData(Qt::UserRole, int(sp.id));
+        rfItem->setData(Qt::UserRole + 1, double(sp.rf));
+        rfItem->setData(Qt::UserRole + 2, rfInit);
+        rfItem->setData(Qt::UserRole + 3, decs);
+        spotTable->setItem(r, 1, rfItem);
+
+        QString radInit = QString::number(sp.radiusPt, 'f', 2);
+        auto* radItem = new QTableWidgetItem(radInit);
+        radItem->setData(Qt::UserRole + 1, double(sp.radiusPt));
+        radItem->setData(Qt::UserRole + 2, radInit);
+        spotTable->setItem(r, 2, radItem);
+
+        QString tailInit = QString::number(sp.tailing, 'f', 2);
+        auto* tailItem = new QTableWidgetItem(tailInit);
+        tailItem->setData(Qt::UserRole + 1, double(sp.tailing));
+        tailItem->setData(Qt::UserRole + 2, tailInit);
+        spotTable->setItem(r, 3, tailItem);
+
+        spotTable->setItem(r, 4, new QTableWidgetItem(sp.hollowUv ? "1" : "0"));
+        spotTable->setItem(r, 5, new QTableWidgetItem(sp.showRf ? "1" : "0"));
+        spotTable->setCellWidget(r, 6, makeColorBtn(sp.color));
+    };
+    for (int i = 0; i < int(tp->spots.size()); ++i) populateRow(i, tp->spots[size_t(i)]);
+    vbox->addWidget(spotTable);
+
+    auto* rowBtns = new QHBoxLayout();
+    auto* btnAddSpot = new QPushButton(i18n::tr(language_, "+ 新增斑点"), &dlg);
+    auto* btnDelSpot = new QPushButton(i18n::tr(language_, "- 删除选中斑点"), &dlg);
+    rowBtns->addWidget(btnAddSpot);
+    rowBtns->addWidget(btnDelSpot);
+    rowBtns->addStretch(1);
+    vbox->addLayout(rowBtns);
+
+    connect(btnAddSpot, &QPushButton::clicked, &dlg, [&]() {
+        int r = spotTable->rowCount();
+        spotTable->insertRow(r);
+        populateRow(r, TlcSpot{0, 0.50f, 3.0f, 0.0f, false, true, ColorRGBA::fromHex(0x1D4ED8, 0.90f)});
+    });
+    connect(btnDelSpot, &QPushButton::clicked, &dlg, [&]() {
+        int r = spotTable->currentRow();
+        if (r >= 0) spotTable->removeRow(r);
+    });
+
+    auto* dlgBtns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    connect(dlgBtns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(dlgBtns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    vbox->addWidget(dlgBtns);
+
+    if (dlg.exec() == QDialog::Accepted) {
+        controller_->undoStack().pushState(controller_->graph());
+        tp->numLanes = laneCountSpin->value();
+        tp->eluentText = eluentEdit->text().trimmed().toStdString();
+        tp->showRfLabels = showRfCheck->isChecked();
+
+        QStringList parts = laneNamesEdit->text().split(',');
+        tp->laneCaptions.clear();
+        for (int i = 0; i < tp->numLanes; ++i) {
+            tp->laneCaptions.push_back(i < parts.size() ? parts[i].trimmed().toStdString() : "");
+        }
+
+        tp->spots.clear();
+        for (int r = 0; r < spotTable->rowCount(); ++r) {
+            TlcSpot sp;
+            if (auto* cb = qobject_cast<QPushButton*>(spotTable->cellWidget(r, 6))) {
+                uint32_t hx = uint32_t(cb->property("colHex").toInt());
+                float al = float(cb->property("colAlpha").toDouble());
+                sp.color = ColorRGBA::fromHex(hx, al > 0.05f ? al : 0.90f);
+            }
+            auto* rfIt   = spotTable->item(r, 1);
+            auto* radIt  = spotTable->item(r, 2);
+            auto* tailIt = spotTable->item(r, 3);
+
+            QString rfStr = rfIt->text().trimmed();
+            if (rfStr == rfIt->data(Qt::UserRole + 2).toString()) {
+                sp.rf = std::clamp(float(rfIt->data(Qt::UserRole + 1).toDouble()), 0.0f, 1.0f);
+                sp.rfDecimals = std::clamp(rfIt->data(Qt::UserRole + 3).toInt(), 2, 4);
+            } else {
+                bool okRf = false;
+                float parsedRf = rfStr.toFloat(&okRf);
+                if (!okRf || !std::isfinite(parsedRf)) {
+                    parsedRf = float(rfIt->data(Qt::UserRole + 1).toDouble());
+                }
+                sp.rf = std::clamp(parsedRf, 0.0f, 1.0f);
+                int dotPos = rfStr.indexOf('.');
+                sp.rfDecimals = (dotPos >= 0) ? std::clamp(int(rfStr.size()) - dotPos - 1, 2, 4) : 2;
+            }
+
+            auto parseOrKeep = [](QTableWidgetItem* it, float lo, float hi) -> float {
+                QString s = it->text().trimmed();
+                if (s == it->data(Qt::UserRole + 2).toString()) {
+                    return std::clamp(float(it->data(Qt::UserRole + 1).toDouble()), lo, hi);
+                }
+                bool ok = false;
+                float v = s.toFloat(&ok);
+                if (!ok || !std::isfinite(v)) v = float(it->data(Qt::UserRole + 1).toDouble());
+                return std::clamp(v, lo, hi);
+            };
+
+            uint32_t existingSpotId = uint32_t(rfIt->data(Qt::UserRole).toInt());
+            sp.id        = (existingSpotId != 0) ? existingSpotId : controller_->graph().allocateTlcSpotId();
+            sp.laneIndex = std::clamp(spotTable->item(r, 0)->text().toInt() - 1, 0, tp->numLanes - 1);
+            sp.radiusPt  = parseOrKeep(radIt, 1.2f, 10.0f);
+            sp.tailing   = parseOrKeep(tailIt, 0.0f, 2.5f);
+            sp.hollowUv  = (spotTable->item(r, 4)->text().trimmed().toInt() != 0);
+            sp.showRf    = (spotTable->item(r, 5)->text().trimmed().toInt() != 0);
+            tp->spots.push_back(sp);
+        }
+        emit controller_->sceneChanged();
+    }
+    restoreCanvasKeyboardFocus();
+}
+
+// ============================================================================
+// #40 Interactive Reaction Stoichiometry Calculator & Canvas Table Builder!
+// ============================================================================
+void MainWindow::onOpenStoichiometryGrid() {
+    commitActiveInlineEditor();
+    auto comps = controller_->graph().allConnectedComponents();
+    if (comps.empty()) {
+        QMessageBox::information(this, i18n::tr(language_, "反应化学计量表"), i18n::tr(language_, "当前画布没有分子结构。请先绘制反应物与产物！"));
+        return;
+    }
+
+    float arrowMidX = -1e9f;
+    for (const auto& ar : controller_->graph().arrows()) {
+        if (ar.isLinear()) { arrowMidX = (ar.p0.x + ar.p3.x) * 0.5f; break; }
+    }
+
+    struct CompEntry {
+        bool isProduct;
+        QString role;
+        FormulaStats stats;
+    };
+    std::vector<CompEntry> entries;
+    int rIdx = 1, pIdx = 1;
+    for (const auto& c : comps) {
+        std::unordered_set<uint32_t> aset(c.atomIds.begin(), c.atomIds.end());
+        FormulaStats fs = controller_->graph().computeFormulaAndWeight(aset);
+        bool isProd = (arrowMidX > -1e8f && c.centroid.x > arrowMidX);
+        QString role = isProd ? i18n::tr(language_, "产物 P%1").arg(pIdx++) : i18n::tr(language_, "底物/试剂 R%1").arg(rIdx++);
+        entries.push_back({isProd, role, fs});
+    }
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(i18n::tr(language_, "反应化学计量表 (Reaction Stoichiometry Grid)"));
+    dlg.resize(720, 360);
+    auto* vbox = new QVBoxLayout(&dlg);
+
+    auto* topRow = new QHBoxLayout();
+    topRow->addWidget(new QLabel(i18n::tr(language_, "基准底物 (R1 = 1.00 eq.) 投料摩尔量:"), &dlg));
+    auto* baseMmolSpin = new QDoubleSpinBox(&dlg);
+    baseMmolSpin->setRange(0.001, 10000.0);
+    baseMmolSpin->setDecimals(3);
+    baseMmolSpin->setValue(1.000);
+    baseMmolSpin->setSuffix(" mmol");
+    topRow->addWidget(baseMmolSpin);
+    topRow->addStretch(1);
+    vbox->addLayout(topRow);
+
+    auto* table = new QTableWidget(int(entries.size()), 6, &dlg);
+    table->setHorizontalHeaderLabels({
+        i18n::tr(language_, "角色"), i18n::tr(language_, "分子式"), i18n::tr(language_, "分子量 (g/mol)"),
+        i18n::tr(language_, "当量 (eq.)"), i18n::tr(language_, "摩尔数 (mmol)"), i18n::tr(language_, "理论/投料质量 (mg)")
+    });
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+
+    for (int i = 0; i < int(entries.size()); ++i) {
+        table->setItem(i, 0, new QTableWidgetItem(entries[size_t(i)].role));
+        table->setItem(i, 1, new QTableWidgetItem(QString::fromStdString(entries[size_t(i)].stats.hillFormula)));
+        table->setItem(i, 2, new QTableWidgetItem(QString::number(entries[size_t(i)].stats.molecularWeight, 'f', 2)));
+        table->setItem(i, 3, new QTableWidgetItem(i == 0 || entries[size_t(i)].isProduct ? "1.00" : "1.20"));
+        table->setItem(i, 4, new QTableWidgetItem(""));
+        table->setItem(i, 5, new QTableWidgetItem(""));
+        for (int col : {0, 1, 2, 4, 5}) {
+            table->item(i, col)->setFlags(table->item(i, col)->flags() & ~Qt::ItemIsEditable);
+        }
+    }
+
+    auto recomputeTable = [&]() {
+        double baseMmol = baseMmolSpin->value();
+        for (int i = 0; i < int(entries.size()); ++i) {
+            bool ok = false;
+            double eq = table->item(i, 3)->text().toDouble(&ok);
+            if (!ok || eq <= 0.0) eq = 1.0;
+            double mmol = baseMmol * eq;
+            double massMg = mmol * entries[size_t(i)].stats.molecularWeight;
+            table->item(i, 4)->setText(QString::number(mmol, 'f', 3));
+            table->item(i, 5)->setText(QString::number(massMg, 'f', 1) + " mg");
+        }
+    };
+    recomputeTable();
+
+    connect(baseMmolSpin, &QDoubleSpinBox::valueChanged, &dlg, [&](double) { recomputeTable(); });
+    connect(table, &QTableWidget::cellChanged, &dlg, [&](int, int col) {
+        if (col == 3) recomputeTable();
+    });
+
+    vbox->addWidget(table);
+
+    auto* btnBar = new QHBoxLayout();
+    auto* btnCopyTsv = new QPushButton(i18n::tr(language_, "复制计量表 (可直接粘贴至 Excel / Word / PPT)"), &dlg);
+    auto* btnInsertCanvas = new QPushButton(i18n::tr(language_, "插入计量摘要到画布下方"), &dlg);
+    auto* btnClose = new QPushButton(i18n::tr(language_, "关闭"), &dlg);
+    btnBar->addWidget(btnCopyTsv);
+    btnBar->addWidget(btnInsertCanvas);
+    btnBar->addStretch(1);
+    btnBar->addWidget(btnClose);
+    vbox->addLayout(btnBar);
+
+    auto buildSummaryString = [&](const QString& sep) {
+        QStringList rows;
+        rows << QStringList{i18n::tr(language_, "角色"), i18n::tr(language_, "分子式"), i18n::tr(language_, "分子量 (g/mol)"), i18n::tr(language_, "当量"), "mmol", i18n::tr(language_, "质量")}.join(sep);
+        for (int r = 0; r < table->rowCount(); ++r) {
+            QStringList cols;
+            for (int c = 0; c < 6; ++c) cols << table->item(r, c)->text();
+            rows << cols.join(sep);
+        }
+        return rows.join('\n');
+    };
+
+    connect(btnCopyTsv, &QPushButton::clicked, &dlg, [&]() {
+        QApplication::clipboard()->setText(buildSummaryString("\t"));
+        hintLabel_->setText(i18n::tr(language_, "已复制反应化学计量表 (TSV 制表符格式)"));
+    });
+    connect(btnInsertCanvas, &QPushButton::clicked, &dlg, [&]() {
+        Rect2D b = controller_->graph().computeBounds();
+        controller_->commitInlineCaption({b.minX + 18.0f, b.maxY + 14.0f}, 0, buildSummaryString("   |   "));
+        dlg.accept();
+    });
+    connect(btnClose, &QPushButton::clicked, &dlg, &QDialog::accept);
+    dlg.exec();
+    restoreCanvasKeyboardFocus();
+}
+
+void MainWindow::onOpenDocument() {
+    commitActiveInlineEditor();
+    QString path = QFileDialog::getOpenFileName(
+        this, i18n::tr(language_, "打开化学文档"), QString(),
+        i18n::tr(language_, "化学绘图文档 (*.cdxml *.mol *.sdf);;CDXML (*.cdxml);;MDL Molfile/SDF (*.mol *.sdf)"));
+    if (path.isEmpty()) return;
+    // One document per window: an untouched blank window is reused, otherwise the file opens in a new window
+    openDocumentInBestWindow(path, this);
+}
+
+bool MainWindow::openDocumentPath(const QString& path) {
+    commitActiveInlineEditor();
+    if (path.isEmpty() || !QFileInfo::exists(path)) return false;
+
+    ChemGraph tmpGraph;
+    StyleSheet tmpStyle = controller_->style();
+    PageGrid tmpPages = controller_->pages();
+    bool isCdxml = path.endsWith(".cdxml", Qt::CaseInsensitive);
+    bool ok = false;
+    if (isCdxml) {
+        ok = IoChemBridge::loadCdxml(path.toStdString(), tmpGraph, &tmpStyle, &tmpPages);
+    } else {
+        ok = IoChemBridge::loadMolfile(tmpGraph, path.toStdString(), {280.0f, 220.0f}, controller_->style().fixedBondLengthPt);
+    }
+    if (!ok) {
+        QMessageBox::warning(this, i18n::tr(language_, "打开失败"), i18n::tr(language_, "无法解析所选化学结构文件（当前画布内容已完好保留）。"));
+        restoreCanvasKeyboardFocus();
+        return false;
+    }
+
+    controller_->bumpDocGeneration();
+    controller_->graph() = std::move(tmpGraph);
+    controller_->undoStack().clear(); // fresh window history for the newly opened document
+    if (isCdxml) {
+        controller_->style() = tmpStyle;
+        controller_->pages() = tmpPages;
+        syncUiFromStyle();
+    }
+    controller_->clearSelection();
+    currentFilePath_ = QFileInfo(path).absoluteFilePath();
+    savedDigest_ = documentDigest();
+    controller_->fitPageInView(canvasStack_->size());
+    updateWindowTitleFromPath();
+    emit controller_->sceneChanged();
+    updateUndoRedoButtons();
+    restoreCanvasKeyboardFocus();
+    return true;
+}
+
+void MainWindow::onSaveCdxmlDocument() {
+    commitActiveInlineEditor();
+    QString path;
+    if (!currentFilePath_.isEmpty() && currentFilePath_.endsWith(".cdxml", Qt::CaseInsensitive)) {
+        path = currentFilePath_; // plain Save overwrites the document this window holds
+    } else {
+        const QString suggested = currentFilePath_.isEmpty()
+            ? i18n::tr(language_, "结构.cdxml")
+            : QFileInfo(currentFilePath_).dir().filePath(QFileInfo(currentFilePath_).completeBaseName() + ".cdxml");
+        path = QFileDialog::getSaveFileName(
+            this, i18n::tr(language_, "保存化学绘图文档"), suggested,
+            i18n::tr(language_, "CDXML 文档 (*.cdxml);;MDL 结构文件 (*.mol)"));
+    }
+    if (path.isEmpty()) return;
+
+    bool ok = false;
+    if (path.endsWith(".mol", Qt::CaseInsensitive) || path.endsWith(".sdf", Qt::CaseInsensitive)) {
+        ok = IoChemBridge::saveMolfile(controller_->graph(), path.toStdString(), controller_->style().fixedBondLengthPt);
+    } else {
+        if (!path.endsWith(".cdxml", Qt::CaseInsensitive)) path += ".cdxml";
+        ok = IoChemBridge::saveCdxml(controller_->graph(), controller_->style(), controller_->pages(), path.toStdString());
+    }
+    if (ok) {
+        currentFilePath_ = QFileInfo(path).absoluteFilePath();
+        savedDigest_ = documentDigest();
+        updateWindowTitleFromPath();
+        hintLabel_->setText(i18n::tr(language_, "已保存: %1").arg(QFileInfo(path).fileName()));
+    } else {
+        QMessageBox::warning(this, i18n::tr(language_, "保存失败"), i18n::tr(language_, "无法写入目标路径。"));
+    }
+    restoreCanvasKeyboardFocus();
+}
+
+void MainWindow::onExportCustomFormat() {
+    commitActiveInlineEditor();
+    QDialog dlg(this);
+    dlg.setWindowTitle(i18n::tr(language_, "导出图像与矢量文档"));
+    auto* form = new QFormLayout(&dlg);
+
+    auto* fmtCombo = new QComboBox(&dlg);
+    fmtCombo->addItem(i18n::tr(language_, "SVG — 无损透明纯矢量图 (.svg)"), i18n::tr(language_, "SVG 矢量图 (*.svg)"));
+    fmtCombo->addItem(i18n::tr(language_, "PDF — 多页出版级矢量文档 (.pdf)"), i18n::tr(language_, "PDF 文档 (*.pdf)"));
+    fmtCombo->addItem(i18n::tr(language_, "PNG — 超清可透明背景位图 (.png)"), i18n::tr(language_, "PNG 图像 (*.png)"));
+    fmtCombo->addItem(i18n::tr(language_, "JPG — 高品质白底出版位图 (.jpg)"), i18n::tr(language_, "JPEG 图像 (*.jpg)"));
+    form->addRow(i18n::tr(language_, "导出格式:"), fmtCombo);
+
+    auto* dpiSpin = new QSpinBox(&dlg);
+    dpiSpin->setRange(72, 1600);
+    dpiSpin->setValue(1200);
+    dpiSpin->setSuffix(" DPI");
+    form->addRow(i18n::tr(language_, "位图分辨率 (PNG/JPG):"), dpiSpin);
+
+    auto* transCheck = new QCheckBox(i18n::tr(language_, "PNG 使用全透明背景"), &dlg);
+    transCheck->setChecked(true);
+    form->addRow("", transCheck);
+
+    auto* cropCheck = new QCheckBox(i18n::tr(language_, "SVG 自动贴合内容边界裁剪"), &dlg);
+    cropCheck->setChecked(true);
+    form->addRow("", cropCheck);
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    form->addRow(buttons);
+
+    if (dlg.exec() != QDialog::Accepted) return;
+
+    const int mode = fmtCombo->currentIndex();
+    const char* extensions[] = {".svg", ".pdf", ".png", ".jpg"};
+    const QString defaultName = (mode == 1 ? i18n::tr(language_, "反应图") : i18n::tr(language_, "图形")) + extensions[mode];
+    QString outPath = QFileDialog::getSaveFileName(this, i18n::tr(language_, "选择导出文件路径"), defaultName,
+                                                   fmtCombo->currentData().toString());
+    if (outPath.isEmpty()) return;
+
+    bool ok = false;
+    const bool autoSub = controller_->autoFormulaSubscript();
+    if (mode == 0) {
+        ok = IoChemBridge::exportSvg(controller_->graph(), controller_->style(), controller_->pages(), outPath.toStdString(), cropCheck->isChecked(), autoSub);
+    } else if (mode == 1) {
+        ok = IoChemBridge::exportMultiPagePdf(controller_->graph(), controller_->style(), controller_->pages(), outPath.toStdString(), autoSub);
+    } else if (mode == 2) {
+        ok = IoChemBridge::exportRasterImage(controller_->graph(), controller_->style(), outPath.toStdString(), "PNG", dpiSpin->value(), transCheck->isChecked(), autoSub);
+    } else {
+        ok = IoChemBridge::exportRasterImage(controller_->graph(), controller_->style(), outPath.toStdString(), "JPG", dpiSpin->value(), false, autoSub);
+    }
+
+    if (ok) hintLabel_->setText(i18n::tr(language_, "已导出: %1").arg(QFileInfo(outPath).fileName()));
+    else QMessageBox::warning(this, i18n::tr(language_, "导出失败"), i18n::tr(language_, "无法写出导出文件。"));
+    restoreCanvasKeyboardFocus();
+}
+
+void MainWindow::onImportSmilesPrompt() {
+    commitActiveInlineEditor();
+    bool ok = false;
+    QString rawInput = QInputDialog::getText(
+        this, i18n::tr(language_, "由 SMILES 或 IUPAC 英文名生成 2D 结构"),
+        i18n::tr(language_, "输入 SMILES 或 IUPAC 英文化学名称 (如 phenylboronic acid, (2R)-butan-2-ol, CC(=O)Oc1ccccc1C(=O)O):"),
+        QLineEdit::Normal, "phenylboronic acid", &ok);
+    if (!ok || rawInput.trimmed().isEmpty()) return;
+
+    ChemGraph parsed;
+    std::string err;
+    Vec2 center = controller_->pages().pageRect(0, 0).center();
+    if (!IoChemBridge::importSmilesOrIupacName(parsed, rawInput.trimmed().toStdString(), {0.0f, 0.0f}, controller_->style().fixedBondLengthPt, &err)) {
+        QMessageBox::warning(this, i18n::tr(language_, "解析失败"), i18n::coreMessage(language_, err));
+        restoreCanvasKeyboardFocus();
+        return;
+    }
+
+    controller_->undoStack().pushState(controller_->graph());
+    controller_->clearSelection();
+    controller_->graph().mergeSubgraph(parsed, center);
+    emit controller_->sceneChanged();
+    if (hintLabel_) hintLabel_->setText(i18n::tr(language_, "已生成结构: %1").arg(rawInput.trimmed()));
+    restoreCanvasKeyboardFocus();
+}
+
+void MainWindow::onGenerateIupacCaptionBelowSelection() {
+    commitActiveInlineEditor();
+    std::string summary;
+    controller_->generateIupacCaptionsBelowSelection(&summary, /*allowFallbackAllMolecules=*/true);
+    if (!summary.empty() && hintLabel_) {
+        hintLabel_->setText(i18n::tr(language_, "已生成 IUPAC 系统命名: %1").arg(QString::fromStdString(summary)));
+    }
+    restoreCanvasKeyboardFocus();
+}
+
+void MainWindow::onImportChemDoodleCdsStyle() {
+    commitActiveInlineEditor();
+    auto builtinStyles = IoChemBridge::loadBuiltinJournalStyles();
+    QDialog dialog(this);
+    dialog.setWindowTitle(i18n::tr(language_, "加载期刊排版预设"));
+    auto* form = new QFormLayout(&dialog);
+    auto* styles = new QComboBox(&dialog);
+    for (const auto& sp : builtinStyles)
+        styles->addItem(QString("%1 (%2)").arg(QString::fromStdString(sp.displayName), QString::fromStdString(sp.id)));
+    styles->addItem(i18n::tr(language_, "从本地文件浏览 (.cds)..."));
+    form->addRow(i18n::tr(language_, "选择内置期刊规范 (共 14 套) 或浏览本地 .cds 文件:"), styles);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted) return;
+
+    StyleSheet parsed = controller_->style();
+    const int idx = styles->currentIndex();
+    if (idx >= 0 && idx < int(builtinStyles.size())) {
+        parsed = builtinStyles[size_t(idx)].style;
+    } else {
+        QString path = QFileDialog::getOpenFileName(this, i18n::tr(language_, "选择样式文件 (.cds)"), QString(), i18n::tr(language_, "期刊样式 (*.cds)"));
+        if (path.isEmpty()) return;
+        QFile f(path);
+        std::string cdsData;
+        if (f.open(QIODevice::ReadOnly)) cdsData = f.readAll().toStdString();
+        if (!IoChemBridge::parseChemDoodleCds(cdsData, parsed)) {
+            QMessageBox::warning(this, i18n::tr(language_, "加载失败"), i18n::tr(language_, "无法解析所选 .cds 样式预设。"));
+            return;
+        }
+    }
+    controller_->undoStack().pushState(controller_->graph());
+    controller_->style() = parsed;
+    controller_->graph().rescaleBondLengths({}, parsed.fixedBondLengthPt);
+    syncUiFromStyle();
+    emit controller_->strokeStateChanged();
+    emit controller_->sceneChanged();
+    if (hintLabel_) hintLabel_->setText(i18n::tr(language_, "已应用期刊排版预设: %1 (键长 %2 pt, 线宽 %3 pt)")
+        .arg(QString::fromStdString(parsed.name))
+        .arg(parsed.fixedBondLengthPt, 0, 'f', 1)
+        .arg(parsed.lineWidthPt, 0, 'f', 2));
+    restoreCanvasKeyboardFocus();
+}
+
+void MainWindow::onOpenChemDoodleTemplatesDialog() {
+    commitActiveInlineEditor();
+    auto categories = IoChemBridge::loadBuiltinTemplateCategories(controller_->style().fixedBondLengthPt);
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(i18n::tr(language_, "内置二维分子模板库与交互接点接枝 (25 大类 · 372 个标准结构)"));
+    dlg.resize(860, 540);
+    auto* hbox = new QHBoxLayout(&dlg);
+
+    auto* catList = new QListWidget(&dlg);
+    catList->setFixedWidth(235);
+    auto* tplList = new QListWidget(&dlg);
+    auto* rightCol = new QVBoxLayout();
+
+    uint32_t selAttachAtomId = 0;
+    uint32_t selAttachBondId = 0;
+    Rect2D curPreviewBounds{};
+
+    class ClickablePreviewLabel : public QLabel {
+    public:
+        std::function<void(QPointF)> onClicked;
+        explicit ClickablePreviewLabel(QWidget* parent = nullptr) : QLabel(parent) {
+            setCursor(Qt::PointingHandCursor);
+        }
+    protected:
+        void mousePressEvent(QMouseEvent* ev) override {
+            if (ev->button() == Qt::LeftButton && onClicked) onClicked(ev->position());
+            QLabel::mousePressEvent(ev);
+        }
+    };
+
+    auto* previewLbl = new ClickablePreviewLabel(&dlg);
+    previewLbl->setFixedSize(280, 280);
+    previewLbl->setAlignment(Qt::AlignCenter);
+    previewLbl->setStyleSheet("background:#FFFFFF; border:1px solid #E2E8F0; border-radius:8px;");
+
+    auto* attachInfoLbl = new QLabel(i18n::tr(language_, "提示：点击上方预览图中的任意【原子】或【化学键】，即可指定模板接枝点或并环融合键！"), &dlg);
+    attachInfoLbl->setWordWrap(true);
+    attachInfoLbl->setStyleSheet("color:#1D4ED8; font-size:8.5pt;");
+
+    auto* stampModeBtn = new QPushButton(i18n::tr(language_, "以所选接点进入画布接枝 / 并环盖章模式"), &dlg);
+    stampModeBtn->setStyleSheet("background:#059669; color:#FFFFFF; font-weight:600; padding:6px 12px; border-radius:6px;");
+
+    auto* placeBtn = new QPushButton(i18n::tr(language_, "直接插入模板到画布中央 (1 步可撤销)"), &dlg);
+    placeBtn->setStyleSheet("background:#1E293B; color:#FFFFFF; font-weight:600; padding:6px 12px; border-radius:6px;");
+
+    auto* browseExtBtn = new QPushButton(i18n::tr(language_, "导入本地自定义 .cdt 模板文件..."), &dlg);
+    browseExtBtn->setStyleSheet("background:#F8FAFC; color:#334155; border:1px solid #E2E8F0; padding:5px 10px; border-radius:6px;");
+
+    rightCol->addWidget(previewLbl);
+    rightCol->addWidget(attachInfoLbl);
+    rightCol->addWidget(stampModeBtn);
+    rightCol->addWidget(placeBtn);
+    rightCol->addWidget(browseExtBtn);
+    rightCol->addStretch(1);
+
+    hbox->addWidget(catList);
+    hbox->addWidget(tplList, 1);
+    hbox->addLayout(rightCol);
+
+    std::vector<ChemDoodleTemplateEntry> currentTemplates;
+    for (const auto& c : categories) {
+        catList->addItem(i18n::tr(language_, c.displayName.c_str()));
+    }
+
+    auto refreshPreview = [&]() {
+        int row = tplList->currentRow();
+        if (row < 0 || row >= int(currentTemplates.size())) {
+            previewLbl->clear();
+            return;
+        }
+        const ChemGraph& g = currentTemplates[size_t(row)].graph;
+        curPreviewBounds = g.computeBounds().expanded(10.0f);
+        QPixmap pm(560, 560);
+        pm.setDevicePixelRatio(2.0);
+        pm.fill(Qt::white);
+        {
+            QPainter p(&pm);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            float sc = std::min(264.0f / std::max(12.0f, curPreviewBounds.width()),
+                                264.0f / std::max(12.0f, curPreviewBounds.height()));
+            Vec2 cPt = curPreviewBounds.center();
+            p.save();
+            p.translate(140.0, 140.0);
+            p.scale(sc, sc);
+            p.translate(-cPt.x, -cPt.y);
+            IoChemBridge::paintSceneToPainter(p, g, controller_->style(), {0.0f, 0.0f}, true, false, true);
+            if (selAttachAtomId != 0) {
+                if (const Atom* aa = g.findAtom(selAttachAtomId)) {
+                    p.setPen(QPen(QColor(0x05, 0x96, 0x69), 2.2 / sc));
+                    p.setBrush(QColor(0x10, 0xB9, 0x81, 80));
+                    p.drawEllipse(QPointF(aa->pos.x, aa->pos.y), 4.8 / sc, 4.8 / sc);
+                }
+            }
+            if (selAttachBondId != 0) {
+                if (const Bond* ab = g.findBond(selAttachBondId)) {
+                    const Atom* a0 = g.findAtom(ab->atomA);
+                    const Atom* a1 = g.findAtom(ab->atomB);
+                    if (a0 && a1) {
+                        p.setPen(QPen(QColor(0x02, 0x84, 0xC7, 190), 5.5 / sc, Qt::SolidLine, Qt::RoundCap));
+                        p.drawLine(QPointF(a0->pos.x, a0->pos.y), QPointF(a1->pos.x, a1->pos.y));
+                    }
+                }
+            }
+            p.restore();
+        }
+        previewLbl->setPixmap(pm);
+    };
+
+    previewLbl->onClicked = [&](QPointF clickPos) {
+        int row = tplList->currentRow();
+        if (row < 0 || row >= int(currentTemplates.size())) return;
+        const ChemGraph& g = currentTemplates[size_t(row)].graph;
+        float sc = std::min(264.0f / std::max(12.0f, curPreviewBounds.width()),
+                            264.0f / std::max(12.0f, curPreviewBounds.height()));
+        Vec2 cPt = curPreviewBounds.center();
+        Vec2 docPt{
+            float(clickPos.x() - 140.0) / sc + cPt.x,
+            float(clickPos.y() - 140.0) / sc + cPt.y
+        };
+        SpatialIndex sp;
+        sp.syncWithGraph(g);
+        HitResult h = sp.hitTest(g, docPt, 8.0f / std::max(0.2f, sc));
+        if (h.kind == HitKind::Atom) {
+            selAttachAtomId = h.id;
+            selAttachBondId = 0;
+            attachInfoLbl->setText(i18n::tr(language_, "已选定模板接枝原子 #%1（悬停画布原子可一键取代基接枝！）").arg(h.id));
+            refreshPreview();
+        } else if (h.kind == HitKind::Bond) {
+            selAttachBondId = h.id;
+            selAttachAtomId = 0;
+            attachInfoLbl->setText(i18n::tr(language_, "已选定模板融合键 #%1（悬停画布化学键可自动朝外侧并环融合！）").arg(h.id));
+            refreshPreview();
+        }
+    };
+
+    connect(catList, &QListWidget::currentRowChanged, &dlg, [&](int catIdx) {
+        tplList->clear();
+        currentTemplates.clear();
+        selAttachAtomId = 0;
+        selAttachBondId = 0;
+        if (catIdx < 0 || catIdx >= int(categories.size())) return;
+        currentTemplates = categories[size_t(catIdx)].templates;
+        for (const auto& t : currentTemplates) {
+            tplList->addItem(QString::fromStdString(t.displayName));
+        }
+        if (!currentTemplates.empty()) tplList->setCurrentRow(0);
+    });
+    connect(browseExtBtn, &QPushButton::clicked, &dlg, [&]() {
+        QString cdtPath = QFileDialog::getOpenFileName(&dlg, i18n::tr(language_, "选择自定义二维模板文件 (.cdt)"), QString(), i18n::tr(language_, "模板文件 (*.cdt)"));
+        if (cdtPath.isEmpty()) return;
+        QFile f(cdtPath);
+        if (!f.open(QIODevice::ReadOnly)) return;
+        std::string base = QFileInfo(cdtPath).completeBaseName().toStdString();
+        auto extTpls = IoChemBridge::parseChemDoodleCdtXml(f.readAll().toStdString(), base, controller_->style().fixedBondLengthPt);
+        if (!extTpls.empty()) {
+            categories.push_back({base, i18n::tr(language_, "%1 (自定义)").arg(QString::fromStdString(base)).toStdString(), std::move(extTpls)});
+            catList->addItem(QString::fromStdString(categories.back().displayName));
+            catList->setCurrentRow(catList->count() - 1);
+        }
+    });
+    connect(tplList, &QListWidget::currentRowChanged, &dlg, [&](int row) {
+        selAttachAtomId = 0;
+        selAttachBondId = 0;
+        if (row >= 0 && row < int(currentTemplates.size())) {
+            const ChemGraph& g = currentTemplates[size_t(row)].graph;
+            if (!g.atoms().empty()) selAttachAtomId = g.atoms().front().id;
+            if (!g.bonds().empty()) selAttachBondId = g.bonds().front().id;
+        }
+        refreshPreview();
+    });
+
+    int acceptMode = 1; // 1 = direct center insert, 2 = interactive canvas stamp/fuse tool
+    connect(tplList, &QListWidget::itemDoubleClicked, &dlg, [&](QListWidgetItem*) { acceptMode = 1; dlg.accept(); });
+    connect(placeBtn, &QPushButton::clicked, &dlg, [&]() { acceptMode = 1; dlg.accept(); });
+    connect(stampModeBtn, &QPushButton::clicked, &dlg, [&]() { acceptMode = 2; dlg.accept(); });
+
+    if (catList->count() > 0) catList->setCurrentRow(0);
+    if (dlg.exec() == QDialog::Accepted) {
+        int row = tplList->currentRow();
+        if (row >= 0 && row < int(currentTemplates.size())) {
+            const auto& tpl = currentTemplates[size_t(row)];
+            if (acceptMode == 2) {
+                controller_->activateCustomTemplateTool(
+                    tpl.graph, selAttachAtomId, selAttachBondId, QString::fromStdString(tpl.displayName));
+            } else {
+                controller_->undoStack().pushState(controller_->graph());
+                Vec2 targetPt = controller_->pages().pageRect(0, 0).center();
+                controller_->graph().mergeSubgraph(tpl.graph, targetPt);
+                emit controller_->sceneChanged();
+                if (hintLabel_) {
+                    hintLabel_->setText(i18n::tr(language_, "已放置模板: %1").arg(QString::fromStdString(tpl.displayName)));
+                }
+            }
+        }
+    }
+    restoreCanvasKeyboardFocus();
+}
+
+void MainWindow::onOpenPeriodicTableDialog() {
+    commitActiveInlineEditor();
+    QDialog dlg(this);
+    dlg.setWindowTitle(i18n::tr(language_, "IUPAC 元素周期表与同位素选择面板 — JChemDraft"));
+    dlg.resize(860, 440);
+    auto* vbox = new QVBoxLayout(&dlg);
+
+    static const std::tuple<int, int, uint8_t> kPTableLayout[] = {
+        {0,0,1}, {0,17,2},
+        {1,0,3}, {1,1,4}, {1,12,5}, {1,13,6}, {1,14,7}, {1,15,8}, {1,16,9}, {1,17,10},
+        {2,0,11},{2,1,12},{2,12,13},{2,13,14},{2,14,15},{2,15,16},{2,16,17},{2,17,18},
+        {3,0,19},{3,1,20},{3,2,21},{3,3,22},{3,4,23},{3,5,24},{3,6,25},{3,7,26},{3,8,27},{3,9,28},{3,10,29},{3,11,30},{3,12,31},{3,13,32},{3,14,33},{3,15,34},{3,16,35},{3,17,36},
+        {4,0,37},{4,1,38},{4,2,39},{4,3,40},{4,4,41},{4,5,42},{4,6,43},{4,7,44},{4,8,45},{4,9,46},{4,10,47},{4,11,48},{4,12,49},{4,13,50},{4,14,51},{4,15,52},{4,16,53},{4,17,54},
+        {5,0,55},{5,1,56},{5,2,57},{5,3,72},{5,4,73},{5,5,74},{5,6,75},{5,7,76},{5,8,77},{5,9,78},{5,10,79},{5,11,80},{5,12,81},{5,13,82},{5,14,83},{5,15,84},{5,16,85},{5,17,86},
+        {6,3,58},{6,4,59},{6,5,60},{6,6,61},{6,7,62},{6,8,63},{6,9,64},{6,10,65},{6,11,66},{6,12,67},{6,13,68},{6,14,69},{6,15,70},{6,16,71},
+        {7,3,90},{7,4,91},{7,5,92}
+    };
+
+    uint8_t chosenZ = 6;
+    auto* grid = new QGridLayout();
+    grid->setSpacing(3);
+    auto* infoLbl = new QLabel(i18n::tr(language_, "已选元素: C (Z = 6, 标准原子量 12.011)"), &dlg);
+    infoLbl->setStyleSheet("font-weight:700; color:#0F172A; padding:4px;");
+
+    auto* isoSpin = new QSpinBox(&dlg);
+    isoSpin->setRange(0, 255);
+    isoSpin->setValue(0);
+    isoSpin->setSpecialValueText(i18n::tr(language_, "天然丰度 (无同位素上标)"));
+
+    auto elemStatsForZ = [](uint8_t z) -> FormulaStats {
+        ChemGraph tg;
+        uint32_t id = tg.addAtom({0.0f, 0.0f}, z);
+        if (Atom* a = tg.findAtomMutable(id)) a->charge = 0;
+        // Isolate bare atom weight by bonding to dummy Z=0 so implicit H = 0:
+        for (int k = 0; k < elementInfo(z).defaultValence; ++k) {
+            uint32_t d = tg.addAtom({float(k + 1) * 5.0f, 0.0f}, 0);
+            tg.addBond(id, d, BondOrder::Single);
+        }
+        return tg.computeFormulaAndWeight({id});
+    };
+
+    for (const auto& [r, c, z] : kPTableLayout) {
+        const ElementInfo& ei = elementInfo(z);
+        FormulaStats efs = elemStatsForZ(z);
+        auto* b = new QPushButton(QString::fromUtf8(ei.symbol), &dlg);
+        b->setFixedSize(41, 34);
+        QString bg = (z == 6 || z == 7 || z == 8 || z == 9 || z == 15 || z == 16 || z == 17 || z == 35 || z == 53)
+            ? "#E0F2FE"
+            : ((c >= 2 && c <= 11 && r <= 5) ? "#FEF3C7" : "#F1F5F9");
+        b->setStyleSheet(QString("background:%1; font-weight:700; border:1px solid #94A3B8; border-radius:4px;").arg(bg));
+        b->setToolTip(i18n::tr(language_, "Z = %1 (%2), 原子量 %3").arg(z).arg(ei.symbol).arg(efs.molecularWeight, 0, 'f', 3));
+        connect(b, &QPushButton::clicked, &dlg, [&, z, ei, efs]() {
+            chosenZ = z;
+            infoLbl->setText(i18n::tr(language_, "已选元素: %1 (Z = %2, 标准原子量 %3, 精确同位素质量 %4)")
+                .arg(ei.symbol).arg(z).arg(efs.molecularWeight, 0, 'f', 3).arg(efs.exactMass, 0, 'f', 4));
+        });
+        grid->addWidget(b, r, c);
+    }
+    vbox->addLayout(grid);
+
+    auto* botRow = new QHBoxLayout();
+    botRow->addWidget(infoLbl, 1);
+    botRow->addWidget(new QLabel(i18n::tr(language_, "质量数 (如 ¹³C 填 13, ²H/D 填 2):"), &dlg));
+    botRow->addWidget(isoSpin);
+    auto* applyBtn = new QPushButton(i18n::tr(language_, "应用到选中原子 / 插入到画布"), &dlg);
+    applyBtn->setStyleSheet("background:#0284C7; color:#FFFFFF; font-weight:600; padding:6px 14px; border-radius:5px;");
+    botRow->addWidget(applyBtn);
+    vbox->addLayout(botRow);
+
+    connect(applyBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+    if (dlg.exec() == QDialog::Accepted) {
+        controller_->undoStack().pushState(controller_->graph());
+        uint8_t iso = static_cast<uint8_t>(isoSpin->value());
+        if (!controller_->overlay().sel.atoms.empty()) {
+            for (uint32_t aid : controller_->overlay().sel.atoms) {
+                if (Atom* a = controller_->graph().findAtomMutable(aid)) {
+                    a->atomicNumber = chosenZ;
+                    a->isotope = iso;
+                    a->customLabel.clear();
+                }
+            }
+        } else {
+            uint32_t aid = controller_->graph().addAtom(controller_->pages().pageRect(0, 0).center(), chosenZ);
+            if (Atom* a = controller_->graph().findAtomMutable(aid)) a->isotope = iso;
+        }
+        IoChemBridge::refreshAutoCIP(controller_->graph(), controller_->style().fontSizePt);
+        emit controller_->sceneChanged();
+    }
+    restoreCanvasKeyboardFocus();
+}
+
+void MainWindow::onOpenPeptideBuilderDialog() {
+    commitActiveInlineEditor();
+    bool ok = false;
+    QString seq = QInputDialog::getText(
+        this, i18n::tr(language_, "多肽氨基酸序列构建器 (L/D 立体构型自动生成)"),
+        i18n::tr(language_, "输入单字母序列 (如 ACDEFGHIK) 或连字符三字母序列 (如 H-Ala-D-Phe-Pro-Gly-OH):"),
+        QLineEdit::Normal, "H-Ala-Phe-Val-Gly-OH", &ok);
+    if (!ok || seq.trimmed().isEmpty()) return;
+
+    controller_->undoStack().pushState(controller_->graph());
+    Vec2 origin = controller_->pages().pageRect(0, 0).center() - Vec2{90.0f, 0.0f};
+    std::string pepErr;
+    GraphSelectionSet added = controller_->graph().addPeptideSequence(
+        seq.trimmed().toStdString(), origin, controller_->style().fixedBondLengthPt, &pepErr);
+    if (added.atoms.empty()) {
+        controller_->performUndo();
+        QMessageBox::warning(this, i18n::tr(language_, "多肽序列解析失败"),
+                             pepErr.empty() ? i18n::tr(language_, "未能识别有效的标准氨基酸缩写，请检查输入格式。") : i18n::coreMessage(language_, pepErr));
+    } else {
+        IoChemBridge::refreshAutoCIP(controller_->graph(), controller_->style().fontSizePt);
+        emit controller_->sceneChanged();
+        if (hintLabel_) hintLabel_->setText(i18n::tr(language_, "已生成多肽链: %1（共 %2 个原子，含天然 L/D 楔形手性碳）")
+            .arg(seq.trimmed()).arg(added.atoms.size()));
+    }
+    restoreCanvasKeyboardFocus();
+}
+
+void MainWindow::onBalanceReactionEquation() {
+    commitActiveInlineEditor();
+    controller_->undoStack().pushState(controller_->graph());
+    BalancedReactionResult res = IoChemBridge::balanceCanvasReaction(controller_->graph(), true);
+    if (res.success) {
+        emit controller_->sceneChanged();
+        if (hintLabel_) hintLabel_->setText(i18n::tr(language_, "已精确配平方程式: %1").arg(QString::fromStdString(res.formattedEquation)));
+    } else {
+        controller_->undoStack().undo(controller_->graph());
+        QMessageBox::information(this, i18n::tr(language_, "化学方程式自动配平"), res.errorMessage.empty()
+            ? i18n::tr(language_, "请先在反应箭头左侧绘制反应物、右侧绘制产物后再执行配平。")
+            : i18n::coreMessage(language_, res.errorMessage));
+    }
+    restoreCanvasKeyboardFocus();
+}
+
+void MainWindow::onOpenProtonNmrDialog() {
+    commitActiveInlineEditor();
+    ChemGraph target = controller_->overlay().sel.atoms.empty()
+        ? controller_->graph()
+        : controller_->graph().extractSubgraph(controller_->overlay().sel);
+    auto multiplets = IoChemBridge::simulateFirstOrderProtonNmr(target, 400.0);
+    if (multiplets.empty()) {
+        QMessageBox::information(this, i18n::tr(language_, "¹H NMR 模拟预览"), i18n::tr(language_, "当前分子无可观测的质子 (¹H) 信号。"));
+        return;
+    }
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(i18n::tr(language_, "¹H NMR (400 MHz) 一阶多重峰谱图模拟预览 — JChemDraft"));
+    dlg.resize(780, 460);
+    auto* vbox = new QVBoxLayout(&dlg);
+
+    class NmrPlotWidget : public QWidget {
+    public:
+        std::vector<NmrMultipletGroup> mults;
+        explicit NmrPlotWidget(std::vector<NmrMultipletGroup> m, QWidget* parent = nullptr)
+            : QWidget(parent), mults(std::move(m)) {
+            setMinimumHeight(230);
+        }
+    protected:
+        void paintEvent(QPaintEvent*) override {
+            QPainter p(this);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.fillRect(rect(), Qt::white);
+            const double padL = 36.0, padR = 24.0, padT = 22.0, padB = 34.0;
+            const double w = std::max(80.0, width() - padL - padR);
+            const double h = std::max(60.0, height() - padT - padB);
+            const double ppmMax = 11.5, ppmMin = 0.0;
+            auto xOfPpm = [&](double ppm) { return padL + ((ppmMax - ppm) / (ppmMax - ppmMin)) * w; };
+
+            const int N = 1600;
+            std::vector<double> ys(size_t(N), 0.0);
+            double maxY = 1e-6;
+            const double gammaPpm = 0.012;
+            for (int i = 0; i < N; ++i) {
+                double ppm = ppmMax - (double(i) / double(N - 1)) * (ppmMax - ppmMin);
+                double val = 0.0;
+                for (const auto& m : mults) {
+                    if (!m.lines.empty()) {
+                        for (const auto& ln : m.lines) {
+                            double dx = ppm - ln.ppm;
+                            val += ln.intensity * (gammaPpm * gammaPpm) / (dx * dx + gammaPpm * gammaPpm);
+                        }
+                    } else {
+                        double dx = ppm - m.centerPpm;
+                        val += double(m.numProtons) * (gammaPpm * gammaPpm) / (dx * dx + gammaPpm * gammaPpm);
+                    }
+                }
+                ys[size_t(i)] = val;
+                maxY = std::max(maxY, val);
+            }
+
+            p.setPen(QPen(QColor(0x64, 0x74, 0x8B), 1.1));
+            p.drawLine(QPointF(padL, padT + h), QPointF(padL + w, padT + h));
+            QFont tf("DejaVu Sans", 8);
+            p.setFont(tf);
+            for (int ppm = 0; ppm <= 11; ++ppm) {
+                double x = xOfPpm(ppm);
+                p.drawLine(QPointF(x, padT + h), QPointF(x, padT + h + 5.0));
+                p.drawText(QRectF(x - 14.0, padT + h + 6.0, 28.0, 18.0), Qt::AlignCenter, QString::number(ppm));
+            }
+            p.drawText(QRectF(padL + w - 70.0, padT + h + 18.0, 70.0, 16.0), Qt::AlignRight, "δ (ppm)");
+
+            QPainterPath spec;
+            for (int i = 0; i < N; ++i) {
+                double ppm = ppmMax - (double(i) / double(N - 1)) * (ppmMax - ppmMin);
+                double x = xOfPpm(ppm);
+                double y = padT + h - (ys[size_t(i)] / maxY) * (h * 0.88);
+                if (i == 0) spec.moveTo(x, y);
+                else spec.lineTo(x, y);
+            }
+            p.setPen(QPen(QColor(0x1D, 0x4E, 0xD8), 1.45));
+            p.drawPath(spec);
+        }
+    };
+
+    vbox->addWidget(new NmrPlotWidget(multiplets, &dlg), 1);
+
+    QStringList reportParts;
+    auto* table = new QTableWidget(int(multiplets.size()), 5, &dlg);
+    table->setHorizontalHeaderLabels({
+        i18n::tr(language_, "化学位移 δ (ppm)"), i18n::tr(language_, "裂分峰型"), i18n::tr(language_, "耦合常数 J (Hz)"),
+        i18n::tr(language_, "积分质子数"), i18n::tr(language_, "化学环境归属")
+    });
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    for (int i = 0; i < int(multiplets.size()); ++i) {
+        const auto& m = multiplets[size_t(i)];
+        QStringList jList;
+        for (double jv : m.jHz) jList << QString::number(jv, 'f', 1);
+        QString jStr = jList.isEmpty() ? "—" : jList.join(", ");
+        table->setItem(i, 0, new QTableWidgetItem(QString::number(m.centerPpm, 'f', 2)));
+        table->setItem(i, 1, new QTableWidgetItem(QString::fromStdString(m.patternCode)));
+        table->setItem(i, 2, new QTableWidgetItem(jStr));
+        table->setItem(i, 3, new QTableWidgetItem(QString("%1H").arg(m.numProtons)));
+        table->setItem(i, 4, new QTableWidgetItem(QString::fromStdString(m.label)));
+        if (!jList.isEmpty()) {
+            reportParts << QString("%1 (%2, J = %3 Hz, %4H)")
+                .arg(m.centerPpm, 0, 'f', 2).arg(QString::fromStdString(m.patternCode))
+                .arg(jStr).arg(m.numProtons);
+        } else {
+            reportParts << QString("%1 (%2, %3H)")
+                .arg(m.centerPpm, 0, 'f', 2).arg(QString::fromStdString(m.patternCode)).arg(m.numProtons);
+        }
+    }
+    vbox->addWidget(table);
+
+    QString jacsReport = QString("¹H NMR (400 MHz, CDCl₃) δ %1.").arg(reportParts.join(", "));
+    auto* repEdit = new QLineEdit(jacsReport, &dlg);
+    repEdit->setReadOnly(true);
+    vbox->addWidget(repEdit);
+
+    auto* btns = new QHBoxLayout();
+    auto* copyRepBtn = new QPushButton(i18n::tr(language_, "复制期刊格式 ¹H NMR 归属文本"), &dlg);
+    auto* closeBtn = new QPushButton(i18n::tr(language_, "关闭"), &dlg);
+    btns->addWidget(copyRepBtn);
+    btns->addStretch(1);
+    btns->addWidget(closeBtn);
+    vbox->addLayout(btns);
+    connect(copyRepBtn, &QPushButton::clicked, &dlg, [&]() {
+        QApplication::clipboard()->setText(jacsReport);
+        if (hintLabel_) hintLabel_->setText(i18n::tr(language_, "已复制期刊标准格式 ¹H NMR 数据文本"));
+    });
+    connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+    dlg.exec();
+    restoreCanvasKeyboardFocus();
+}
+
+} // namespace xdc

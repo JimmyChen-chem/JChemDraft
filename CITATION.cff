@@ -1,0 +1,32 @@
+cff-version: 1.2.0
+title: "JChemDraft: Native Cross-Platform C++20 and Vulkan SDF 2D Chemical Structure Editor"
+message: "If you use JChemDraft in your research, teaching, or publications, please cite this software using the metadata below."
+type: software
+authors:
+  - family-names: "Chen"
+    given-names: "Jimmy"
+    email: "jimmy@hajimmy.top"
+    website: "https://www.hajimmy.top/"
+version: "0.7.0"
+date-released: "2026-12-06"
+license: GPL-3.0-or-later
+url: "https://www.hajimmy.top/"
+keywords:
+  - cheminformatics
+  - chemical structure editor
+  - 2D molecular visualization
+  - Vulkan
+  - signed distance field
+  - CDXML
+  - open-source chemistry software
+abstract: >-
+  JChemDraft is an open-source, native cross-platform (Linux, macOS, Windows)
+  bilingual (English/Chinese) 2D chemical structure, stereochemistry, and
+  reaction mechanism editor written in C++20 with Qt 6 and an instanced Vulkan
+  Signed Distance Field (SDF) renderer (with software QPainter fallback). It
+  supports native CDXML and single-record V2000 MOL/SDF I/O, optional
+  process-isolated Open Babel (obabel CLI) integration for SMILES/InChI and
+  2D/3D coordinate layout, publication-scale SVG 1.1 and multi-page PDF export,
+  headless CLI batch rendering, native CIP (R)/(S)/(E)/(Z) perception, an
+  OPSIN-derived IUPAC nomenclature parser, 1H NMR multiplet simulation, and
+  interactive TLC plate annotation.

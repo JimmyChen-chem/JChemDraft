@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="chemical/x-cdxml">
+    <comment>CDXML chemical drawing</comment>
+    <comment xml:lang="zh_CN">CDXML 化学结构文档</comment>
+    <icon name="jchemdraft"/>
+    <sub-class-of type="application/xml"/>
+    <glob pattern="*.cdxml"/>
+    <root-XML namespaceURI="" localName="CDXML"/>
+  </mime-type>
+</mime-info>

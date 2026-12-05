@@ -1,0 +1,80 @@
+name: Build and Verify JChemDraft
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  linux-build-and-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Qt6, Vulkan, OpenBabel CLI, and build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build g++ python3 \
+            qt6-base-dev qt6-svg-dev qt6-shadertools-dev \
+            libvulkan-dev mesa-vulkan-drivers zlib1g-dev \
+            openbabel
+
+      - name: Verify Python generator scripts syntax
+        run: |
+          python3 -m py_compile tools/compile_iupac_lexicon.py tools/build_open_templates.py \
+            packaging/build_linux.py packaging/build_windows.py packaging/build_macos_native.py
+
+      - name: Configure (Release + Tests)
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DJCHEMDRAFT_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Verify zero in-process libopenbabel linkage
+        run: |
+          if ldd build/jchemdraft | grep -i openbabel; then
+            echo "ERROR: jchemdraft must not link libopenbabel directly!"
+            exit 1
+          fi
+
+      - name: Run 13-suite CTest verification (with obabel)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --test-dir build --output-on-failure -V
+
+      - name: Verify headless CLI export (without obabel) and unknown-extension rejection
+        env:
+          QT_QPA_PLATFORM: offscreen
+          JCHEMDRAFT_OBABEL_BIN: /nonexistent/obabel
+        run: |
+          build/jchemdraft docs/manual/structure.cdxml --export /tmp/ci_smoke.svg
+          test -s /tmp/ci_smoke.svg
+          if build/jchemdraft docs/manual/structure.cdxml --export /tmp/ci_bad.eps; then
+            echo "ERROR: unsupported --export extension .eps should fail!"
+            exit 1
+          fi
+
+      - name: Verify English UI translation completeness
+        env:
+          QT_QPA_PLATFORM: offscreen
+          LANG: en_US.UTF-8
+          JCHEMDRAFT_I18N_REPORT: "1"
+        run: |
+          set +e
+          out=$(timeout 6 build/jchemdraft 2>&1)
+          rc=$?
+          set -e
+          echo "$out"
+          # Exit 124 (timeout while GUI event loop stays alive) or 0 is healthy; any crash signal fails CI.
+          if [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ]; then
+            echo "ERROR: jchemdraft exited unexpectedly with code $rc"
+            exit 1
+          fi
+          echo "$out" | grep -q "untranslated strings 0"

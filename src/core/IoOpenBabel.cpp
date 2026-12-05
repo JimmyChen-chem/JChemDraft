@@ -4977,12 +4977,12 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
             if (attrs.hasAttribute("ArrowType")) supersededArrowType[attrs.value("SupersededBy").toUInt()] = attrs.value("ArrowType").toString();
             xml.skipCurrentElement();
             continue;
-        } else if (tag == "graphic" && (attrs.value("GraphicType") == "Rectangle" || attrs.value("GraphicType") == "Oval")) {
+        } else if (tag == "graphic" && (attrs.value("GraphicType") == QLatin1String("Rectangle") || attrs.value("GraphicType") == QLatin1String("Oval"))) {
             Rect2D rr{};
             if (cdxRect(attrs, "BoundingBox", rr)) {
                 FrameBox bx;
                 bx.rect = rr;
-                const bool isOval = (attrs.value("GraphicType") == "Oval");
+                const bool isOval = (attrs.value("GraphicType") == QLatin1String("Oval"));
                 if (isOval) {
                     bx.shapeKind = BoxShapeKind::Oval;
                     Vec2 c{}, maj{}, mnr{};
@@ -4993,7 +4993,7 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
                     }
                 }
                 if (ownFile) {
-                    bx.dashed = (attrs.value("RectangleType") == "Dashed");
+                    bx.dashed = (attrs.value("RectangleType") == QLatin1String("Dashed"));
                 } else {
                     // CDXML RectangleType and OvalType style tokens include Plain, RoundEdge, Shadow, Shaded, Filled, Dashed and Bold.
                     const QString rt = attrs.value(isOval ? "OvalType" : "RectangleType").toString();
@@ -5031,7 +5031,7 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
                 }
                 tmpGraph.addBox(bx);
             }
-        } else if (tag == "graphic" && attrs.value("GraphicType") == "Bracket") {
+        } else if (tag == "graphic" && attrs.value("GraphicType") == QLatin1String("Bracket")) {
             Rect2D rr{};
             Vec2 b1{}, b2{};
             if (cdxRect(attrs, "BoundingBox", rr, &b1, &b2)) {
@@ -5074,7 +5074,7 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
                 }
             }
         } else if (tag == "graphic" && !ownFile &&
-                   (attrs.value("GraphicType") == "Line" || attrs.value("GraphicType") == "Arc")) {
+                   (attrs.value("GraphicType") == QLatin1String("Line") || attrs.value("GraphicType") == QLatin1String("Arc"))) {
             // Legacy line and arc graphics encode their arrowhead position first in BoundingBox.
             // The second point is the tail for a line or the center for an arc.
             Rect2D rr{};
@@ -5082,7 +5082,7 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
             if (cdxRect(attrs, "BoundingBox", rr, &b1, &b2)) {
                 const QString at = attrs.value("ArrowType").toString();
                 ReactionArrow ar;
-                if (attrs.value("GraphicType") == "Arc") {
+                if (attrs.value("GraphicType") == QLatin1String("Arc")) {
                     const float angDeg = attrs.value("AngularSize").toFloat();
                     const float a = angDeg * kPi / 180.0f;
                     Vec2 d = b1 - b2;

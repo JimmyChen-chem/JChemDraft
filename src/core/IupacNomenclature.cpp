@@ -8,11 +8,27 @@
 #include "IoOpenBabel.hpp"
 #include "../gpu/SdfGlyphAtlas.hpp"
 
+#include <QCoreApplication>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcess>
+#include <QProcessEnvironment>
+#include <QStandardPaths>
 #include <QString>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 #include <zlib.h>
 
@@ -1331,18 +1347,8 @@ static bool instantiateParentSkeleton(const std::string& rawStem, FragBuilder& o
         }
     }
 
-    // 5. Lexicon ring stems (`benzen`, `pyridin`, `naphthalen`, `benzo[b]thiophen`, `1,4-dioxan`, `oxolan`, etc.)
-    const auto& db = lexiconDB();
-    for (const std::string& cand : {stem,
-                                    endsWith(stem, "e") ? stem.substr(0, stem.size() - 1) : (stem + "e")}) {
-        auto rit = db.rings.find(cand);
-        if (rit != db.rings.end()) {
-            outIsCyclic = true;
-            return buildFragFromSmiles(rit->second.smiles, rit->second.slashLabels, outFrag);
-        }
-    }
-
-    // 6. Acyclic alkane stems (`meth`..`triacont`)
+    // 5. Acyclic alkane stems (`meth`..`triacont`) — evaluated ahead of lexicon ring stems so
+    // `pent`/`hex` never collide with `pente`/`hexe` monosaccharide ring entries!
     for (const auto& [ak, len] : alkaneStemsTable()) {
         if (stem == ak || (len >= 4 && stem == ak + "a")) {
             outIsCyclic = false;
@@ -1355,6 +1361,17 @@ static bool instantiateParentSkeleton(const std::string& rawStem, FragBuilder& o
                 outFrag.addOrSetBond(i, i + 1, 1);
             }
             return true;
+        }
+    }
+
+    // 6. Lexicon ring stems (`benzen`, `pyridin`, `naphthalen`, `benzo[b]thiophen`, `1,4-dioxan`, `oxolan`, etc.)
+    const auto& db = lexiconDB();
+    for (const std::string& cand : {stem,
+                                    endsWith(stem, "e") ? stem.substr(0, stem.size() - 1) : (stem + "e")}) {
+        auto rit = db.rings.find(cand);
+        if (rit != db.rings.end()) {
+            outIsCyclic = true;
+            return buildFragFromSmiles(rit->second.smiles, rit->second.slashLabels, outFrag);
         }
     }
 
@@ -4233,10 +4250,143 @@ static std::string nameComponentMaster(const MolView& mv) {
 } // namespace
 
 // ============================================================================
-// 6. Public Entry Points (`IupacNomenclature`)
+// 5b. Bundled Zero-JVM OPSIN 2.9.0 Helper Subprocess (`jchemdraft-opsin`)
 // ============================================================================
+std::string IupacNomenclature::locateOpsinExecutable() {
+    const QProcessEnvironment sysEnv = QProcessEnvironment::systemEnvironment();
+    const QString disableFlag = sysEnv.value(QStringLiteral("JCHEMDRAFT_DISABLE_OPSIN_HELPER")).trimmed().toLower();
+    if (disableFlag == QStringLiteral("1") || disableFlag == QStringLiteral("true")) {
+        return {};
+    }
 
-bool IupacNomenclature::parseNameToGraph(ChemGraph& outGraph,
+    const QString envBin = sysEnv.value(QStringLiteral("JCHEMDRAFT_OPSIN_BIN")).trimmed();
+    if (!envBin.isEmpty()) {
+        const QString low = envBin.toLower();
+        if (low == QStringLiteral("none") || low == QStringLiteral("off") || low == QStringLiteral("0")) {
+            return {};
+        }
+        QFileInfo efi(envBin);
+        if (efi.exists() && efi.isFile()) {
+            return efi.absoluteFilePath().toUtf8().toStdString();
+        }
+        return {};
+    }
+
+#if defined(_WIN32)
+    const QString binName = QStringLiteral("jchemdraft-opsin.exe");
+    const QString cachePlat = QStringLiteral("windows-x86_64");
+#elif defined(__APPLE__)
+    const QString binName = QStringLiteral("jchemdraft-opsin");
+    const QString cachePlat = QStringLiteral("macos-arm64");
+#else
+    const QString binName = QStringLiteral("jchemdraft-opsin");
+    const QString cachePlat = QStringLiteral("linux-x86_64");
+#endif
+
+    const QString appDir = QCoreApplication::instance()
+        ? QCoreApplication::applicationDirPath()
+        : QDir::currentPath();
+
+    const QStringList nativeCandidates = {
+        appDir + QStringLiteral("/tools/opsin/") + binName,
+        appDir + QStringLiteral("/tools/") + binName,
+        appDir + QLatin1Char('/') + binName,
+        appDir + QStringLiteral("/../MacOS/") + binName,
+        appDir + QStringLiteral("/../Resources/tools/opsin/") + binName,
+        appDir + QStringLiteral("/../build-opsin-cache/") + cachePlat + QLatin1Char('/') + binName,
+        appDir + QStringLiteral("/../../../../build-opsin-cache/") + cachePlat + QLatin1Char('/') + binName,
+    };
+
+    for (const QString& cand : nativeCandidates) {
+        QFileInfo fi(cand);
+        if (fi.exists() && fi.isFile() && fi.isExecutable()) {
+            return fi.absoluteFilePath().toUtf8().toStdString();
+        }
+    }
+
+    const QString pathBin = QStandardPaths::findExecutable(QStringLiteral("jchemdraft-opsin"));
+    if (!pathBin.isEmpty()) {
+        return pathBin.toUtf8().toStdString();
+    }
+    return {};
+}
+
+namespace {
+
+static bool runStdinCaptureSmiles(const QString& program,
+                                  const QStringList& args,
+                                  const std::string& normalizedName,
+                                  std::string& outSmiles,
+                                  std::string* outError) {
+    QProcess proc;
+#if defined(_WIN32)
+    proc.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* cpArgs) {
+        cpArgs->flags |= CREATE_NO_WINDOW;
+    });
+#endif
+    proc.start(program, args, QIODevice::ReadWrite);
+    if (!proc.waitForStarted(3000)) {
+        if (outError) *outError = "Failed to start jchemdraft-opsin helper.";
+        return false;
+    }
+    const std::string payload = normalizedName + "\n";
+    proc.write(payload.data(), static_cast<qint64>(payload.size()));
+    proc.closeWriteChannel();
+
+    if (!proc.waitForFinished(3000)) {
+        proc.kill();
+        proc.waitForFinished(500);
+        if (outError) *outError = "jchemdraft-opsin helper timed out.";
+        return false;
+    }
+    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
+        if (outError) {
+            const QByteArray errBytes = proc.readAllStandardError().trimmed();
+            if (!errBytes.isEmpty()) {
+                *outError = std::string(errBytes.constData(), static_cast<size_t>(errBytes.size()));
+            }
+        }
+        return false;
+    }
+    const QByteArray outBytes = proc.readAllStandardOutput().trimmed();
+    if (outBytes.isEmpty()) {
+        if (outError) {
+            const QByteArray errBytes = proc.readAllStandardError().trimmed();
+            if (!errBytes.isEmpty()) {
+                *outError = std::string(errBytes.constData(), static_cast<size_t>(errBytes.size()));
+            }
+        }
+        return false;
+    }
+    QByteArray firstLine = outBytes.split('\n').front().trimmed();
+    if (firstLine.isEmpty()) return false;
+    int spaceIdx = firstLine.indexOf(' ');
+    if (spaceIdx > 0) firstLine = firstLine.left(spaceIdx);
+    outSmiles.assign(firstLine.constData(), static_cast<size_t>(firstLine.size()));
+    return !outSmiles.empty();
+}
+
+static bool tryResolveViaOpsinHelper(const std::string& rawName,
+                                     std::string& outSmiles,
+                                     std::string* outError) {
+    outSmiles.clear();
+    const std::string normalized = normalizeChemicalInput(rawName);
+    if (normalized.empty()) return false;
+
+    const std::string binPath = IupacNomenclature::locateOpsinExecutable();
+    if (!binPath.empty()) {
+        const QString qBin = QString::fromUtf8(binPath.data(), static_cast<qsizetype>(binPath.size()));
+        return runStdinCaptureSmiles(
+            qBin,
+            {QStringLiteral("-osmi"), QStringLiteral("-v")},
+            normalized,
+            outSmiles,
+            outError);
+    }
+    return false;
+}
+
+static bool parseNameToGraphFallbackOnly(ChemGraph& outGraph,
                                          const std::string& chemicalName,
                                          Vec2 targetCenterPt,
                                          float targetBondLengthPt,
@@ -4254,7 +4404,9 @@ bool IupacNomenclature::parseNameToGraph(ChemGraph& outGraph,
         std::string key = toLowerAscii(normalizeChemicalInput(chemicalName));
         auto mit = db.molecules.find(key);
         if (mit != db.molecules.end()) {
-            return IoChemBridge::importSmiles(outGraph, mit->second, targetCenterPt, targetBondLengthPt, outError);
+            if (IoChemBridge::importSmiles(outGraph, mit->second, targetCenterPt, targetBondLengthPt, nullptr)) {
+                return true;
+            }
         }
     }
 
@@ -4270,10 +4422,48 @@ bool IupacNomenclature::parseNameToGraph(ChemGraph& outGraph,
     return true;
 }
 
+} // namespace
+
+// ============================================================================
+// 6. Public Entry Points (`IupacNomenclature`)
+// ============================================================================
+
+bool IupacNomenclature::parseNameToGraph(ChemGraph& outGraph,
+                                         const std::string& chemicalName,
+                                         Vec2 targetCenterPt,
+                                         float targetBondLengthPt,
+                                         std::string* outError) {
+    // 1. Primary high-accuracy path: zero-JVM GraalVM CE OPSIN 2.9.0 native helper subprocess
+    std::string opsinSmiles;
+    std::string opsinErr;
+    if (tryResolveViaOpsinHelper(chemicalName, opsinSmiles, &opsinErr) && !opsinSmiles.empty()) {
+        std::string obErr;
+        if (IoChemBridge::importSmiles(outGraph, opsinSmiles, targetCenterPt, targetBondLengthPt, &obErr)) {
+            return true;
+        }
+    }
+
+    // 2. Built-in zero-dependency C++20 OPSIN-lexicon fallback when helper or obabel is absent,
+    //    or for informal benchtop abbreviations (`DMF`, `THF`, `DIPEA`, `Boc2O`, `DMAP`, etc.)
+    if (parseNameToGraphFallbackOnly(outGraph, chemicalName, targetCenterPt, targetBondLengthPt, outError)) {
+        return true;
+    }
+    if (outError && !opsinErr.empty()) *outError = opsinErr;
+    return false;
+}
+
 bool IupacNomenclature::resolveNameToSmiles(const std::string& chemicalName,
                                             std::string& outIsomericSmiles,
                                             std::string* outError) {
     outIsomericSmiles.clear();
+
+    // 1. Primary high-accuracy path: zero-JVM GraalVM CE OPSIN 2.9.0 native helper subprocess
+    std::string opsinErr;
+    if (tryResolveViaOpsinHelper(chemicalName, outIsomericSmiles, &opsinErr) && !outIsomericSmiles.empty()) {
+        return true;
+    }
+
+    // 2. Built-in lexicon & C++20 parser fallback (without re-spawning jchemdraft-opsin)
     const auto& db = lexiconDB();
     std::string cleaned = normalizeChemicalInput(chemicalName);
     auto mit = db.molecules.find(toLowerAscii(cleaned));
@@ -4283,7 +4473,8 @@ bool IupacNomenclature::resolveNameToSmiles(const std::string& chemicalName,
     }
 
     ChemGraph g;
-    if (!parseNameToGraph(g, chemicalName, {0.0f, 0.0f}, 14.4f, outError)) {
+    if (!parseNameToGraphFallbackOnly(g, chemicalName, {0.0f, 0.0f}, 14.4f, outError)) {
+        if (outError && !opsinErr.empty()) *outError = opsinErr;
         return false;
     }
     outIsomericSmiles = IoChemBridge::exportSmiles(g);

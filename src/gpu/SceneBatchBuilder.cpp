@@ -1463,9 +1463,16 @@ BatchBuildStats SceneBatchBuilder::buildInstances(const ChemGraph& graph,
         return (a0 && a0->newmanRingRadiusPt > 0.1f) || (a1 && a1->newmanRingRadiusPt > 0.1f);
     };
 
+    if (vis.bondIds.size() > 96) {
+        graph.ensureBondSpatialGrid();
+    }
+
     auto& pool = ParallelExecutor::instance();
-    if (!hasNewmanAtoms && !hasLayeredBonds && vis.bondIds.size() > 384) {
+    if (!hasNewmanAtoms && vis.bondIds.size() > 384) {
         stats.cpuThreadsUsed = pool.workerCount();
+        // `ParallelExecutor::parallelForRange` assigns contiguous index slices `0 .. numTasks - 1`
+        // to `threadBuckets[0 .. numTasks - 1]`, so concatenating buckets in slice order strictly
+        // preserves the back-to-front `zLayer` sort order established above!
         std::vector<std::vector<SdfInstance>> threadBuckets(pool.workerCount());
         pool.parallelForRange(vis.bondIds.size(), 384, [&](size_t bStart, size_t bEnd, size_t threadIdx) {
             auto& bucket = threadBuckets[threadIdx];

@@ -2,7 +2,7 @@
 
 # JChemDraft 用户手册
 
-Version: 0.7.0
+Version: 0.8.0
 
 By Jimmy Chen
 
@@ -33,9 +33,9 @@ JChemDraft 是一款开源免费（GNU GPL-3.0-or-later）、面向化学从业�
 
 | **平台** | **安装包** | **最低要求** |
 | --- | --- | --- |
-| Windows | `JChemDraft-0.7.0-Windows-x86_64-Setup.exe` | 64 位 Windows 10 / 11 |
-| macOS | `JChemDraft-0.7.0-macOS-arm64.dmg` | Apple Silicon（M1 及以后），macOS 14 或更高版本 |
-| Linux | `JChemDraft-0.7.0-Linux-x86_64.tar.gz` | x86_64，X11 或 Wayland，glibc 版本见包内说明 |
+| Windows | `JChemDraft-0.8.0-Windows-x86_64-Setup.exe` | 64 位 Windows 10 / 11 |
+| macOS | `JChemDraft-0.8.0-macOS-arm64.dmg` | Apple Silicon（M1 及以后），macOS 14 或更高版本 |
+| Linux | `JChemDraft-0.8.0-Linux-x86_64.tar.gz` | x86_64，X11 或 Wayland，glibc 版本见包内说明 |
 
 Linux 的最低 glibc 版本见 README.txt。注意：后续不一定支持 Windows 版本更新，仅维护 Linux 和 macOS 版本。
 
@@ -43,13 +43,13 @@ Linux 的最低 glibc 版本见 README.txt。注意：后续不一定支持 Wind
 
 ### Windows
 
-1. 双击 `JChemDraft-0.7.0-Windows-x86_64-Setup.exe`，按向导完成安装。不需要管理员权限，默认装在当前用户目录下。
+1. 双击 `JChemDraft-0.8.0-Windows-x86_64-Setup.exe`，按向导完成安装。不需要管理员权限，默认装在当前用户目录下。
 2. 安装程序会创建开始菜单项和桌面快捷方式，并把 `.cdxml` 文件关联到 JChemDraft。
 3. 卸载：在“设置 → 应用”中找到 JChemDraft 卸载，或运行安装目录下的 `Uninstall.exe`。
 
 ### macOS
 
-1. 双击 `JChemDraft-0.7.0-macOS-arm64.dmg`，把 JChemDraft 拖到旁边的“Applications”文件夹。如果之前装过旧版本，请先退出 JChemDraft，在提示时选择“替换”。
+1. 双击 `JChemDraft-0.8.0-macOS-arm64.dmg`，把 JChemDraft 拖到旁边的“Applications”文件夹。如果之前装过旧版本，请先退出 JChemDraft，在提示时选择“替换”。
 2. 第一次打开时，由于程序使用的是 ad-hoc 签名而不是 Apple 开发者签名，系统会提示“无法验证开发者”。处理方法为：
     - macOS 15 及以后：先双击一次 JChemDraft（会被拦截），然后打开“系统设置 → 隐私与安全性”，在页面下方点 **“仍要打开”**，输入密码确认。
     - macOS 14：在“应用程序”中**右键 JChemDraft → 打开**，再在弹窗中点“打开”。
@@ -59,7 +59,7 @@ Linux 的最低 glibc 版本见 README.txt。注意：后续不一定支持 Wind
 
 ### Linux
 
-1. 解压：`tar -xzf JChemDraft-0.7.0-Linux-x86_64.tar.gz`
+1. 解压：`tar -xzf JChemDraft-0.8.0-Linux-x86_64.tar.gz`
 2. **免安装运行**：进入 `JChemDraft` 文件夹，双击 `jchemdraft`（或 `JChemDraft.desktop`），或在终端运行 `./jchemdraft`。
 3. **安装到用户目录与系统菜单**（可选）：在解压后的 `JChemDraft` 文件夹中运行 `./install.sh`，会在应用菜单中添加带有小鸡图标的 JChemDraft，并自动关联 `.cdxml`、`.mol`、`.sdf` 文件。
 4. 卸载：运行 `./uninstall.sh`（见下文，同样支持自定义位置）。
@@ -68,7 +68,7 @@ p.s. 安装位置可以自己指定，按需抉择即可：
 
 ```bash
 # 解压到任意位置（把 ~/Apps 换成您想放的文件夹；文件夹不存在时先执行 mkdir -p ~/Apps）
-tar -xzf JChemDraft-0.7.0-Linux-x86_64.tar.gz -C ~/Apps
+tar -xzf JChemDraft-0.8.0-Linux-x86_64.tar.gz -C ~/Apps
 
 cd JChemDraft                      # 进入解压得到的 JChemDraft 文件夹
 
@@ -399,7 +399,7 @@ JChemDraft 的窗口由六部分组成：
 
 ### 双向 IUPAC 命名
 
-JChemDraft 内置完整的纯 C++20 双向化学命名引擎与近 8,000 条离线词库，开箱即用：
+JChemDraft 集成经开源 GraalVM Community Edition 预编译为免 Java 原生辅助进程（`jchemdraft-opsin`，Linux 与 macOS 发行包随包内置，Windows 端支持自动识别同目录 `tools/opsin/jchemdraft-opsin.exe`）的剑桥 OPSIN 2.9.0（MIT 协议）名称解析引擎，并辅以内置 C++20 双向命名引擎与近 8,000 条离线词库自动兜底，开箱即用：
 
 - **选中结构生成 IUPAC 命名（`Ctrl+N`）**：框选或双击任意有机分子后按 **`Ctrl+N`**（或点击右侧快捷面板“结构生成 IUPAC 名 (Ctrl+N)”），程序会自动感知主官能团优先级、稠环/联苯/桥环/螺环母体、最低位次集合以及 `(R)/(S)` 与 `(E)/(Z)` 绝对构型，并在该分子**正下方自动居中放置系统命名文本框**（构型符、杂原子位次 `N`、`tert-` 等自动排为规范斜体）。
 - **由英文名称生成结构**：支持系统取代命名（如 `(2R)-butan-2-ol`、`(2Z)-but-2-enoic acid`、`1,4-bis(2-chloroethyl)benzene`、`4-chloro-4'-methyl-1,1'-biphenyl`、`N,N-dimethylethanamide`）、官能团类别名（如 `ethyl ethanoate`、`phenylboronic acid`）以及常见药物、天然产物、氨基酸与实验室常见的溶剂俗名。
@@ -472,7 +472,7 @@ ChemDraw 保存的 `.cdxml` 可以直接打开，以下内容会按 ChemDraw 中
 | MDL Molfile | V2000 `.mol` 文本 |
 | XYZ | 笛卡尔坐标 |
 | CDXML 源码 | ChemDraw XML 文本 |
-| 分子式 + 精确质量 + 元素分析 | 论文实验部分常用的数据文本 |
+| 分子式、精确质量与元素分析 | 论文实验部分常用的数据文本 |
 
 ## 性能与显卡支持
 
@@ -481,7 +481,7 @@ ChemDraw 保存的 `.cdxml` 可以直接打开，以下内容会按 ChemDraw 中
 - **核显与 Apple Silicon**：使用统一内存零拷贝，CPU 写入的数据显卡直接读取。macOS 上通过 MoltenVK 把 Vulkan 转换为 Metal。
 - **多核 CPU**：大型文档的几何计算自动分配到所有 CPU 核心；在 Apple Silicon 上优先调度到性能核。
 - **画布**：如果系统没有可用的 Vulkan 显卡驱动（例如远程桌面、虚拟机），JChemDraft 会自动切换为多核软件画布，功能不受影响（绘键时的预览线、悬停方向点、套索、选框和选中框同样完整显示）。也可以用启动参数 `--software-canvas` 或环境变量 `JCHEMDRAFT_SOFTWARE_CANVAS=1` 手动强制使用软件画布，用于排查显卡驱动问题。
-- 显存上限会根据显卡自动设定（最高 1 GiB），无需手动调整。
+- 显存上限会根据显卡容量自适应设定（64 位平台至少提供 2 GiB 可用上限，同时单帧初始实例缓冲仅占 512 KiB），无需手动调整。
 
 ## 快捷键速查表
 
@@ -531,7 +531,7 @@ macOS 版的全部功能与快捷键都和上表一致，只是修饰键的略�
 
 **macOS 提示“无法打开，因为无法验证开发者”。** macOS 15 及以后：双击一次后到“系统设置 → 隐私与安全性”点“仍要打开”；macOS 14：右键 JChemDraft 选择“打开”。也可执行 `xattr -dr com.apple.quarantine /Applications/JChemDraft.app`。
 
-**macOS 上画布不显示画线预览、选框，或程序卡住不响应。** 0.4.0 起的 Dev 中的 macOS 安装包已修复此问题，请用最新的 `JChemDraft-0.7.0-macOS-arm64.dmg` 覆盖安装。若仍有异常，可在终端运行 `/Applications/JChemDraft.app/Contents/MacOS/JChemDraft --probe-gpu` 查看显卡识别情况，或用 `open -a JChemDraft --args --software-canvas` 以软件画布启动，并把结果反馈给我们。
+**macOS 上画布不显示画线预览、选框，或程序卡住不响应。** 0.4.0 起的 Dev 中的 macOS 安装包已修复此问题，请用最新的 `JChemDraft-0.8.0-macOS-arm64.dmg` 覆盖安装。若仍有异常，可在终端运行 `/Applications/JChemDraft.app/Contents/MacOS/JChemDraft --probe-gpu` 查看显卡识别情况，或用 `open -a JChemDraft --args --software-canvas` 以软件画布启动，并把结果反馈给我们。
 
 **Mac 上按 `⌘H` 程序窗口不见了。** 这是旧版本的问题（`⌘H` 被系统当作“隐藏程序”）。新版本中画布获得焦点时 `⌘H` 即虚楔键；点程序坞中的 JChemDraft 图标即可让隐藏的窗口重新出现。
 
@@ -554,7 +554,7 @@ macOS 版的全部功能与快捷键都和上表一致，只是修饰键的略�
 | `shaders/` | Vulkan 顶点与片段着色器源码（构建时由 `qsb` 自动编译嵌入） |
 | `resources/` | 应用图标、内嵌全字库字体、25 类分子模板库、14 套期刊预设与离线 IUPAC 词库 |
 | `packaging/` | Linux / Windows / macOS 自动化打包脚本与安装器模板（`build_macos_native.py` 为 macOS 原生构建与 dmg 打包） |
-| `tools/` | 开源 IUPAC 词库编译工具（`compile_iupac_lexicon.py`）与模板/样式生成器（`build_open_templates.py`）；`tools/macos/` 为 macOS 原生构建与诊断脚本 |
+| `tools/` | 免 Java 原生 OPSIN 构建脚本（`build_opsin_native.py`）、内置兜底 IUPAC 词库编译工具（`compile_iupac_lexicon.py`）与模板/样式生成器（`build_open_templates.py`）；`tools/macos/` 为 macOS 原生构建与诊断脚本 |
 | `docs/manual/` | 中英文手册的 TeX 正本、`tex2md.py` 转换脚本及生成的 Markdown 和 PDF 文件 |
 
 ### 编译环境与依赖项
@@ -640,7 +640,7 @@ cp build/jchemdraft ~/Apps/JChemDraft-dev/
 
 > 想得到带图标和菜单项，且能与 `.cdxml` 文件关联的完整安装，请使用下面的 `packaging/build_linux.py` 生成发行包，再按前文“Linux 安装”一节用 `./install.sh --prefix <目录>` 装到您指定的位置。
 
-以下命令均在仓库根目录下执行。更新手册时，在 TeXstudio 中同步编辑中文和英文 TeX 正本。文件名包含语言和项目版本，例如 `JChemDraft_CN_Manual_0.7.0.tex`。新版本请同步更新两份正本的文件名和封面版本号，使其与 `CMakeLists.txt` 一致。Markdown 与 PDF 沿用各自正本的文件名。
+以下命令均在仓库根目录下执行。更新手册时，在 TeXstudio 中同步编辑中文和英文 TeX 正本。文件名包含语言和项目版本，例如 `JChemDraft_CN_Manual_0.8.0.tex`。新版本请同步更新两份正本的文件名和封面版本号，使其与 `CMakeLists.txt` 一致。Markdown 与 PDF 沿用各自正本的文件名。
 
 | **相对命令** | **作用** |
 | --- | --- |

@@ -40,7 +40,11 @@ public:
     QVulkanWindowRenderer* createRenderer() override;
 
     void setFrameBuildCallback(FrameBuildCallback cb) { frameBuildCb_ = std::move(cb); }
-    void setVramBudgetCapBytes(uint64_t capBytes) { vramBudgetCapBytes_ = capBytes; requestUpdate(); }
+    void setVramBudgetCapBytes(uint64_t capBytes) {
+        vramBudgetCapBytes_ = capBytes;
+        hasExplicitVramCap_ = true;
+        requestUpdate();
+    }
     uint64_t vramBudgetCapBytes() const { return vramBudgetCapBytes_; }
 
     const GpuTelemetry& telemetry() const { return telemetry_; }
@@ -72,7 +76,10 @@ private:
     friend class VulkanChemRenderer;
 
     GpuPowerPreference powerPref_ = GpuPowerPreference::AutoAdaptive;
-    uint64_t vramBudgetCapBytes_ = 64ULL * 1024ULL * 1024ULL; // 64 MiB default hard cap (auto-scales to GPU)
+    uint64_t vramBudgetCapBytes_ = (sizeof(void*) == 4)
+        ? (256ULL * 1024ULL * 1024ULL)
+        : (2048ULL * 1024ULL * 1024ULL); // >= 2 GiB adaptive 64-bit ceiling (512 KiB initial per-frame allocation)
+    bool hasExplicitVramCap_ = false;
     SdfGlyphAtlas glyphAtlas_;
     bool atlasUploadDirty_ = true;
     FrameBuildCallback frameBuildCb_;

@@ -25,7 +25,11 @@ public:
                                  float targetBondLengthPt = 14.4f,
                                  std::string* outError = nullptr);
 
-    // Resolves an English IUPAC / trivial chemical name into an isomeric SMILES string (100% native C++20, zero JVM).
+    // Locates the optional standalone zero-JVM `jchemdraft-opsin` helper executable (`OPSIN 2.9.0` MIT,
+    // compiled AOT via GraalVM CE), returning an empty string when absent so callers fall back cleanly.
+    static std::string locateOpsinExecutable();
+
+    // Resolves an English IUPAC or trivial chemical name into an isomeric SMILES string (zero JVM).
     static bool resolveNameToSmiles(const std::string& chemicalName,
                                     std::string& outIsomericSmiles,
                                     std::string* outError = nullptr);

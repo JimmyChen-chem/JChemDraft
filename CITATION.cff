@@ -9,8 +9,8 @@ authors:
     orcid: "https://orcid.org/0009-0002-7988-7523"
     email: "jimmy@hajimmy.top"
     website: "https://www.hajimmy.top/jchemdraft"
-version: "0.7.0"
-doi: "10.5281/zenodo.24877398"
+version: "0.8.0"
+doi: "10.5281/zenodo.24877397"
 identifiers:
   - type: doi
     value: "10.5281/zenodo.24877397"
@@ -29,15 +29,18 @@ keywords:
   - Vulkan
   - signed distance field
   - CDXML
+  - OPSIN
   - open-source chemistry software
 abstract: >-
-  JChemDraft is an open-source, native cross-platform (Linux, macOS, Windows)
+  JChemDraft is an open-source, native cross-platform (Linux, MacOS, Windows)
   bilingual (English/Chinese) 2D chemical structure, stereochemistry, and
-  reaction mechanism editor written in C++20 with Qt 6 and an instanced Vulkan
-  Signed Distance Field (SDF) renderer (with software QPainter fallback). It
-  supports native CDXML and single-record V2000 MOL/SDF I/O, optional
-  process-isolated Open Babel (obabel CLI) integration for SMILES/InChI and
-  2D/3D coordinate layout, publication-scale SVG 1.1 and multi-page PDF export,
-  headless CLI batch rendering, native CIP (R)/(S)/(E)/(Z) perception, an
-  OPSIN-derived IUPAC nomenclature parser, 1H NMR multiplet simulation, and
-  interactive TLC plate annotation.
+  reaction mechanism editor written in C++20 with Qt 6, multi-core parallel
+  scene batching, and a single-draw-call instanced Vulkan Signed Distance Field
+  (SDF) renderer (with software QPainter fallback). It supports high-fidelity
+  bidirectional CDXML and single-record V2000 MOL/SDF I/O, zero-JVM native
+  IUPAC name-to-structure parsing via an ahead-of-time GraalVM Community Edition
+  build of MIT-licensed OPSIN 2.9.0, optional process-isolated Open Babel
+  (obabel CLI) integration for SMILES/InChI and 2D/3D coordinate layout,
+  publication-scale SVG 1.1 and multi-page PDF export, headless CLI batch
+  rendering, native CIP (R)/(S)/(E)/(Z) perception, 1H NMR multiplet simulation,
+  and interactive TLC plate annotation.

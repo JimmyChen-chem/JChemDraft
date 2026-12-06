@@ -211,7 +211,9 @@ struct GpuTelemetry {
     std::string activeBackendName = "Initializing";
     std::string adapterName = "Unknown";
     GpuMemoryStrategy memoryStrategy = GpuMemoryStrategy::UnifiedZeroCopy;
-    uint64_t vramBudgetCapBytes = 64ULL * 1024ULL * 1024ULL; // Strict 64 MiB default cap!
+    uint64_t vramBudgetCapBytes = (sizeof(void*) == 4)
+        ? (256ULL * 1024ULL * 1024ULL)
+        : (2048ULL * 1024ULL * 1024ULL); // >= 2 GiB adaptive 64-bit ceiling (512 KiB initial per-frame allocation)
     uint64_t allocatedVramBytes = 0;
     uint32_t visibleInstances = 0;
     uint32_t culledInstances = 0;

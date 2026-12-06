@@ -27,7 +27,7 @@ jobs:
 
       - name: Verify Python generator scripts syntax
         run: |
-          python3 -m py_compile tools/compile_iupac_lexicon.py tools/build_open_templates.py \
+          python3 -m py_compile tools/compile_iupac_lexicon.py tools/build_open_templates.py tools/build_opsin_native.py \
             packaging/build_linux.py packaging/build_windows.py packaging/build_macos_native.py
 
       - name: Configure (Release + Tests)

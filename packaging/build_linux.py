@@ -187,6 +187,23 @@ def stage(version):
                 ob_bundled[name] = dst
                 ob_q.append(dst)
 
+    # Bundle standalone zero-JVM OPSIN 2.9.0 helper (`jchemdraft-opsin`, MIT with GraalVM CE GPL-2.0-with-Classpath-exception)
+    opsin_src = os.path.join(PROJECT, "build-opsin-cache", "linux-x86_64", "jchemdraft-opsin")
+    if not os.path.isfile(opsin_src):
+        run([sys.executable, os.path.join(PROJECT, "tools", "build_opsin_native.py"), "--out", opsin_src])
+    opsin_dir = os.path.join(APPDIR, "tools", "opsin")
+    os.makedirs(opsin_dir, exist_ok=True)
+    opsin_exe = os.path.join(opsin_dir, "jchemdraft-opsin")
+    shutil.copy2(opsin_src, opsin_exe)
+    os.chmod(opsin_exe, 0o755)
+    for name, _ in ldd(opsin_exe):
+        if not is_system_lib(name):
+            sys.exit(f"jchemdraft-opsin links non-system library: {name}")
+    op_smoke = subprocess.run([opsin_exe, "-osmi"], input="(2R)-butan-2-ol\n",
+                              env={"PATH": "/usr/bin:/bin"}, text=True, capture_output=True, check=True)
+    if "O" not in op_smoke.stdout:
+        sys.exit(f"Bundled jchemdraft-opsin smoke test failed: {op_smoke.stdout!r}")
+
     for lic in ("LICENSE", "THIRD_PARTY_LICENSES.md", "SOURCE-AVAILABILITY.md"):
         src_lic = os.path.join(PROJECT, lic)
         if os.path.isfile(src_lic):
@@ -207,7 +224,7 @@ def stage(version):
         shutil.copy2(os.path.join(LINUX_PKG, fn), APPDIR)
         os.chmod(os.path.join(APPDIR, fn), 0o755)
 
-    glibc = glibc_requirement([exe] + list(bundled.values()))
+    glibc = glibc_requirement([exe, opsin_exe] + list(bundled.values()))
     readme = open(os.path.join(LINUX_PKG, "README.txt")).read().replace("@VERSION@", version)
     readme = re.sub(r"glibc >= [0-9.]+", f"glibc >= {glibc}", readme)
     open(os.path.join(APPDIR, "README.txt"), "w").write(readme)

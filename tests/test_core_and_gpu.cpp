@@ -3,12 +3,14 @@
 
 #include "core/ChemGraph.hpp"
 #include "core/IoOpenBabel.hpp"
+#include "core/IupacNomenclature.hpp"
 #include "core/PageGrid.hpp"
 #include "core/ParallelExecutor.hpp"
 #include "core/SpatialIndex.hpp"
 #include "core/StyleSheet.hpp"
 #include "gpu/SceneBatchBuilder.hpp"
 #include "gpu/SdfGlyphAtlas.hpp"
+#include "gpu/VulkanChemWindow.hpp"
 #include "gpu/VulkanDeviceSelector.hpp"
 #include "ui/ChemCanvasController.hpp"
 
@@ -16,6 +18,7 @@
 #include <QClipboard>
 #include <QFileInfo>
 #include <QMimeData>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <chrono>
@@ -2205,8 +2208,317 @@ int main(int argc, char* argv[]) {
                       << "ColoredMolecularArea, shaded pen shapes & ring shadow, hidden atom-number tags) verified!\n";
         }
 
+        // 0.8.0 verification: >= 2 GiB VRAM ceiling, SpatialIndex crossing + ParallelExecutor layered batching,
+        // V2000 CrossedDouble / explicit-H wedge, CDXML Nickname expansion + <tlcplate>, and zero-JVM OPSIN 2.9.0!
+        {
+            GpuTelemetry defaultTel;
+            if constexpr (sizeof(void*) >= 8) {
+                XDC_CHECK(defaultTel.vramBudgetCapBytes >= 2048ULL * 1024ULL * 1024ULL);
+            }
+
+            // Layered bond scene (> 384 bonds with non-zero zLayer) exercises SpatialIndex crossing + multi-core ParallelExecutor
+            ChemGraph bigLayered;
+            for (int k = 0; k < 210; ++k) {
+                float ox = float(k % 15) * 40.0f;
+                float oy = float(k / 15) * 40.0f;
+                uint32_t a0 = bigLayered.addAtom({ox, oy + 10.0f}, 6);
+                uint32_t a1 = bigLayered.addAtom({ox + 20.0f, oy + 10.0f}, 6);
+                uint32_t a2 = bigLayered.addAtom({ox + 10.0f, oy}, 6);
+                uint32_t a3 = bigLayered.addAtom({ox + 10.0f, oy + 20.0f}, 6);
+                uint32_t bBack = bigLayered.addBond(a0, a1, BondOrder::Single);
+                uint32_t bFront = bigLayered.addBond(a2, a3, BondOrder::Single);
+                if (Bond* mf = bigLayered.findBondMutable(bFront)) mf->zLayer = 1;
+                auto segs = bigLayered.computeBondVisibleSegmentsWithCrossingGaps(bBack, {ox, oy + 10.0f}, {ox + 20.0f, oy + 10.0f}, 2.5f);
+                XDC_CHECK(segs.size() == 2);
+            }
+            SpatialIndex spBig;
+            spBig.syncWithGraph(bigLayered);
+            SdfGlyphAtlas bigAtlas;
+            CanvasOverlayState ovBig;
+            std::vector<SdfInstance> bigInst;
+            BatchBuildStats bStats = SceneBatchBuilder::buildInstances(
+                bigLayered, spBig, StyleSheet{}, PageGrid{}, bigAtlas,
+                {-50.0f, -50.0f, 900.0f, 900.0f}, ovBig, 2048ULL * 1024 * 1024, bigInst);
+            XDC_CHECK(!bigInst.empty());
+            if (ParallelExecutor::instance().workerCount() > 1) {
+                XDC_CHECK(bStats.cpuThreadsUsed == ParallelExecutor::instance().workerCount());
+            }
+
+            // CrossedDouble & adjacent wavy E/Z suppression + V2000 code 3 round-trip
+            {
+                ChemGraph gCross;
+                uint32_t c1 = gCross.addAtom({0.0f, 0.0f}, 6);
+                uint32_t c2 = gCross.addAtom({14.4f, 0.0f}, 6);
+                uint32_t m1 = gCross.addAtom({-7.2f, 12.47f}, 6);
+                uint32_t m2 = gCross.addAtom({21.6f, -12.47f}, 6);
+                uint32_t bd = gCross.addBond(c1, c2, BondOrder::Double, BondStereo::CrossedDouble);
+                gCross.addBond(c1, m1, BondOrder::Single);
+                gCross.addBond(c2, m2, BondOrder::Single);
+                XDC_CHECK(IoChemBridge::perceiveBondCIP(gCross, bd).empty());
+
+                QTemporaryDir molDir;
+                XDC_CHECK(molDir.isValid());
+                std::string molPath = molDir.filePath("crossed.mol").toStdString();
+                XDC_CHECK(IoChemBridge::saveMolfile(gCross, molPath, 14.4f));
+                ChemGraph gCrossReload;
+                XDC_CHECK(IoChemBridge::loadMolfile(gCrossReload, molPath, {0.0f, 0.0f}, 14.4f));
+                bool sawCrossed = false;
+                for (const auto& rb : gCrossReload.bonds()) {
+                    if (rb.order == BondOrder::Double && rb.stereo == BondStereo::CrossedDouble) sawCrossed = true;
+                }
+                XDC_CHECK(sawCrossed);
+            }
+
+            // C++20 fallback acyclic alkane stem check (`hexan-2-one`, `pentanal`) + zero-JVM OPSIN helper check
+            {
+                qputenv("JCHEMDRAFT_DISABLE_OPSIN_HELPER", "1");
+                ChemGraph gHex, gPent;
+                XDC_CHECK(IupacNomenclature::parseNameToGraph(gHex, "hexan-2-one", {0.0f, 0.0f}, 14.4f));
+                XDC_CHECK(IupacNomenclature::parseNameToGraph(gPent, "pentanal", {0.0f, 0.0f}, 14.4f));
+                XDC_CHECK(gHex.atoms().size() == 7);  // 6 C + 1 O (acyclic, not pyranose ring!)
+                XDC_CHECK(gPent.atoms().size() == 6); // 5 C + 1 O
+                qunsetenv("JCHEMDRAFT_DISABLE_OPSIN_HELPER");
+
+                const QString opsinBin = qEnvironmentVariable("JCHEMDRAFT_OPSIN_BIN");
+                if (!opsinBin.isEmpty() && QFileInfo::exists(opsinBin)) {
+                    std::string smi;
+                    XDC_CHECK(IupacNomenclature::resolveNameToSmiles(
+                        "(1S,3R,4R,5R)-3-(((E)-3-(3,4-dihydroxyphenyl)acryloyl)oxy)-1,4,5-trihydroxycyclohexane-1-carboxylic acid",
+                        smi));
+                    XDC_CHECK(smi.find("@") != std::string::npos);
+                }
+            }
+
+            std::cout << "  PASS: 0.8.0 >= 2 GiB VRAM cap, SpatialIndex crossing + multi-core layered batching, "
+                      << "CrossedDouble V2000 code 3, acyclic stem priority & zero-JVM OPSIN 2.9.0 verified!\n";
+        }
+
         std::cout << "  PASS: All 5 drawing tool palettes (24 bonds, 14 symbols/counters, 34 shaded orbitals, 12 arrows/pushers, 20 arcs/shapes), "
                   << "double-click hold-drag, rotatable captions, partial/global CleanUp, 3D perspective, Front/Back, ∠ABC, alignment, balancer, peptide & 1H NMR verified!\n";
+    }
+
+    // ------------------------------------------------------------------------
+    // v0.8.0 Verification: >= 2 GiB GPU Ceiling, Spatial-Grid Bond Crossings,
+    // Multi-Core Layered Batching, Stereo/CDXML Completeness & Zero-JVM OPSIN!
+    // ------------------------------------------------------------------------
+    std::cout << "=== [v0.8.0] Testing >= 2 GiB VRAM Ceiling, Multi-Core zLayer Batching, Stereo/CDXML & OPSIN ===\n";
+    {
+        // 1. Compact 64-byte SdfInstance + >= 2 GiB 64-bit VRAM ceiling + explicit override
+        static_assert(sizeof(SdfInstance) == 64, "SdfInstance must remain 64 bytes");
+        VulkanChemWindow vkWin(nullptr);
+        if constexpr (sizeof(void*) >= 8) {
+            XDC_CHECK(vkWin.vramBudgetCapBytes() >= 2048ULL * 1024ULL * 1024ULL);
+            XDC_CHECK(GpuTelemetry{}.vramBudgetCapBytes >= 2048ULL * 1024ULL * 1024ULL);
+        }
+        vkWin.setVramBudgetCapBytes(4096ULL * 1024ULL * 1024ULL);
+        XDC_CHECK(vkWin.vramBudgetCapBytes() == 4096ULL * 1024ULL * 1024ULL);
+
+        // 2. Spatial-grid bond crossing (> 96 bonds) + ParallelExecutor multi-core zLayer preservation (> 384 bonds)
+        ChemGraph bigG;
+        StyleSheet acs08 = StyleSheet::fromPreset(JournalPreset::ACS_1996);
+        PageGrid pg08;
+        // Crossing pair at (50, 50) with back bond zLayer = -1 (red) and front bond zLayer = +1 (blue)
+        uint32_t bkA = bigG.addAtom({20.0f, 50.0f}, 6), bkB = bigG.addAtom({80.0f, 50.0f}, 6);
+        uint32_t frA = bigG.addAtom({50.0f, 20.0f}, 6), frB = bigG.addAtom({50.0f, 80.0f}, 6);
+        uint32_t bkBid = bigG.addBond(bkA, bkB, BondOrder::Single);
+        uint32_t frBid = bigG.addBond(frA, frB, BondOrder::Single, BondStereo::Bold);
+        bigG.findBondMutable(bkBid)->customColor = ColorRGBA::fromHex(0xDC2626);
+        bigG.findBondMutable(frBid)->customColor = ColorRGBA::fromHex(0x2563EB);
+        bigG.sendBondsToBack({bkBid});
+        bigG.bringBondsToFront({frBid});
+
+        // Add 90 benzene rings (540 additional bonds -> 542 total > 384 parallel threshold and > 96 spatial-grid threshold)
+        for (int r = 0; r < 9; ++r) {
+            for (int c = 0; c < 10; ++c) {
+                bigG.addStandaloneRing({140.0f + c * 48.0f, 60.0f + r * 48.0f}, 6, true, 14.4f);
+            }
+        }
+        XDC_CHECK(bigG.bonds().size() > 500);
+        auto gapLarge = bigG.computeBondVisibleSegmentsWithCrossingGaps(bkBid, {20.0f, 50.0f}, {80.0f, 50.0f}, 3.1f);
+        XDC_CHECK(gapLarge.size() == 2);
+
+        SdfGlyphAtlas bigAtlas;
+        bigAtlas.beginFrame();
+        SpatialIndex bigSp;
+        bigSp.syncWithGraph(bigG);
+        std::vector<SdfInstance> bigInst;
+        BatchBuildStats bStats = SceneBatchBuilder::buildInstances(
+            bigG, bigSp, acs08, pg08, bigAtlas, {0.0f, 0.0f, 800.0f, 600.0f}, {},
+            2048ULL * 1024ULL * 1024ULL, bigInst);
+        if (ParallelExecutor::instance().workerCount() > 1) {
+            XDC_CHECK(bStats.cpuThreadsUsed >= 2);
+        }
+        int lastRedIdx = -1, firstBlueIdx = -1;
+        for (size_t idx = 0; idx < bigInst.size(); ++idx) {
+            const auto& ins = bigInst[idx];
+            if (ins.r > 0.80f && ins.b < 0.25f) lastRedIdx = int(idx);
+            if (ins.b > 0.85f && ins.r < 0.25f && firstBlueIdx < 0) firstBlueIdx = int(idx);
+        }
+        XDC_CHECK(lastRedIdx >= 0 && firstBlueIdx > lastRedIdx); // Strict back-to-front zLayer ordering preserved!
+
+        // 3. M07 (terminal explicit-H stereowedge in V2000 MOL), M13 (adjacent Wavy), M14 (CrossedDouble)
+        {
+            QTemporaryDir molTmp;
+            XDC_CHECK(molTmp.isValid());
+            ChemGraph m07;
+            auto ring6 = m07.addStandaloneRing({200.0f, 200.0f}, 6, false, 14.4f);
+            uint32_t cl = m07.sproutBond(ring6[0], BondOrder::Single, 14.4f);
+            m07.findAtomMutable(cl)->atomicNumber = 17;
+            uint32_t hStereo = m07.addAtom(m07.findAtom(ring6[1])->pos + Vec2{0.0f, -14.4f}, 1);
+            m07.addBond(ring6[1], hStereo, BondOrder::Single, BondStereo::SolidWedge);
+            uint32_t me = m07.addAtom(m07.findAtom(ring6[1])->pos + Vec2{12.47f, 7.2f}, 6);
+            m07.addBond(ring6[1], me, BondOrder::Single);
+            // Also attach a plain non-stereo explicit H on ring6[3] to verify plain H is still stripped!
+            uint32_t hPlain = m07.addAtom(m07.findAtom(ring6[3])->pos + Vec2{0.0f, 14.4f}, 1);
+            m07.addBond(ring6[3], hPlain, BondOrder::Single, BondStereo::Plain);
+
+            const std::string refM07Cip = IoChemBridge::perceiveAtomCIP(m07, ring6[1]);
+            XDC_CHECK(refM07Cip == "(R)" || refM07Cip == "(S)");
+            const std::string m07Path = molTmp.filePath("m07.mol").toStdString();
+            XDC_CHECK(IoChemBridge::saveMolfile(m07, m07Path, 14.4f));
+            ChemGraph m07Reload;
+            XDC_CHECK(IoChemBridge::loadMolfile(m07Reload, m07Path, {200.0f, 200.0f}, 14.4f));
+            XDC_CHECK(m07Reload.atoms().size() == 9 && m07Reload.bonds().size() == 9);
+            int stereoFound = 0;
+            for (const auto& a : m07Reload.atoms()) {
+                if (IoChemBridge::perceiveAtomCIP(m07Reload, a.id) == refM07Cip) ++stereoFound;
+            }
+            XDC_CHECK(stereoFound == 1);
+
+            // M13: Wavy single substituent adjacent to alkene -> perceiveBondCIP MUST return ""!
+            ChemGraph m13;
+            uint32_t u1 = m13.addAtom({200.0f, 200.0f}, 6), u2 = m13.addAtom({214.4f, 200.0f}, 6);
+            uint32_t dbl13 = m13.addBond(u1, u2, BondOrder::Double);
+            m13.addBond(u1, m13.addAtom({192.8f, 187.5f}, 6), BondOrder::Single);
+            m13.addBond(u2, m13.addAtom({221.6f, 187.5f}, 6), BondOrder::Single, BondStereo::Wavy);
+            XDC_CHECK(IoChemBridge::perceiveBondCIP(m13, dbl13).empty());
+
+            // M14: CrossedDouble E/Z-mixture alkene -> perceiveBondCIP == "", V2000 stereo 3, foreign CDXML Crossing!
+            ChemGraph m14;
+            uint32_t v1 = m14.addAtom({200.0f, 200.0f}, 6), v2 = m14.addAtom({214.4f, 200.0f}, 6);
+            uint32_t dbl14 = m14.addBond(v1, v2, BondOrder::Double, BondStereo::CrossedDouble);
+            m14.addBond(v1, m14.addAtom({192.8f, 187.5f}, 6), BondOrder::Single);
+            m14.addBond(v2, m14.addAtom({221.6f, 212.5f}, 6), BondOrder::Single);
+            XDC_CHECK(IoChemBridge::perceiveBondCIP(m14, dbl14).empty());
+
+            const std::string m14MolPath = molTmp.filePath("m14.mol").toStdString();
+            XDC_CHECK(IoChemBridge::saveMolfile(m14, m14MolPath, 14.4f));
+            QFile m14File(QString::fromStdString(m14MolPath));
+            XDC_CHECK(m14File.open(QIODevice::ReadOnly));
+            QByteArray m14Bytes = m14File.readAll();
+            XDC_CHECK(m14Bytes.contains("  2  3  0  0  0"));
+            ChemGraph m14MolReload;
+            XDC_CHECK(IoChemBridge::loadMolfile(m14MolReload, m14MolPath, {200.0f, 200.0f}, 14.4f));
+            int crossedCount = 0;
+            for (const auto& b : m14MolReload.bonds()) {
+                if (b.order == BondOrder::Double) {
+                    XDC_CHECK(b.stereo == BondStereo::CrossedDouble);
+                    XDC_CHECK(IoChemBridge::perceiveBondCIP(m14MolReload, b.id).empty());
+                    ++crossedCount;
+                }
+            }
+            XDC_CHECK(crossedCount == 1);
+
+            QString m14Cdxml = QString::fromStdString(IoChemBridge::writeCdxmlString(m14, acs08, pg08));
+            XDC_CHECK(m14Cdxml.contains("DoubleBondPosition=\"Crossing\""));
+            m14Cdxml.replace(QRegularExpression("Creator=\"[^\"]*\""), "Creator=\"ChemDraw 22.0\"");
+            m14Cdxml.replace(QRegularExpression("\\s+Xdc[A-Za-z0-9_]*=\"[^\"]*\""), "");
+            ChemGraph m14Foreign;
+            XDC_CHECK(IoChemBridge::readCdxmlString(m14Cdxml.toStdString(), m14Foreign));
+            for (const auto& b : m14Foreign.bonds()) {
+                if (b.order == BondOrder::Double) {
+                    XDC_CHECK(b.stereo == BondStereo::CrossedDouble);
+                    XDC_CHECK(IoChemBridge::perceiveBondCIP(m14Foreign, b.id).empty());
+                }
+            }
+        }
+
+        // 4. Nickname child <fragment>, <t>, and <tlcplate> survival across both self and stripped foreign CDXML
+        {
+            ChemGraph scheme;
+            auto pip = scheme.addStandaloneRing({200.0f, 200.0f}, 6, false, 14.4f);
+            scheme.findAtomMutable(pip[0])->atomicNumber = 7;
+            uint32_t boc = scheme.sproutBond(pip[0], BondOrder::Single, 14.4f);
+            scheme.findAtomMutable(boc)->customLabel = "Boc";
+
+            TextCaption cap{};
+            cap.pos = {260.0f, 195.0f};
+            cap.text = "Pd(OAc)2, K2CO3, 80 °C";
+            scheme.addCaption(cap);
+
+            TlcPlateAnnotation tlc{};
+            tlc.rect = {340.0f, 140.0f, 410.0f, 240.0f};
+            tlc.numLanes = 2;
+            tlc.baselineRatio = 0.86f;
+            tlc.solventFrontRatio = 0.12f;
+            tlc.spots = {
+                {0, 0.25f, 3.2f, 0.0f, false, true, ColorRGBA::fromHex(0x1E3A8A), 1, 2},
+                {1, 0.68f, 3.2f, 0.1f, true,  true, ColorRGBA::fromHex(0xDC2626), 2, 2}
+            };
+            scheme.addTlcPlate(tlc);
+
+            std::string rawXml = IoChemBridge::writeCdxmlString(scheme, acs08, pg08);
+            XDC_CHECK(rawXml.find("NodeType=\"ExternalConnectionPoint\"") != std::string::npos);
+            XDC_CHECK(rawXml.find("ConnectionOrder=") != std::string::npos);
+            XDC_CHECK(rawXml.find("<tlcplate") != std::string::npos);
+
+            ChemGraph selfReload;
+            XDC_CHECK(IoChemBridge::readCdxmlString(rawXml, selfReload));
+            XDC_CHECK(selfReload.atoms().size() == 7 && selfReload.bonds().size() == 7);
+            XDC_CHECK(selfReload.captions().size() == 1 && selfReload.tlcPlates().size() == 1);
+            XDC_CHECK(selfReload.tlcPlates()[0].spots.size() == 2);
+
+            QString stripped = QString::fromStdString(rawXml);
+            stripped.replace(QRegularExpression("Creator=\"[^\"]*\""), "Creator=\"ChemDraw 22.0\"");
+            stripped.replace(QRegularExpression("<xdc_[A-Za-z0-9_]+[^>]*/>"), "");
+            stripped.replace(QRegularExpression("<xdc_[A-Za-z0-9_]+[^>]*>[\\s\\S]*?</xdc_[A-Za-z0-9_]+>"), "");
+            stripped.replace(QRegularExpression("\\s+Xdc[A-Za-z0-9_]*=\"[^\"]*\""), "");
+
+            ChemGraph foreignReload;
+            XDC_CHECK(IoChemBridge::readCdxmlString(stripped.toStdString(), foreignReload));
+            XDC_CHECK(foreignReload.atoms().size() == 7 && foreignReload.bonds().size() == 7);
+            XDC_CHECK(foreignReload.captions().size() == 1);
+            XDC_CHECK(foreignReload.tlcPlates().size() == 1 && foreignReload.tlcPlates()[0].numLanes == 2);
+            XDC_CHECK(foreignReload.tlcPlates()[0].spots.size() == 2);
+            XDC_CHECK(std::abs(foreignReload.tlcPlates()[0].spots[1].rf - 0.68f) < 1e-4f);
+        }
+
+        // 5. IUPAC Name-to-Structure: edge cases, C++20 fallback `pent`/`hex` stem fix, and zero-JVM OPSIN helper
+        {
+            std::string smiOut, errOut;
+            XDC_CHECK(!IupacNomenclature::resolveNameToSmiles("", smiOut, &errOut));
+            XDC_CHECK(!IupacNomenclature::resolveNameToSmiles("   ", smiOut, &errOut));
+            XDC_CHECK(!IupacNomenclature::resolveNameToSmiles("not-a-valid-chemical-name-xyz999", smiOut, &errOut));
+
+            // Force pure C++20 fallback mode to verify `hexan-2-one` and `pentanal` never collide with monosaccharides!
+            qputenv("JCHEMDRAFT_DISABLE_OPSIN_HELPER", "1");
+            XDC_CHECK(IupacNomenclature::locateOpsinExecutable().empty());
+            ChemGraph gHex, gPent;
+            XDC_CHECK(IupacNomenclature::parseNameToGraph(gHex, "hexan-2-one", {100.0f, 100.0f}, 14.4f));
+            XDC_CHECK(gHex.atoms().size() == 7 && gHex.bonds().size() == 6); // Acyclic C6H12O: 7 heavy atoms, 6 bonds (0 rings!)
+            XDC_CHECK(gHex.computeFormulaAndWeight().hillFormula == "C6H12O");
+
+            XDC_CHECK(IupacNomenclature::parseNameToGraph(gPent, "pentanal", {100.0f, 100.0f}, 14.4f));
+            XDC_CHECK(gPent.atoms().size() == 6 && gPent.bonds().size() == 5); // Acyclic C5H10O: 6 heavy atoms, 5 bonds (0 rings!)
+            XDC_CHECK(gPent.computeFormulaAndWeight().hillFormula == "C5H10O");
+            qunsetenv("JCHEMDRAFT_DISABLE_OPSIN_HELPER");
+
+            // When native jchemdraft-opsin is available, verify complex systematic + rich-markup IUPAC resolution AND reagent fallback!
+            if (!IupacNomenclature::locateOpsinExecutable().empty()) {
+                std::string spiroSmi, bicycloSmi, markupSmi;
+                XDC_CHECK(IupacNomenclature::resolveNameToSmiles("spiro[4.5]decan-2-one", spiroSmi));
+                XDC_CHECK(!spiroSmi.empty());
+                XDC_CHECK(IupacNomenclature::resolveNameToSmiles("(1R,4S)-bicyclo[2.2.1]hept-2-ene", bicycloSmi));
+                XDC_CHECK(bicycloSmi.find('@') != std::string::npos);
+                XDC_CHECK(IupacNomenclature::resolveNameToSmiles("(2<i>R</i>)-butan-2-ol", markupSmi));
+                XDC_CHECK(markupSmi.find('@') != std::string::npos);
+
+                // Informal benchtop reagent abbreviations not in OPSIN still resolve seamlessly via built-in lexicon fallback!
+                std::string dipeaSmi;
+                XDC_CHECK(IupacNomenclature::resolveNameToSmiles("DIPEA", dipeaSmi) && !dipeaSmi.empty());
+            }
+        }
+        std::cout << "  PASS: v0.8.0 >= 2 GiB VRAM ceiling, spatial-grid bond crossings, multi-core zLayer batching, M07/M13/M14/Nickname/TLC round-trip & OPSIN verified!\n";
     }
 
     std::cout << "ALL 13 VERIFICATION SUITES PASSED!\n";

@@ -7,7 +7,7 @@
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20MacOS%20arm64%20%7C%20Windows%20x64-brightgreen.svg)](#从源码编译与运行测试)
 
-[English README](README.md) | [中文用户手册 (PDF)](docs/manual/JChemDraft_CN_Manual_0.7.0.pdf) | [English Manual (PDF)](docs/manual/JChemDraft_EN_Manual_0.7.0.pdf) | [更新日志](CHANGELOG.md) | [第三方许可声明](THIRD_PARTY_LICENSES.md) | [源码获取说明](SOURCE-AVAILABILITY.md)
+[English README](README.md) | [中文用户手册 (PDF)](docs/manual/JChemDraft_CN_Manual_0.8.0.pdf) | [English Manual (PDF)](docs/manual/JChemDraft_EN_Manual_0.8.0.pdf) | [更新日志](CHANGELOG.md) | [第三方许可声明](THIRD_PARTY_LICENSES.md) | [源码获取说明](SOURCE-AVAILABILITY.md)
 
 <p align="center">
   <img src="docs/manual/figures/main_window.png" alt="JChemDraft MacOS 版本主界面" width="100%">
@@ -34,7 +34,7 @@
 ## 核心特性
 
 - **原生多核支持与实例化 Vulkan SDF 渲染**
-  - 单次实例化绘制调用提交化学图元（64 字节/`SdfInstance`），支持核显统一内存零拷贝与独显缓冲流式策略，并在无 Vulkan 环境下自动回退 `QPainter` 软件画布；
+  - 单次实例化绘制调用提交化学图元（64 字节/`SdfInstance`，单帧初始缓冲仅占 512 KiB，64 位设备自适应提供至少 2 GiB 显存上限以容纳逾 3,350 万个图元），支持核显统一内存零拷贝与独显缓冲流式策略，并在无 Vulkan 环境下自动回退 `QPainter` 软件画布；
   - 支持命令行无窗口批量导出（`jchemdraft in.cdxml --export out.svg|pdf|png|jpg`）。
 - **强大的 ChemDraw CDXML 原生双向兼容性**
   - 无需外部依赖，原生双向解析与写出 `.cdxml` 文档（注：不支持私有二进制 `.cdx`），高精度识别并还原：
@@ -46,7 +46,7 @@
   - 弯箭头、鱼钩箭头、逆合成、空心块与可逆平衡箭头；环填充与闭合钢笔曲线阴影/渐隐；可旋转箭头与标注；括号、轨道与支持实时编辑 $R_f$ 的交互式 TLC 薄层色谱板；
   - 拖页工具（`PanCanvas`）支持直接单击或拖动单个原子或单根化学键，单击空白处或按 `Esc` 取消选中；双击选中连通片段，空白处拖动或双指触控板平动画布。
 - **内置化学信息学与双语支持**
-  - 原生 CIP `(R)/(S)/(E)/(Z)` 构型感知、有理数高斯消元反应配平、一级 ¹H NMR 裂分模拟、基于 MIT 协议 OPSIN 2.9.0 词表与 IUPAC 规则的原生命名解析器、14 套期刊排版预设（ACS 1996、Nature、RSC、Wiley、Angewandte Chemie、Science of Synthesis 等）与 25 类共 372 个开源二维模板（例如含严格三配位拓扑校验的 C20/C26/C60/C70 富勒烯笼）；
+  - 原生 CIP `(R)/(S)/(E)/(Z)` 构型感知、有理数高斯消元反应配平、一级 ¹H NMR 裂分模拟、由开源 GraalVM Community Edition 预编译为免 Java 原生辅助进程（`jchemdraft-opsin`）的 MIT 协议剑桥 OPSIN 2.9.0 系统化学命名解析器（辅以内置 C++20 词表兜底与反向 IUPAC 命名生成）、14 套期刊排版预设（ACS 1996、Nature、RSC、Wiley、Angewandte Chemie、Science of Synthesis 等）与 25 类共 372 个开源二维模板（例如含严格三配位拓扑校验的 C20/C26/C60/C70 富勒烯笼）；
   - 内置中英双语界面（`编辑 → 设置…` / `Ctrl+,`）及嵌入式 DejaVu Sans 与 Droid Sans CJK 字体。
 - **更多的内置工具**
   - 二维整洁化、平面上模拟三维构象扭转、透视旋转、景深阴影、立体构型标定、键前后置遮罩、基团缩写收展、多中心配位、可变连接点、元素与同位素、多肽序列构建、反应配平、逆合成断键、计量比计算、氢谱模拟、化合价检查、凯库勒切换、结构翻转、透视倾斜、对齐与分布、系统命名、名称转结构、结构模板库、期刊样式预设、薄层色谱板、分子轨道模板、精确质量分析。
@@ -82,22 +82,40 @@ cmake --build build --parallel
 QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure -V
 ```
 
-重建内置开源资源表：
+重建内置开源资源表与免 Java 原生 OPSIN 辅助程序：
 
 ```bash
-# 1. 重建的 14 套期刊预设与 25 类 372 个模板
+# 1. 重建 14 套期刊预设与 25 类 372 个模板
 python3 tools/build_open_templates.py --obabel obabel
 
-# 2. 基于 Maven Central 官方 OPSIN 2.9.0 JAR（MIT）重建 IUPAC 词表
+# 2. 基于 GraalVM Community Edition 21 将 MIT 协议 OPSIN 2.9.0 编译为免 Java 原生可执行文件
+python3 tools/build_opsin_native.py
+
+# 3. 基于 Maven Central 官方 OPSIN 2.9.0 JAR（MIT）重建内置兜底 IUPAC 词表
 #    SHA-256: 2158f88cf55bd81e3fa73fde25e8cb888ed6362f6374653973d8832b9a06becd
 python3 tools/compile_iupac_lexicon.py --opsin-jar /path/to/opsin-core-2.9.0.jar
 ```
 
 ---
 
+## 参考文献
+
+JChemDraft 的开发参考或集成了以下开源软件、图形学算法与国际纯粹与应用化学联合会（IUPAC）标准规范，特此致谢：
+
+1. **OPSIN（系统化学命名解析）**：Lowe, D. M.; Corbett, P. T.; Murray-Rust, P.; Glen, R. C. Chemical Name to Structure: OPSIN, an Open Source Solution. *J. Chem. Inf. Model.* **2011**, *51* (3), 739–753. https://doi.org/10.1021/ci100384d （`MIT` 协议，https://github.com/dan2097/opsin）
+2. **GraalVM Community Edition（免 JVM 原生二进制静态编译）**：Wimmer, C.; Stancu, C.; Hofer, P.; Jovanovic, V.; Wögerer, P.; Kessler, P. B.; Pliss, O.; Würthinger, T. Initialize Once, Start Fast: Application Initialization at Build Time. *Proc. ACM Program. Lang.* **2019**, *3* (OOPSLA), 184. https://doi.org/10.1145/3360610 （OpenJDK GraalVM Community Edition，https://github.com/graalvm/graalvm-ce-builds，`GPL-2.0-only WITH Classpath-exception-2.0`）
+3. **Open Babel（进程隔离外部化学格式与构象工具）**：O'Boyle, N. M.; Banck, M.; James, C. A.; Morley, C.; Vandermeersch, T.; Hutchison, G. R. Open Babel: An Open Chemical Toolbox. *J. Cheminf.* **2011**, *3*, 33. https://doi.org/10.1186/1758-2946-3-33 （独立外部 `obabel` 子进程，`GPL-2.0-only`）
+4. **有符号距离场（SDF）抗锯齿矢量字形渲染**：Green, C. Improved Alpha-Tested Magnification for Vector Textures and Special Effects. In *ACM SIGGRAPH 2007 Courses*; ACM, 2007; pp 9–18. https://doi.org/10.1145/1281500.1281665
+5. **IUPAC 二维化学结构与立体化学图形表示规范**：
+   - Brecher, J. Graphical Representation of Stereochemical Configuration (IUPAC Recommendations 2006). *Pure Appl. Chem.* **2006**, *78* (10), 1897–1970. https://doi.org/10.1351/pac200678101897
+   - Brecher, J. Graphical Representation Standards for Chemical Structure Diagrams (IUPAC Recommendations 2008). *Pure Appl. Chem.* **2008**, *80* (2), 277–410. https://doi.org/10.1351/pac200880020277
+6. **跨平台窗口、GPU 与开源字形基础设施**：Qt 6（https://www.qt.io/，`LGPL-3.0-only` / `GPL-3.0-only`）、Khronos Vulkan 1.2 与 MoltenVK（https://github.com/KhronosGroup/MoltenVK，`Apache-2.0`）、DejaVu Fonts 与 Android Droid Sans Fallback。
+
+---
+
 ## 开源协议与作者
 
-- **开源协议**：**GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**，完整正文见 [`LICENSE`](LICENSE)，第三方完整许可正文见 [`LICENSES/`](LICENSES/)，组件与独立 `obabel` 边界说明见 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)，二进制发版对应源码政策见 [`SOURCE-AVAILABILITY.md`](SOURCE-AVAILABILITY.md)。
+- **开源协议**：**GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**，完整正文见 [`LICENSE`](LICENSE)，第三方完整许可正文见 [`LICENSES/`](LICENSES/)，组件与独立 `obabel` 及 `jchemdraft-opsin` 边界说明见 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)，二进制发版对应源码政策见 [`SOURCE-AVAILABILITY.md`](SOURCE-AVAILABILITY.md)。
 - **贡献与安全报告**：见 [`CONTRIBUTING.md`](CONTRIBUTING.md) 与 [`SECURITY.md`](SECURITY.md)。
 - **作者**：**Jimmy Chen**（项目介绍页：[www.hajimmy.top/jchemdraft](https://www.hajimmy.top/jchemdraft)），永久软件归档 DOI：[10.5281/zenodo.24877397](https://doi.org/10.5281/zenodo.24877397)，引用元数据见 [`CITATION.cff`](CITATION.cff)。
 
@@ -113,8 +131,8 @@ python3 tools/compile_iupac_lexicon.py --opsin-jar /path/to/opsin-core-2.9.0.jar
   title        = {{JChemDraft: Native Cross-Platform C++20 and Vulkan SDF 2D Chemical Structure Editor}},
   year         = {2026},
   publisher    = {Zenodo},
-  version      = {0.7.0},
-  doi          = {10.5281/zenodo.24877398},
-  url          = {https://doi.org/10.5281/zenodo.24877398}
+  version      = {0.8.0},
+  doi          = {10.5281/zenodo.24877397},
+  url          = {https://doi.org/10.5281/zenodo.24877397}
 }
 ```

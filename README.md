@@ -7,7 +7,7 @@
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20MacOS%20arm64%20%7C%20Windows%20x64-brightgreen.svg)](#building-from-source-and-running-tests)
 
-[中文说明 (README_ZH.md)](README_ZH.md) | [User Manual (EN PDF)](docs/manual/JChemDraft_EN_Manual_0.7.0.pdf) | [用户手册 (中文 PDF)](docs/manual/JChemDraft_CN_Manual_0.7.0.pdf) | [Changelog](CHANGELOG.md) | [Third-Party Licenses](THIRD_PARTY_LICENSES.md) | [Source Availability](SOURCE-AVAILABILITY.md)
+[中文说明 (README_ZH.md)](README_ZH.md) | [User Manual (EN PDF)](docs/manual/JChemDraft_EN_Manual_0.8.0.pdf) | [用户手册 (中文 PDF)](docs/manual/JChemDraft_CN_Manual_0.8.0.pdf) | [Changelog](CHANGELOG.md) | [Third-Party Licenses](THIRD_PARTY_LICENSES.md) | [Source Availability](SOURCE-AVAILABILITY.md)
 
 <p align="center">
   <img src="docs/manual/figures/main_window.png" alt="JChemDraft MacOS Main Interface" width="100%">
@@ -34,7 +34,7 @@ Implemented in modern **C++20** with **Qt 6**, the software combines a multi-cor
 ## Key Features
 
 - **Native Multi-Core Support and Instanced Vulkan SDF Rendering**
-  - Submits chemical primitives in a single instanced draw call (64 bytes per `SdfInstance`), supporting zero-copy unified memory on integrated GPUs and buffer streaming on discrete GPUs, with automatic fallback to the `QPainter` software canvas when Vulkan is unavailable;
+  - Submits chemical primitives in a single instanced draw call (64 bytes per `SdfInstance`, with a lean 512 KiB initial per-frame instance buffer and an adaptive 64-bit VRAM ceiling of at least 2 GiB accommodating over 33.5 million primitives), supporting zero-copy unified memory on integrated GPUs and buffer streaming on discrete GPUs, with automatic fallback to the `QPainter` software canvas when Vulkan is unavailable;
   - Supports headless command-line batch export (`jchemdraft in.cdxml --export out.svg|pdf|png|jpg`).
 - **High-Fidelity Native ChemDraw CDXML Bidirectional Compatibility**
   - Dependency-free native bidirectional `.cdxml` parsing and serialization (note: proprietary binary `.cdx` is not supported), accurately recognizing and reconstructing:
@@ -46,7 +46,7 @@ Implemented in modern **C++20** with **Qt 6**, the software combines a multi-cor
   - Curved electron-pushing arrows, single-electron fishhook arrows, retrosynthetic arrows, hollow block arrows, and reversible equilibrium arrows; ring fills and closed-pen curve shading/fading; rotatable arrows and captions; brackets, orbitals, and interactive thin-layer chromatography (TLC) plates with live $R_f$ editing;
   - The canvas panning tool (`PanCanvas`) supports single-clicking or directly dragging individual atoms or single bonds, deselecting via blank-space click or `Esc`, double-clicking to select connected fragments, and panning via blank-canvas drag or two-finger trackpad gestures.
 - **Built-in Cheminformatics and Bilingual Support**
-  - Native Cahn–Ingold–Prelog (CIP) `(R)/(S)/(E)/(Z)` stereodescriptor perception, rational Gaussian-elimination stoichiometry balancing, first-order ¹H NMR multiplet simulation, a native nomenclature parser built on an MIT-licensed OPSIN 2.9.0 lexicon and IUPAC rules, 14 journal style presets (ACS 1996, Nature, RSC, Wiley, Angewandte Chemie, Science of Synthesis, etc.), and 25 categories comprising 372 open-source 2D templates (including mathematically validated trivalent C20/C26/C60/C70 fullerene cages);
+  - Native Cahn–Ingold–Prelog (CIP) `(R)/(S)/(E)/(Z)` stereodescriptor perception, rational Gaussian-elimination stoichiometry balancing, first-order ¹H NMR multiplet simulation, MIT-licensed Cambridge OPSIN 2.9.0 systematic IUPAC name-to-structure parsing compiled ahead-of-time via open-source GraalVM Community Edition into a zero-JVM native helper (`jchemdraft-opsin`, paired with a built-in C++20 lexicon fallback and reverse structure-to-IUPAC name generation), 14 journal style presets (ACS 1996, Nature, RSC, Wiley, Angewandte Chemie, Science of Synthesis, etc.), and 25 categories comprising 372 open-source 2D templates (including mathematically validated trivalent C20/C26/C60/C70 fullerene cages);
   - Built-in English/Chinese interface switching (`Edit → Settings…` / `Ctrl+,`) with embedded DejaVu Sans and Droid Sans CJK fonts.
 - **More Built-in Tools**
   - 2D cleanup, 2D-projected 3D conformational torsion, perspective rotation, depth shading, stereodescriptor assignment, bond crossing masks, group abbreviation toggling, multicenter coordination, variable attachment points, elements and isotopes, peptide sequence builder, reaction balancing, retrosynthetic disconnection, stoichiometry calculation, ¹H NMR simulation, valence checking, Kekulé toggling, structure flipping, perspective tilting, alignment and distribution, IUPAC naming, name-to-structure, structure template library, journal style presets, TLC plates, molecular orbital templates, exact-mass analysis.
@@ -82,22 +82,40 @@ cmake --build build --parallel
 QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure -V
 ```
 
-Reproducing the built-in open-source data tables:
+Reproducing the built-in open-source data tables and zero-JVM native OPSIN helper:
 
 ```bash
 # 1. Rebuild the 14 journal presets and 25 categories (372 templates)
 python3 tools/build_open_templates.py --obabel obabel
 
-# 2. Rebuild the IUPAC lexicon from the official Maven Central OPSIN 2.9.0 JAR (MIT)
+# 2. Compile MIT-licensed OPSIN 2.9.0 into a zero-JVM native executable via GraalVM Community Edition 21
+python3 tools/build_opsin_native.py
+
+# 3. Rebuild the built-in fallback IUPAC lexicon from the official Maven Central OPSIN 2.9.0 JAR (MIT)
 #    SHA-256: 2158f88cf55bd81e3fa73fde25e8cb888ed6362f6374653973d8832b9a06becd
 python3 tools/compile_iupac_lexicon.py --opsin-jar /path/to/opsin-core-2.9.0.jar
 ```
 
 ---
 
+## References
+
+JChemDraft builds upon or acknowledges the following open-source software projects, graphics algorithms, and IUPAC standards:
+
+1. **OPSIN (Systematic IUPAC Name-to-Structure Parsing):** Lowe, D. M.; Corbett, P. T.; Murray-Rust, P.; Glen, R. C. Chemical Name to Structure: OPSIN, an Open Source Solution. *J. Chem. Inf. Model.* **2011**, *51* (3), 739–753. https://doi.org/10.1021/ci100384d (`MIT` License, https://github.com/dan2097/opsin)
+2. **GraalVM Community Edition (Zero-JVM Ahead-of-Time Native Compilation):** Wimmer, C.; Stancu, C.; Hofer, P.; Jovanovic, V.; Wögerer, P.; Kessler, P. B.; Pliss, O.; Würthinger, T. Initialize Once, Start Fast: Application Initialization at Build Time. *Proc. ACM Program. Lang.* **2019**, *3* (OOPSLA), 184. https://doi.org/10.1145/3360610 (OpenJDK GraalVM Community Edition, https://github.com/graalvm/graalvm-ce-builds, `GPL-2.0-only WITH Classpath-exception-2.0`)
+3. **Open Babel (Process-Isolated External Format and Conformer Utility):** O'Boyle, N. M.; Banck, M.; James, C. A.; Morley, C.; Vandermeersch, T.; Hutchison, G. R. Open Babel: An Open Chemical Toolbox. *J. Cheminf.* **2011**, *3*, 33. https://doi.org/10.1186/1758-2946-3-33 (standalone external `obabel` subprocess, `GPL-2.0-only`)
+4. **Signed Distance Field (SDF) Anti-Aliased Vector and Glyph Rendering:** Green, C. Improved Alpha-Tested Magnification for Vector Textures and Special Effects. In *ACM SIGGRAPH 2007 Courses*; ACM, 2007; pp 9–18. https://doi.org/10.1145/1281500.1281665
+5. **IUPAC 2D Chemical Structure and Stereochemical Graphical Standards:**
+   - Brecher, J. Graphical Representation of Stereochemical Configuration (IUPAC Recommendations 2006). *Pure Appl. Chem.* **2006**, *78* (10), 1897–1970. https://doi.org/10.1351/pac200678101897
+   - Brecher, J. Graphical Representation Standards for Chemical Structure Diagrams (IUPAC Recommendations 2008). *Pure Appl. Chem.* **2008**, *80* (2), 277–410. https://doi.org/10.1351/pac200880020277
+6. **Cross-Platform Windowing, GPU, and Open-Source Font Infrastructure:** Qt 6 (https://www.qt.io/, `LGPL-3.0-only` / `GPL-3.0-only`), Khronos Vulkan 1.2 and MoltenVK (https://github.com/KhronosGroup/MoltenVK, `Apache-2.0`), DejaVu Fonts, and Android Droid Sans Fallback.
+
+---
+
 ## License and Author
 
-- **License:** **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**. Full license text is provided in [`LICENSE`](LICENSE); verbatim third-party license texts reside in [`LICENSES/`](LICENSES/); component attributions and the process-isolated `obabel` boundary are documented in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md); binary-release corresponding-source procedures are described in [`SOURCE-AVAILABILITY.md`](SOURCE-AVAILABILITY.md).
+- **License:** **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**. Full license text is provided in [`LICENSE`](LICENSE); verbatim third-party license texts reside in [`LICENSES/`](LICENSES/); component attributions and the process-isolated `obabel` and `jchemdraft-opsin` boundaries are documented in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md); binary-release corresponding-source procedures are described in [`SOURCE-AVAILABILITY.md`](SOURCE-AVAILABILITY.md).
 - **Contributing & Security:** See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md).
 - **Author:** **Jimmy Chen** (Project Page: [www.hajimmy.top/jchemdraft](https://www.hajimmy.top/jchemdraft)); archival DOI: [10.5281/zenodo.24877397](https://doi.org/10.5281/zenodo.24877397); machine-readable citation metadata is provided in [`CITATION.cff`](CITATION.cff).
 
@@ -113,8 +131,8 @@ If JChemDraft is helpful in your research, teaching, or publications, please cit
   title        = {{JChemDraft: Native Cross-Platform C++20 and Vulkan SDF 2D Chemical Structure Editor}},
   year         = {2026},
   publisher    = {Zenodo},
-  version      = {0.7.0},
-  doi          = {10.5281/zenodo.24877398},
-  url          = {https://doi.org/10.5281/zenodo.24877398}
+  version      = {0.8.0},
+  doi          = {10.5281/zenodo.24877397},
+  url          = {https://doi.org/10.5281/zenodo.24877397}
 }
 ```

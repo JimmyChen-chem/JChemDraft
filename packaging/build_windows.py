@@ -173,6 +173,20 @@ def stage():
                     shutil.copy2(found, dst)
                     ob_q.append(dst)
 
+    # Bundle OPSIN 2.9.0 helper in tools/opsin/ (native jchemdraft-opsin.exe if present, else portable CLI JAR)
+    opsin_stage = os.path.join(STAGE, "tools", "opsin")
+    opsin_win_exe = os.environ.get("JCHEMDRAFT_OPSIN_WIN_EXE", "").strip() or \
+        os.path.join(PROJECT, "build-opsin-cache", "windows-x86_64", "jchemdraft-opsin.exe")
+    opsin_jar = os.path.join(PROJECT, "build-opsin-cache", "jchemdraft-opsin-2.9.0.jar")
+    if os.path.isfile(opsin_win_exe):
+        os.makedirs(opsin_stage, exist_ok=True)
+        shutil.copy2(opsin_win_exe, os.path.join(opsin_stage, "jchemdraft-opsin.exe"))
+        print(f"Bundled native Windows OPSIN helper: {opsin_win_exe}")
+    elif os.path.isfile(opsin_jar):
+        os.makedirs(opsin_stage, exist_ok=True)
+        shutil.copy2(opsin_jar, os.path.join(opsin_stage, "jchemdraft-opsin-2.9.0.jar"))
+        print(f"Bundled portable OPSIN 2.9.0 CLI JAR for Windows: {opsin_jar}")
+
     for lic in ("LICENSE", "THIRD_PARTY_LICENSES.md", "SOURCE-AVAILABILITY.md"):
         src_lic = os.path.join(PROJECT, lic)
         if os.path.isfile(src_lic):

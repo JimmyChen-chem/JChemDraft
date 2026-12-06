@@ -1699,6 +1699,8 @@ static std::string writeGraphToV2000Mol(const ChemGraph& rawGraph,
             stereo = 6;
         } else if (b.stereo == BondStereo::Wavy) {
             stereo = 4;
+        } else if (b.stereo == BondStereo::CrossedDouble && b.order == BondOrder::Double) {
+            stereo = 3;
         }
         molBonds.push_back({beginIdx, endIdx, ord, stereo});
     }
@@ -1775,7 +1777,10 @@ static void populateGraphFromV2000Mol(ChemGraph& graph,
         }
         for (const auto& b : mol.bonds) {
             BondOrder ord = (b.order == 2) ? BondOrder::Double : ((b.order == 3) ? BondOrder::Triple : ((b.order == 4) ? BondOrder::Aromatic : BondOrder::Single));
-            BondStereo st = (b.stereo == 1) ? BondStereo::SolidWedge : ((b.stereo == 6) ? BondStereo::HashedWedge : ((b.stereo == 4) ? BondStereo::Wavy : BondStereo::Plain));
+            BondStereo st = (b.stereo == 1) ? BondStereo::SolidWedge
+                          : ((b.stereo == 6) ? BondStereo::HashedWedge
+                          : ((b.stereo == 4) ? BondStereo::Wavy
+                          : ((b.order == 2 && b.stereo == 3) ? BondStereo::CrossedDouble : BondStereo::Plain)));
             tmpG.addBond(tmpIds[size_t(b.a1)], tmpIds[size_t(b.a2)], ord, st);
         }
         std::string molOut;
@@ -1787,16 +1792,22 @@ static void populateGraphFromV2000Mol(ChemGraph& graph,
         }
     }
 
-    // Strip non-isotopic terminal explicit hydrogens attached to heavy atoms (keep H-H intact)
+    // Strip non-isotopic terminal explicit hydrogens attached to heavy atoms, EXCEPT when the
+    // explicit H atom carries a stereobond (solid/hashed wedge or wavy bond) that encodes chirality!
     std::vector<std::vector<int>> adj(mol.atoms.size());
+    std::vector<bool> hasStereoBond(mol.atoms.size(), false);
     for (const auto& b : mol.bonds) {
         adj[size_t(b.a1)].push_back(b.a2);
         adj[size_t(b.a2)].push_back(b.a1);
+        if (b.stereo != 0) {
+            hasStereoBond[size_t(b.a1)] = true;
+            hasStereoBond[size_t(b.a2)] = true;
+        }
     }
     std::vector<bool> keep(mol.atoms.size(), true);
     for (size_t i = 0; i < mol.atoms.size(); ++i) {
         const auto& a = mol.atoms[i];
-        if (a.atomicNumber == 1 && a.isotope == 0 && adj[i].size() == 1) {
+        if (a.atomicNumber == 1 && a.isotope == 0 && adj[i].size() == 1 && !hasStereoBond[i]) {
             const auto& nb = mol.atoms[size_t(adj[i][0])];
             if (nb.atomicNumber != 1 || nb.isotope != 0) keep[i] = false;
         }
@@ -1857,6 +1868,7 @@ static void populateGraphFromV2000Mol(ChemGraph& graph,
         if (b.stereo == 1) stereo = BondStereo::SolidWedge;
         else if (b.stereo == 6) stereo = BondStereo::HashedWedge;
         else if (b.stereo == 4) stereo = BondStereo::Wavy;
+        else if (b.order == 2 && b.stereo == 3) stereo = BondStereo::CrossedDouble;
 
         graph.addBond(it0->second, it1->second, order, stereo);
     }
@@ -2303,7 +2315,20 @@ std::string IoChemBridge::perceiveBondCIP(const ChemGraph& rawGraph, uint32_t bo
     const ChemGraph& graph = *gPtr;
 
     const Bond* b = graph.findBond(bondId);
-    if (!b || b->order != BondOrder::Double || b->stereo == BondStereo::Wavy) return {};
+    if (!b || b->order != BondOrder::Double ||
+        b->stereo == BondStereo::Wavy || b->stereo == BondStereo::CrossedDouble) {
+        return {};
+    }
+    // An unspecified wavy substituent bond incident to either alkene carbon leaves E/Z configuration unspecified.
+    for (uint32_t endAid : {b->atomA, b->atomB}) {
+        for (uint32_t incBid : graph.incidentBonds(endAid)) {
+            if (incBid == bondId) continue;
+            const Bond* ib = graph.findBond(incBid);
+            if (ib && (ib->stereo == BondStereo::Wavy || ib->stereo == BondStereo::WavyWedge || ib->stereo == BondStereo::WavyWedgeRev)) {
+                return {};
+            }
+        }
+    }
     if (!graph.findSmallestRingForBond(bondId).empty() && graph.findSmallestRingForBond(bondId).size() <= 7) {
         return {}; // Endocyclic double bonds in 3..7 rings omit E/Z
     }
@@ -3651,6 +3676,14 @@ std::string IoChemBridge::writeCdxmlString(const ChemGraph& graph, const StyleSh
         registerColor(cv.color);
         if (cv.fillColor) registerColor(*cv.fillColor);
     }
+    for (const auto& cap : graph.captions()) {
+        registerColor(cap.color);
+    }
+    for (const auto& tp : graph.tlcPlates()) {
+        for (const auto& sp : tp.spots) {
+            registerColor(sp.color);
+        }
+    }
 
     Rect2D docBounds = pages.totalDocumentRect();
     xml.writeStartElement("CDXML");
@@ -3700,6 +3733,7 @@ std::string IoChemBridge::writeCdxmlString(const ChemGraph& graph, const StyleSh
         xml.writeStartElement("fragment");
         xml.writeAttribute("id", "100001");
 
+        uint32_t nextNickXmlId = 1000000;
         for (const auto& a : graph.atoms()) {
             xml.writeStartElement("n");
             xml.writeAttribute("id", QString::number(a.id));
@@ -3752,6 +3786,61 @@ std::string IoChemBridge::writeCdxmlString(const ChemGraph& graph, const StyleSh
             if (a.autoSubscriptOverride.has_value()) xml.writeAttribute("XdcAutoSub", *a.autoSubscriptOverride ? "1" : "0");
             if (!a.customLabel.empty()) {
                 xml.writeAttribute("NodeType", "Nickname");
+                const auto nbs = graph.neighborAtoms(a.id);
+                if (nbs.size() == 1) {
+                    const Atom* nbAtom = graph.findAtom(nbs[0]);
+                    const Bond* extBond = graph.findBondBetween(a.id, nbs[0]);
+                    ChemGraph probe;
+                    const Vec2 anchorPos = nbAtom ? nbAtom->pos : (a.pos + Vec2{-style.fixedBondLengthPt, 0.0f});
+                    const uint32_t extAid = probe.addAtom(anchorPos, 6);
+                    const uint32_t rootAid = probe.addAtom(a.pos, a.atomicNumber);
+                    if (Atom* mutRoot = probe.findAtomMutable(rootAid)) {
+                        mutRoot->customLabel = a.customLabel;
+                    }
+                    probe.addBond(extAid, rootAid, extBond ? extBond->order : BondOrder::Single);
+                    if (probe.expandNicknameAtom(rootAid, style.fixedBondLengthPt)) {
+                        if (extBond) {
+                            xml.writeAttribute("BondOrdering", QString::number(200000 + extBond->id));
+                        }
+                        const uint32_t fragXmlId = nextNickXmlId++;
+                        std::unordered_map<uint32_t, uint32_t> subXmlIds;
+                        for (const auto& sa : probe.atoms()) {
+                            subXmlIds[sa.id] = nextNickXmlId++;
+                        }
+                        xml.writeStartElement("fragment");
+                        xml.writeAttribute("id", QString::number(fragXmlId));
+                        xml.writeAttribute("ConnectionOrder", QString::number(subXmlIds[extAid]));
+                        for (const auto& sa : probe.atoms()) {
+                            xml.writeStartElement("n");
+                            xml.writeAttribute("id", QString::number(subXmlIds[sa.id]));
+                            xml.writeAttribute("p", QString("%1 %2").arg(sa.pos.x, 0, 'f', 2).arg(sa.pos.y, 0, 'f', 2));
+                            if (sa.id == extAid) {
+                                xml.writeAttribute("NodeType", "ExternalConnectionPoint");
+                            } else {
+                                if (sa.atomicNumber != 6) {
+                                    xml.writeAttribute("Element", QString::number(sa.atomicNumber));
+                                }
+                                if (sa.charge != 0) {
+                                    xml.writeAttribute("Charge", QString::number(sa.charge));
+                                }
+                                if (sa.isotope > 0) {
+                                    xml.writeAttribute("Isotope", QString::number(sa.isotope));
+                                }
+                            }
+                            xml.writeEndElement(); // child n
+                        }
+                        for (const auto& sb : probe.bonds()) {
+                            xml.writeStartElement("b");
+                            xml.writeAttribute("id", QString::number(nextNickXmlId++));
+                            xml.writeAttribute("B", QString::number(subXmlIds[sb.atomA]));
+                            xml.writeAttribute("E", QString::number(subXmlIds[sb.atomB]));
+                            int sbOrd = (sb.order == BondOrder::Double) ? 2 : ((sb.order == BondOrder::Triple) ? 3 : 1);
+                            xml.writeAttribute("Order", (sb.order == BondOrder::Aromatic) ? QStringLiteral("1.5") : QString::number(sbOrd));
+                            xml.writeEndElement(); // child b
+                        }
+                        xml.writeEndElement(); // child fragment
+                    }
+                }
                 xml.writeStartElement("t");
                 xml.writeAttribute("p", QString("%1 %2").arg(a.pos.x, 0, 'f', 2).arg(a.pos.y, 0, 'f', 2));
                 xml.writeStartElement("s");
@@ -3797,6 +3886,11 @@ std::string IoChemBridge::writeCdxmlString(const ChemGraph& graph, const StyleSh
             }
             xml.writeAttribute("Order", orderStr);
             if (!dispStr.isEmpty()) xml.writeAttribute("Display", dispStr);
+            if (b.stereo == BondStereo::CrossedDouble && b.order == BondOrder::Double) {
+                xml.writeAttribute("DoubleBondPosition", "Crossing");
+            } else if (b.doubleAlign == DoubleBondAlign::Centered && b.order == BondOrder::Double) {
+                xml.writeAttribute("DoubleBondPosition", "Center");
+            }
             xml.writeAttribute("XdcOrder", QString::number(int(b.order)));
             xml.writeAttribute("XdcStereo", QString::number(int(b.stereo)));
             if (b.doubleAlign != DoubleBondAlign::Auto) {
@@ -4073,6 +4167,42 @@ std::string IoChemBridge::writeCdxmlString(const ChemGraph& graph, const StyleSh
             .arg(cap.color.b, 0, 'f', 3).arg(cap.color.a, 0, 'f', 3));
         xml.writeAttribute("text", QString::fromStdString(cap.text));
         xml.writeEndElement();
+
+        // Emit standard CDXML <t> alongside <xdc_caption> for ChemDraw and extension-stripped CDXML readers.
+        xml.writeStartElement("t");
+        xml.writeAttribute("id", QString::number(600000 + cap.id));
+        xml.writeAttribute("p", QString("%1 %2").arg(cap.pos.x, 0, 'f', 2).arg(cap.pos.y, 0, 'f', 2));
+        const int capColorIdx = registerColor(cap.color);
+        const QStringList capLines = QString::fromStdString(cap.text).split('\n');
+        for (int li = 0; li < capLines.size(); ++li) {
+            auto runs = parseChemRichTextLine(capLines[li].toStdString(), cap.bold, cap.italic, cap.scriptMode, cap.autoFormulaSubscript);
+            if (runs.empty() && li + 1 < capLines.size()) {
+                xml.writeStartElement("s");
+                xml.writeAttribute("font", "3");
+                xml.writeAttribute("size", QString::number(cap.fontSizePt, 'f', 1));
+                xml.writeCharacters("\n");
+                xml.writeEndElement();
+                continue;
+            }
+            for (size_t ri = 0; ri < runs.size(); ++ri) {
+                const auto& r = runs[ri];
+                int face = 0;
+                if (r.bold) face |= 1;
+                if (r.italic) face |= 2;
+                if (r.script == TextScriptMode::Subscript) face |= 32;
+                else if (r.script == TextScriptMode::Superscript) face |= 64;
+                xml.writeStartElement("s");
+                xml.writeAttribute("font", "3");
+                xml.writeAttribute("size", QString::number(cap.fontSizePt, 'f', 1));
+                if (face != 0) xml.writeAttribute("face", QString::number(face));
+                if (capColorIdx > 3) xml.writeAttribute("color", QString::number(capColorIdx));
+                QString txt = QString::fromStdString(r.utf8Text);
+                if (ri + 1 == runs.size() && li + 1 < capLines.size()) txt += QLatin1Char('\n');
+                xml.writeCharacters(txt);
+                xml.writeEndElement(); // s
+            }
+        }
+        xml.writeEndElement(); // t
     }
 
     for (const auto& ob : graph.orbitals()) {
@@ -4092,6 +4222,7 @@ std::string IoChemBridge::writeCdxmlString(const ChemGraph& graph, const StyleSh
         xml.writeEndElement();
     }
 
+    uint32_t nextTlcXmlId = 950000;
     for (const auto& tp : graph.tlcPlates()) {
         xml.writeStartElement("xdc_tlc");
         xml.writeAttribute("bb", QString("%1 %2 %3 %4")
@@ -4123,6 +4254,39 @@ std::string IoChemBridge::writeCdxmlString(const ChemGraph& graph, const StyleSh
             xml.writeEndElement();
         }
         xml.writeEndElement(); // xdc_tlc
+
+        // Emit standard ChemDraw <tlcplate> / <tlclane> / <tlcspot> alongside <xdc_tlc>.
+        const int nLanes = std::max(1, tp.numLanes);
+        xml.writeStartElement("tlcplate");
+        xml.writeAttribute("id", QString::number(nextTlcXmlId++));
+        xml.writeAttribute("BoundingBox", QString("%1 %2 %3 %4")
+            .arg(tp.rect.minX, 0, 'f', 2).arg(tp.rect.minY, 0, 'f', 2)
+            .arg(tp.rect.maxX, 0, 'f', 2).arg(tp.rect.maxY, 0, 'f', 2));
+        xml.writeAttribute("OriginFraction", QString::number(std::clamp(1.0f - tp.baselineRatio, 0.01f, 0.99f), 'f', 6));
+        xml.writeAttribute("SolventFrontFraction", QString::number(std::clamp(tp.solventFrontRatio, 0.01f, 0.99f), 'f', 6));
+        xml.writeAttribute("ShowBorders", "yes");
+        xml.writeAttribute("ShowOrigin", "yes");
+        xml.writeAttribute("ShowSolventFront", "yes");
+        for (int li = 0; li < nLanes; ++li) {
+            xml.writeStartElement("tlclane");
+            xml.writeAttribute("id", QString::number(nextTlcXmlId++));
+            for (const auto& sp : tp.spots) {
+                if (sp.laneIndex != li) continue;
+                xml.writeStartElement("tlcspot");
+                xml.writeAttribute("id", QString::number(nextTlcXmlId++));
+                xml.writeAttribute("Rf", QString::number(sp.rf, 'f', 6));
+                xml.writeAttribute("Width", QString::number(sp.radiusPt * 2.0f, 'f', 2));
+                xml.writeAttribute("Height", QString::number(sp.radiusPt * 2.0f, 'f', 2));
+                xml.writeAttribute("Tail", QString::number(sp.tailing, 'f', 2));
+                xml.writeAttribute("ShowRf", (tp.showRfLabels && sp.showRf) ? "yes" : "no");
+                xml.writeAttribute("CurveType", sp.hollowUv ? "0" : "128");
+                int spColIdx = registerColor(sp.color);
+                if (spColIdx > 3) xml.writeAttribute("color", QString::number(spColIdx));
+                xml.writeEndElement(); // tlcspot
+            }
+            xml.writeEndElement(); // tlclane
+        }
+        xml.writeEndElement(); // tlcplate
     }
 
     xml.writeEndElement(); // page
@@ -4457,6 +4621,8 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
     std::unordered_map<uint32_t, uint32_t> cdxmlArrowToArrow;
     uint32_t activeNodeAtomId = 0;
     TlcPlateAnnotation* activeTlc = nullptr;
+    TlcPlateAnnotation* activeForeignTlc = nullptr;
+    int activeForeignTlcLane = -1;
 
     // Top-level <fragment> bookkeeping (nested nickname fragments are skipped entirely)
     std::vector<int> fragmentStack;
@@ -4657,6 +4823,9 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
                 if (!fragmentStack.empty()) fragmentStack.pop_back();
             } else if (endTag == "xdc_tlc") {
                 activeTlc = nullptr;
+            } else if (endTag == "tlcplate") {
+                activeForeignTlc = nullptr;
+                activeForeignTlcLane = -1;
             }
             continue;
         }
@@ -4824,7 +4993,7 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
                     rec.hasLabel = true;
                     rec.label = std::move(txt);
                 }
-            } else {
+            } else if (!ownFile && activeForeignTlc == nullptr) {
                 emitCaptionsFromText(txt, QString(), captionFontId, 0.0f);
             }
             continue;
@@ -4861,6 +5030,10 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
             }
 
             if (attrs.value("DoubleBondPosition") == QLatin1String("Center")) db.align = DoubleBondAlign::Centered;
+            else if (attrs.value("DoubleBondPosition") == QLatin1String("Crossing") ||
+                     attrs.value("BondPosition") == QLatin1String("Crossing")) {
+                db.st = BondStereo::CrossedDouble;
+            }
             if (attrs.hasAttribute("XdcOrder")) db.ord = static_cast<BondOrder>(attrs.value("XdcOrder").toInt());
             if (attrs.hasAttribute("XdcStereo")) db.st = static_cast<BondStereo>(attrs.value("XdcStereo").toInt());
             // Native files store the reversed wedge with exchanged CDXML endpoints and
@@ -5328,6 +5501,46 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
             QStringList rgba = attrs.value("rgba").toString().split(' ', Qt::SkipEmptyParts);
             if (rgba.size() >= 4) sp.color = {rgba[0].toFloat(), rgba[1].toFloat(), rgba[2].toFloat(), rgba[3].toFloat()};
             activeTlc->spots.push_back(sp);
+        } else if (tag == "tlcplate" && !ownFile) {
+            Rect2D rr{};
+            if (cdxRect(attrs, "BoundingBox", rr)) {
+                TlcPlateAnnotation tp;
+                tp.rect = rr;
+                tp.numLanes = 0;
+                tp.baselineRatio = attrs.hasAttribute("OriginFraction")
+                    ? std::clamp(1.0f - attrs.value("OriginFraction").toFloat(), 0.05f, 0.98f)
+                    : 0.86f;
+                tp.solventFrontRatio = attrs.hasAttribute("SolventFrontFraction")
+                    ? std::clamp(attrs.value("SolventFrontFraction").toFloat(), 0.02f, 0.90f)
+                    : 0.12f;
+                tp.showRfLabels = true;
+                tp.laneCaptions.clear();
+                tp.spots.clear();
+                uint32_t tid = tmpGraph.addTlcPlate(tp);
+                activeForeignTlc = tmpGraph.findTlcPlateMutable(tid);
+                activeForeignTlcLane = -1;
+            }
+        } else if (tag == "tlclane" && !ownFile && activeForeignTlc != nullptr) {
+            ++activeForeignTlcLane;
+            activeForeignTlc->numLanes = std::max(activeForeignTlc->numLanes, activeForeignTlcLane + 1);
+            activeForeignTlc->laneCaptions.push_back({});
+        } else if (tag == "tlcspot" && !ownFile && activeForeignTlc != nullptr) {
+            TlcSpot sp;
+            sp.laneIndex = std::max(0, activeForeignTlcLane);
+            activeForeignTlc->numLanes = std::max(activeForeignTlc->numLanes, sp.laneIndex + 1);
+            sp.rf = std::clamp(attrs.value("Rf").toFloat(), 0.0f, 1.0f);
+            float w = attrs.hasAttribute("Width") ? attrs.value("Width").toFloat() : 6.4f;
+            sp.radiusPt = std::clamp(w * 0.5f, 1.0f, 16.0f);
+            sp.tailing = attrs.hasAttribute("Tail") ? std::clamp(attrs.value("Tail").toFloat(), 0.0f, 3.0f) : 0.0f;
+            if (attrs.hasAttribute("CurveType")) {
+                sp.hollowUv = (attrs.value("CurveType").toInt() == 0);
+            }
+            sp.showRf = (attrs.value("ShowRf") != QLatin1String("no"));
+            sp.id = tmpGraph.allocateTlcSpotId();
+            if (attrs.hasAttribute("color")) {
+                if (auto col = lookupColor(attrs.value("color").toInt())) sp.color = *col;
+            }
+            activeForeignTlc->spots.push_back(sp);
         }
     }
 

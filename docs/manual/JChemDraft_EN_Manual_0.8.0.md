@@ -2,7 +2,7 @@
 
 # JChemDraft User Manual
 
-Version: 0.7.0
+Version: 0.8.0
 
 By Jimmy Chen
 
@@ -31,9 +31,9 @@ JChemDraft is a free, open-source application (GNU GPL-3.0-or-later) for drawing
 
 | **Platform** | **Package** | **Minimum requirements** |
 | --- | --- | --- |
-| Windows | `JChemDraft-0.7.0-Windows-x86_64-Setup.exe` | 64-bit Windows 10 or 11 |
-| macOS | `JChemDraft-0.7.0-macOS-arm64.dmg` | Apple Silicon (M1 or later), macOS 14 or later |
-| Linux | `JChemDraft-0.7.0-Linux-x86_64.tar.gz` | x86_64, X11 or Wayland. See the package notes for the glibc version. |
+| Windows | `JChemDraft-0.8.0-Windows-x86_64-Setup.exe` | 64-bit Windows 10 or 11 |
+| macOS | `JChemDraft-0.8.0-macOS-arm64.dmg` | Apple Silicon (M1 or later), macOS 14 or later |
+| Linux | `JChemDraft-0.8.0-Linux-x86_64.tar.gz` | x86_64, X11 or Wayland. See the package notes for the glibc version. |
 
 The Linux package lists its minimum glibc version in README.txt. Ongoing maintenance focuses on Linux and macOS. Future Windows updates are not guaranteed.
 
@@ -41,13 +41,13 @@ The Linux package lists its minimum glibc version in README.txt. Ongoing mainten
 
 ### Windows
 
-1. Double-click `JChemDraft-0.7.0-Windows-x86_64-Setup.exe` and follow the installer. The default installation is under the current user's directory and requires no administrator privileges.
+1. Double-click `JChemDraft-0.8.0-Windows-x86_64-Setup.exe` and follow the installer. The default installation is under the current user's directory and requires no administrator privileges.
 2. The installer creates a Start menu entry and a desktop shortcut, and associates `.cdxml` files with JChemDraft.
 3. To uninstall, find JChemDraft under Settings → Apps, or run `Uninstall.exe` in the installation directory.
 
 ### macOS
 
-1. Double-click `JChemDraft-0.7.0-macOS-arm64.dmg` and drag JChemDraft onto the Applications folder beside it. If you have an older version, quit it first and choose Replace when prompted.
+1. Double-click `JChemDraft-0.8.0-macOS-arm64.dmg` and drag JChemDraft onto the Applications folder beside it. If you have an older version, quit it first and choose Replace when prompted.
 2. The application carries an ad-hoc signature. On first launch macOS may report that the developer cannot be verified.
     - On macOS 15 or later, double-click JChemDraft once. If macOS blocks it, open System Settings → Privacy & Security, click **Open Anyway** near the bottom of the page and enter your password to confirm.
     - On macOS 14, right-click JChemDraft in Applications, choose **Open**, and click Open in the dialog.
@@ -57,7 +57,7 @@ The Linux package lists its minimum glibc version in README.txt. Ongoing mainten
 
 ### Linux
 
-1. Extract the package with `tar -xzf JChemDraft-0.7.0-Linux-x86_64.tar.gz`.
+1. Extract the package with `tar -xzf JChemDraft-0.8.0-Linux-x86_64.tar.gz`.
 2. **Run without installation.** Open the extracted `JChemDraft` folder and double-click `jchemdraft` or `JChemDraft.desktop`. You can also run `./jchemdraft` from a terminal in that folder.
 3. **Install for your account (optional).** Run `./install.sh` from the extracted folder. This adds JChemDraft and its chick icon to the applications menu and associates `.cdxml`, `.mol` and `.sdf` files with the program.
 4. To uninstall, run `./uninstall.sh`. The uninstaller also supports custom locations, as shown below.
@@ -66,7 +66,7 @@ Choose an installation directory and shortcut options to suit your setup.
 
 ```bash
 # Extract anywhere. To use ~/Apps, create it first with mkdir -p ~/Apps.
-tar -xzf JChemDraft-0.7.0-Linux-x86_64.tar.gz -C ~/Apps
+tar -xzf JChemDraft-0.8.0-Linux-x86_64.tar.gz -C ~/Apps
 
 # From the extraction directory (~/Apps above), enter the program folder.
 cd JChemDraft
@@ -398,7 +398,7 @@ Press `Ctrl+Shift+E` to expand abbreviations into full structures. You can also 
 
 ### Converting between IUPAC names and structures
 
-JChemDraft includes a C++20 engine for generating and interpreting chemical names. Its offline dictionary contains nearly 8,000 entries.
+JChemDraft integrates MIT-licensed Cambridge OPSIN 2.9.0 compiled ahead-of-time via open-source GraalVM Community Edition into a zero-JVM native helper (`jchemdraft-opsin`, bundled in Linux and macOS packages and automatically discovered at `tools/opsin/jchemdraft-opsin.exe` on Windows) for systematic name-to-structure parsing, paired with a C++20 bidirectional naming engine and an offline fallback dictionary of nearly 8,000 entries.
 
 - **Name a selected structure (`Ctrl+N`).** Select an organic molecule with a selection box or a double-click, then press **`Ctrl+N`** or choose “Generate IUPAC Name Below Structure” in the right sidebar. The engine considers functional-group priorities, parent structures including fused, biphenyl, bridged, and spiro systems, the lowest set of locants, and `(R)/(S)` and `(E)/(Z)` stereodescriptors. It **centers the systematic name directly below the molecule**, italicizing stereodescriptors, heteroatom locants such as `N`, and prefixes such as `tert-`.
 - **Draw a structure from an English name.** Accepted names include systematic substitutive names such as `(2R)-butan-2-ol`, `(2Z)-but-2-enoic acid`, `1,4-bis(2-chloroethyl)benzene`, `4-chloro-4'-methyl-1,1'-biphenyl`, and `N,N-dimethylethanamide`. Other examples include functional-class names such as `ethyl ethanoate` and `phenylboronic acid`, and common names of drugs, natural products, amino acids, and laboratory solvents.
@@ -480,7 +480,7 @@ Open a ChemDraw `.cdxml` file directly to display the following features.
 - **Integrated GPUs and Apple Silicon.** With zero-copy unified memory, the GPU reads data written by the CPU directly. On macOS, MoltenVK translates Vulkan to Metal.
 - **Multicore CPUs.** Geometry calculations for large documents are distributed across CPU cores, with preference for performance cores on Apple Silicon.
 - **Software canvas.** If no Vulkan driver is available, as can happen in a remote desktop session or virtual machine, JChemDraft switches to a multicore software canvas. Bond previews, hover direction markers, lassos, selection marquees, and selection frames are all available. To diagnose a graphics issue, start with `--software-canvas` or set `JCHEMDRAFT_SOFTWARE_CANVAS=1`.
-- The video memory limit is selected automatically for the GPU, up to 1 GiB.
+- The video memory limit scales automatically with the GPU (providing at least a 2 GiB ceiling on 64-bit systems while keeping initial per-frame instance buffers at 512 KiB), requiring no manual tuning.
 
 ## Keyboard shortcut reference
 
@@ -528,7 +528,7 @@ The same actions are available on macOS. Use these Mac keyboard equivalents for 
 
 **macOS says that the app cannot be opened because the developer cannot be verified.** On macOS 15 or later, double-click the app once, then open System Settings → Privacy & Security and choose “Open Anyway.” On macOS 14, right-click JChemDraft and choose “Open.” The Terminal alternative is `xattr -dr com.apple.quarantine /Applications/JChemDraft.app`.
 
-**On macOS, the bond preview or selection frame is missing, or the app stops responding.** The fix is included in macOS development builds from 0.4.0 onward. Replace the installed app with the version in `JChemDraft-0.7.0-macOS-arm64.dmg`. If the problem persists, run `/Applications/JChemDraft.app/Contents/MacOS/JChemDraft --probe-gpu` in Terminal to check GPU detection. You can also start the software canvas using `open -a JChemDraft --args --software-canvas`. Send us the results.
+**On macOS, the bond preview or selection frame is missing, or the app stops responding.** The fix is included in macOS development builds from 0.4.0 onward. Replace the installed app with the version in `JChemDraft-0.8.0-macOS-arm64.dmg`. If the problem persists, run `/Applications/JChemDraft.app/Contents/MacOS/JChemDraft --probe-gpu` in Terminal to check GPU detection. You can also start the software canvas using `open -a JChemDraft --args --software-canvas`. Send us the results.
 
 **Pressing `⌘H` on a Mac hides the window.** Earlier versions let macOS interpret `⌘H` as Hide. In the current version, the shortcut selects a hashed wedge when the canvas has focus. Click the JChemDraft icon in the Dock to show hidden windows.
 
@@ -551,7 +551,7 @@ The paths below are relative to the **root of the source tree (`./`)**, whether 
 | `shaders/` | Vulkan vertex and fragment shaders, compiled with `qsb` and embedded at build time. |
 | `resources/` | Application icons, embedded fonts, 25 categories of molecular templates, 14 journal style presets and the offline IUPAC lexicon. |
 | `packaging/` | Packaging scripts and installer templates for Linux, Windows and macOS. `build_macos_native.py` builds the native Mac application and its DMG. |
-| `tools/` | Open-source IUPAC lexicon compiler (`compile_iupac_lexicon.py`) and template/style generator (`build_open_templates.py`). The `macos/` subdirectory contains native build and diagnostic scripts. |
+| `tools/` | Zero-JVM native OPSIN builder (`build_opsin_native.py`), fallback IUPAC lexicon compiler (`compile_iupac_lexicon.py`), and template/style generator (`build_open_templates.py`). The `macos/` subdirectory contains native build and diagnostic scripts. |
 | `docs/manual/` | Chinese and English TeX masters, the `tex2md.py` converter and the versioned Markdown and PDF manuals. |
 
 ### Build requirements
@@ -637,7 +637,7 @@ cp build/jchemdraft ~/Apps/JChemDraft-dev/
 
 > For a desktop icon, a menu entry and `.cdxml` file associations, create the Linux distribution with `packaging/build_linux.py`. Then run `./install.sh --prefix <directory>` as described under Linux installation.
 
-Run the following commands from the repository root. When updating the manuals, edit both TeX masters in TeXstudio. Each uses the language and project version in its filename, as in `JChemDraft_EN_Manual_0.7.0.tex`. For a new release, update the version in both filenames and on both covers to match `CMakeLists.txt`. Each generated Markdown or PDF file takes its name from the corresponding master.
+Run the following commands from the repository root. When updating the manuals, edit both TeX masters in TeXstudio. Each uses the language and project version in its filename, as in `JChemDraft_EN_Manual_0.8.0.tex`. For a new release, update the version in both filenames and on both covers to match `CMakeLists.txt`. Each generated Markdown or PDF file takes its name from the corresponding master.
 
 | **Command** | **Result** |
 | --- | --- |

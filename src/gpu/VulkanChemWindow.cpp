@@ -65,15 +65,21 @@ public:
         adapterInfo_ = VulkanDeviceSelector::inspectPhysicalDevice(
             win_->physicalDevice(), 0, win_->vulkanInstance()->vkInstance());
 
-        // Automatically scale internal GPU memory pool ceiling to hardware capacity (up to 1 GiB)
-        // while staying conservative on 32-bit x86 address space if ever built for 32-bit Win32.
-        if (adapterInfo_.deviceLocalBytes > 0) {
-            uint64_t quarterDevice = adapterInfo_.deviceLocalBytes / 4ULL;
-            constexpr uint64_t kMaxCap = (sizeof(void*) == 4)
-                ? (256ULL * 1024ULL * 1024ULL)
-                : (1024ULL * 1024ULL * 1024ULL);
-            win_->vramBudgetCapBytes_ = std::clamp<uint64_t>(
-                quarterDevice, 128ULL * 1024ULL * 1024ULL, kMaxCap);
+        // Automatically scale internal GPU memory pool ceiling to hardware capacity (>= 2 GiB or half of
+        // device-local heap on 64-bit, keeping initial per-frame allocation lean at 512 KiB) while staying
+        // conservative on 32-bit x86 address space if ever built for 32-bit Win32.
+        if (!win_->hasExplicitVramCap_) {
+            if constexpr (sizeof(void*) == 4) {
+                if (adapterInfo_.deviceLocalBytes > 0) {
+                    win_->vramBudgetCapBytes_ = std::clamp<uint64_t>(
+                        adapterInfo_.deviceLocalBytes / 4ULL,
+                        128ULL * 1024ULL * 1024ULL,
+                        256ULL * 1024ULL * 1024ULL);
+                }
+            } else {
+                constexpr uint64_t kMin64Cap = 2048ULL * 1024ULL * 1024ULL; // 2 GiB (> 33.5M 64-byte primitives)
+                win_->vramBudgetCapBytes_ = std::max<uint64_t>(kMin64Cap, adapterInfo_.deviceLocalBytes / 2ULL);
+            }
         }
 
 #if defined(__APPLE__)

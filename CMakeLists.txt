@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 cmake_minimum_required(VERSION 3.22)
-project(jchemdraft VERSION 0.7.0 LANGUAGES CXX)
+project(jchemdraft VERSION 0.8.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -158,4 +158,14 @@ if(JCHEMDRAFT_BUILD_TESTS)
     add_executable(test_core_and_gpu tests/test_core_and_gpu.cpp)
     target_link_libraries(test_core_and_gpu PRIVATE xdc_engine Qt6::Test)
     add_test(NAME CoreAndGpuVerification COMMAND test_core_and_gpu)
+    if(WIN32)
+        set(_OPSIN_HELPER_REL "${CMAKE_CURRENT_SOURCE_DIR}/build-opsin-cache/windows-x86_64/jchemdraft-opsin.exe")
+    elseif(APPLE)
+        set(_OPSIN_HELPER_REL "${CMAKE_CURRENT_SOURCE_DIR}/build-opsin-cache/macos-arm64/jchemdraft-opsin")
+    else()
+        set(_OPSIN_HELPER_REL "${CMAKE_CURRENT_SOURCE_DIR}/build-opsin-cache/linux-x86_64/jchemdraft-opsin")
+    endif()
+    set_tests_properties(CoreAndGpuVerification PROPERTIES
+        ENVIRONMENT "JCHEMDRAFT_OPSIN_BIN=${_OPSIN_HELPER_REL};JCHEMDRAFT_OPSIN_JAR=${CMAKE_CURRENT_SOURCE_DIR}/build-opsin-cache/jchemdraft-opsin-2.9.0.jar"
+    )
 endif()

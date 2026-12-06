@@ -3853,6 +3853,36 @@ std::vector<uint32_t> ChemGraph::addIndoleTemplate(Vec2 center, float bondLength
 // ============================================================================
 // #36 Automatic 3D Bond Crossing Gap Solver (Front-Back Bridgehead Occlusion!)
 // ============================================================================
+void ChemGraph::ensureBondSpatialGrid() const {
+    if (bondGrid_.readyRev.load(std::memory_order_acquire) == revision_) return;
+    std::lock_guard<std::mutex> lk(bondGrid_.mtx);
+    if (bondGrid_.readyRev.load(std::memory_order_relaxed) == revision_) return;
+
+    bondGrid_.cells.clear();
+    bondGrid_.cells.reserve(bonds_.size() / 4 + 16);
+    constexpr float invCell = 1.0f / LazyBondSpatialGrid::kCellSizePt;
+    for (size_t j = 0; j < bonds_.size(); ++j) {
+        const Bond& b = bonds_[j];
+        const Atom* a0 = findAtom(b.atomA);
+        const Atom* a1 = findAtom(b.atomB);
+        if (!a0 || !a1) continue;
+        const float minX = std::min(a0->pos.x, a1->pos.x) - 0.5f;
+        const float minY = std::min(a0->pos.y, a1->pos.y) - 0.5f;
+        const float maxX = std::max(a0->pos.x, a1->pos.x) + 0.5f;
+        const float maxY = std::max(a0->pos.y, a1->pos.y) + 0.5f;
+        const int32_t cx0 = static_cast<int32_t>(std::floor(minX * invCell));
+        const int32_t cy0 = static_cast<int32_t>(std::floor(minY * invCell));
+        const int32_t cx1 = static_cast<int32_t>(std::floor(maxX * invCell));
+        const int32_t cy1 = static_cast<int32_t>(std::floor(maxY * invCell));
+        for (int32_t cy = cy0; cy <= cy1; ++cy) {
+            for (int32_t cx = cx0; cx <= cx1; ++cx) {
+                bondGrid_.cells[{cx, cy}].push_back(j);
+            }
+        }
+    }
+    bondGrid_.readyRev.store(revision_, std::memory_order_release);
+}
+
 std::vector<std::pair<Vec2, Vec2>> ChemGraph::computeBondVisibleSegmentsWithCrossingGaps(
     uint32_t bondId, Vec2 clippedStart, Vec2 clippedEnd, float gapRadiusPt) const {
     std::vector<std::pair<Vec2, Vec2>> out;
@@ -3880,18 +3910,18 @@ std::vector<std::pair<Vec2, Vec2>> ChemGraph::computeBondVisibleSegmentsWithCros
 
     std::vector<std::pair<float, float>> cutIntervalsT;
 
-    for (size_t j = 0; j < bonds_.size(); ++j) {
-        if (j == myIdx) continue;
+    auto evaluateCandidate = [&](size_t j) {
+        if (j == myIdx || j >= bonds_.size()) return;
         const Bond& other = bonds_[j];
         if (other.atomA == b->atomA || other.atomA == b->atomB ||
             other.atomB == b->atomA || other.atomB == b->atomB) {
-            continue;
+            return;
         }
         const Atom* oa0 = findAtom(other.atomA);
         const Atom* oa1 = findAtom(other.atomB);
-        if (!oa0 || !oa1) continue;
-        if (oa0->newmanRingRadiusPt > 0.1f || oa1->newmanRingRadiusPt > 0.1f) continue;
-        if (oa0->nodeKind == SpecialNodeKind::VariableAttachment || oa1->nodeKind == SpecialNodeKind::VariableAttachment) continue;
+        if (!oa0 || !oa1) return;
+        if (oa0->newmanRingRadiusPt > 0.1f || oa1->newmanRingRadiusPt > 0.1f) return;
+        if (oa0->nodeKind == SpecialNodeKind::VariableAttachment || oa1->nodeKind == SpecialNodeKind::VariableAttachment) return;
 
         // Exact 3D projective crossing-point depth when either bond carries 3D perspective Z (`|posZ| > 1e-3`):
         // Evaluate `z(t)` right at the 2D intersection `(tFullB, uFullOther)` so skew 3D bonds NEVER mis-order!
@@ -3917,7 +3947,7 @@ std::vector<std::pair<Vec2, Vec2>> ChemGraph::computeBondVisibleSegmentsWithCros
         } else {
             otherInFront = (other.zLayer > b->zLayer) || (other.zLayer == b->zLayer && j > myIdx);
         }
-        if (!otherInFront) continue;
+        if (!otherInFront) return;
 
         float hitT = 0.0f;
         if (segmentIntersectionInterior(clippedStart, clippedEnd, oa0->pos, oa1->pos, 0.10f, &hitT, nullptr)) {
@@ -3926,6 +3956,43 @@ std::vector<std::pair<Vec2, Vec2>> ChemGraph::computeBondVisibleSegmentsWithCros
                             other.stereo == BondStereo::SolidWedgeRev) ? 1.15f : 0.0f;
             float dt = (gapRadiusPt + extraR) / segLen;
             cutIntervalsT.push_back({std::max(0.0f, hitT - dt), std::min(1.0f, hitT + dt)});
+        }
+    };
+
+    if (bonds_.size() <= 96) {
+        for (size_t j = 0; j < bonds_.size(); ++j) {
+            evaluateCandidate(j);
+        }
+    } else {
+        ensureBondSpatialGrid();
+        constexpr float invCell = 1.0f / LazyBondSpatialGrid::kCellSizePt;
+        const float minX = std::min(clippedStart.x, clippedEnd.x) - 0.5f;
+        const float minY = std::min(clippedStart.y, clippedEnd.y) - 0.5f;
+        const float maxX = std::max(clippedStart.x, clippedEnd.x) + 0.5f;
+        const float maxY = std::max(clippedStart.y, clippedEnd.y) + 0.5f;
+        const int32_t cx0 = static_cast<int32_t>(std::floor(minX * invCell));
+        const int32_t cy0 = static_cast<int32_t>(std::floor(minY * invCell));
+        const int32_t cx1 = static_cast<int32_t>(std::floor(maxX * invCell));
+        const int32_t cy1 = static_cast<int32_t>(std::floor(maxY * invCell));
+        if (cx0 == cx1 && cy0 == cy1) {
+            auto cit = bondGrid_.cells.find({cx0, cy0});
+            if (cit != bondGrid_.cells.end()) {
+                for (size_t j : cit->second) evaluateCandidate(j);
+            }
+        } else {
+            std::vector<size_t> candIndices;
+            candIndices.reserve(32);
+            for (int32_t cy = cy0; cy <= cy1; ++cy) {
+                for (int32_t cx = cx0; cx <= cx1; ++cx) {
+                    auto cit = bondGrid_.cells.find({cx, cy});
+                    if (cit != bondGrid_.cells.end()) {
+                        candIndices.insert(candIndices.end(), cit->second.begin(), cit->second.end());
+                    }
+                }
+            }
+            std::sort(candIndices.begin(), candIndices.end());
+            candIndices.erase(std::unique(candIndices.begin(), candIndices.end()), candIndices.end());
+            for (size_t j : candIndices) evaluateCandidate(j);
         }
     }
 

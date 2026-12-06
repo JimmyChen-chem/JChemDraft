@@ -4,7 +4,9 @@
 #pragma once
 
 #include "ChemTypes.hpp"
+#include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -602,6 +604,7 @@ public:
     std::vector<uint32_t> addIndoleTemplate(Vec2 center, float bondLengthPt);
 
     // #36 3D Bond Crossing Gap Segments (returns 1 or more non-overlapping sub-segments for `bondId`)
+    void ensureBondSpatialGrid() const;
     std::vector<std::pair<Vec2, Vec2>> computeBondVisibleSegmentsWithCrossingGaps(
         uint32_t bondId, Vec2 clippedStart, Vec2 clippedEnd, float gapRadiusPt = 3.2f) const;
 
@@ -724,6 +727,42 @@ private:
     std::unordered_map<uint32_t, size_t> tlcPlateIndexById_;
     std::unordered_map<uint32_t, std::vector<uint32_t>> adjBonds_;
     uint32_t nextTlcSpotId_ = 1;
+
+    struct LazyBondSpatialGrid {
+        static constexpr float kCellSizePt = 48.0f;
+        struct CellCoord {
+            int32_t cx = 0;
+            int32_t cy = 0;
+            bool operator==(const CellCoord& o) const noexcept { return cx == o.cx && cy == o.cy; }
+        };
+        struct CellHash {
+            size_t operator()(const CellCoord& c) const noexcept {
+                uint64_t ux = static_cast<uint32_t>(c.cx);
+                uint64_t uy = static_cast<uint32_t>(c.cy);
+                return static_cast<size_t>((ux * 73856093ULL) ^ (uy * 19349663ULL));
+            }
+        };
+        mutable std::mutex mtx;
+        mutable std::atomic<uint64_t> readyRev{UINT64_MAX};
+        mutable std::unordered_map<CellCoord, std::vector<size_t>, CellHash> cells;
+
+        LazyBondSpatialGrid() = default;
+        LazyBondSpatialGrid(const LazyBondSpatialGrid&) noexcept {}
+        LazyBondSpatialGrid(LazyBondSpatialGrid&&) noexcept {}
+        LazyBondSpatialGrid& operator=(const LazyBondSpatialGrid&) noexcept {
+            std::lock_guard<std::mutex> lk(mtx);
+            readyRev.store(UINT64_MAX, std::memory_order_release);
+            cells.clear();
+            return *this;
+        }
+        LazyBondSpatialGrid& operator=(LazyBondSpatialGrid&&) noexcept {
+            std::lock_guard<std::mutex> lk(mtx);
+            readyRev.store(UINT64_MAX, std::memory_order_release);
+            cells.clear();
+            return *this;
+        }
+    };
+    LazyBondSpatialGrid bondGrid_;
 };
 
 } // namespace xdc

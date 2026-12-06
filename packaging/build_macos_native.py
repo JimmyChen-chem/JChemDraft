@@ -179,12 +179,21 @@ def configure_and_build(jobs):
     run([tool("cmake"), "--build", BUILD, "-j", str(jobs)], env=pkg_env)
 
 
-def run_tests():
+def ensure_opsin_helper():
+    opsin_src = os.path.join(PROJECT, "build-opsin-cache", "macos-arm64", "jchemdraft-opsin")
+    if not os.path.isfile(opsin_src):
+        run([sys.executable, os.path.join(PROJECT, "tools", "build_opsin_native.py"), "--out", opsin_src])
+    return opsin_src
+
+
+def run_tests(opsin_bin=None):
     exe = os.path.join(BUILD, "test_core_and_gpu")
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen",
                QT_PLUGIN_PATH=os.path.join(ENV, "lib", "qt6", "plugins"),
                JCHEMDRAFT_OBABEL_BIN=os.path.join(ENV, "bin", "obabel"),
                BABEL_LIBDIR=ob_plugin_dir(), BABEL_DATADIR=ob_data_dir())
+    if opsin_bin and os.path.isfile(opsin_bin):
+        env["JCHEMDRAFT_OPSIN_BIN"] = opsin_bin
     run([exe], env=env, cwd=BUILD)
 
 
@@ -210,7 +219,7 @@ def copy_lib(src, dst_dir, name):
     return dst
 
 
-def assemble_app(version):
+def assemble_app(version, opsin_src=None):
     shutil.rmtree(APP, ignore_errors=True)
     contents = os.path.join(APP, "Contents")
     macos, fw, res = (os.path.join(contents, d) for d in ("MacOS", "Frameworks", "Resources"))
@@ -234,6 +243,14 @@ def assemble_app(version):
     for rp in rpaths(ob_exe):
         run(["/usr/bin/install_name_tool", "-delete_rpath", rp, ob_exe])
     run(["/usr/bin/install_name_tool", "-add_rpath", "@executable_path/../Frameworks", ob_exe])
+
+    # Bundle standalone zero-JVM OPSIN 2.9.0 helper (`jchemdraft-opsin`, MIT with GraalVM CE GPL-2.0-with-Classpath-exception)
+    if opsin_src and os.path.isfile(opsin_src):
+        opsin_exe = os.path.join(macos, "jchemdraft-opsin")
+        shutil.copy2(opsin_src, opsin_exe)
+        os.chmod(opsin_exe, 0o755)
+        for rp in rpaths(opsin_exe):
+            run(["/usr/bin/install_name_tool", "-delete_rpath", rp, opsin_exe])
 
     for lic in ("LICENSE", "THIRD_PARTY_LICENSES.md"):
         src_lic = os.path.join(PROJECT, lic)
@@ -325,7 +342,7 @@ def sign_and_verify():
     for root, _, files in os.walk(APP):
         for fn in files:
             p = os.path.join(root, fn)
-            if fn.endswith((".dylib", ".so")) or (os.path.basename(root) == "MacOS" and fn == "obabel"):
+            if fn.endswith((".dylib", ".so")) or (os.path.basename(root) == "MacOS" and fn in ("obabel", "jchemdraft-opsin")):
                 machos.append(p)
     for p in sorted(machos, key=lambda x: -x.count("/")):
         run(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", p], stdout=subprocess.DEVNULL)
@@ -379,6 +396,17 @@ def smoke_test_bundle():
         sys.exit("Bundled standalone obabel conversion smoke test failed")
     log(f"Bundled standalone obabel OK: {ob_r.stdout.strip()}")
 
+    # Verify bundled zero-JVM jchemdraft-opsin helper inside clean environment (no JAVA_HOME)
+    opsin_bundled = os.path.join(APP, "Contents", "MacOS", "jchemdraft-opsin")
+    if os.path.isfile(opsin_bundled):
+        op_r = subprocess.run([opsin_bundled, "-osmi"], input="(2R)-butan-2-ol\nspiro[4.5]decan-2-one\n",
+                              env=clean, text=True, capture_output=True, timeout=30)
+        lines = [ln.strip() for ln in op_r.stdout.splitlines() if ln.strip()]
+        if op_r.returncode != 0 or len(lines) != 2 or "O" not in lines[0]:
+            log(op_r.stderr[-2000:])
+            sys.exit("Bundled standalone jchemdraft-opsin smoke test failed")
+        log(f"Bundled standalone jchemdraft-opsin OK: {lines}")
+
     # Verify headless CDXML -> SVG export from bundled .app
     sample_cdxml = os.path.join(PROJECT, "docs", "manual", "structure.cdxml")
     with tempfile.TemporaryDirectory(dir=BUILD) as scratch:
@@ -420,16 +448,18 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-dmg", action="store_true")
     ap.add_argument("--skip-tests", action="store_true")
+    ap.add_argument("--without-opsin", action="store_true", help="skip building/bundling standalone jchemdraft-opsin")
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 8)
     a = ap.parse_args()
     if sys.platform != "darwin":
         sys.exit("build_macos_native.py must run on macOS.")
     check_env()
     ver = project_version()
+    opsin_src = None if a.without_opsin else ensure_opsin_helper()
     configure_and_build(a.jobs)
     if not a.skip_tests:
-        run_tests()
-    assemble_app(ver)
+        run_tests(opsin_src)
+    assemble_app(ver, opsin_src)
     sign_and_verify()
     smoke_test_bundle()
     if not a.no_dmg:

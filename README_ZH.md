@@ -132,7 +132,7 @@ JChemDraft 的开发参考或集成了以下开源软件、图形学算法与国
   year         = {2026},
   publisher    = {Zenodo},
   version      = {0.8.0},
-  doi          = {10.5281/zenodo.24877397},
-  url          = {https://doi.org/10.5281/zenodo.24877397}
+  doi          = {10.5281/zenodo.24889607},
+  url          = {https://doi.org/10.5281/zenodo.24889607}
 }
 ```

@@ -5,17 +5,29 @@
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24877397.svg)](https://doi.org/10.5281/zenodo.24877397)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-blue.svg)](LICENSE)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
-[![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20macOS%20arm64%20%7C%20Windows%20x64-brightgreen.svg)](#从源码编译与运行测试)
+[![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20MacOS%20arm64%20%7C%20Windows%20x64-brightgreen.svg)](#从源码编译与运行测试)
 
 [English README](README.md) | [中文用户手册 (PDF)](docs/manual/JChemDraft_CN_Manual_0.7.0.pdf) | [English Manual (PDF)](docs/manual/JChemDraft_EN_Manual_0.7.0.pdf) | [更新日志](CHANGELOG.md) | [第三方许可声明](THIRD_PARTY_LICENSES.md) | [源码获取说明](SOURCE-AVAILABILITY.md)
+
+<p align="center">
+  <img src="docs/manual/figures/main_window.png" alt="JChemDraft MacOS 版本主界面" width="100%">
+  <br>
+  <sub><b>MacOS 版本主界面</b></sub>
+</p>
+
+<p align="center">
+  <img src="docs/manual/figures/structure_menu.png" alt="JChemDraft 丰富的功能界面" width="93%">
+  <br>
+  <sub><b>丰富的功能界面</b></sub>
+</p>
 
 ---
 
 ## 项目简介
 
-**JChemDraft** 是一款开源、原生跨平台（**Linux**、**macOS Apple Silicon**、**Windows**），支持中英双语的二维化学结构、立体构象、反应机理与实验图谱预测的绘图软件。
+**JChemDraft** 是一款开源、原生跨平台（**Linux**、**MacOS**、**Windows**），支持中英双语的二维化学结构、立体构象、反应机理与实验图谱预测的绘图软件。
 
-软件基于现代 **C++20** 与 **Qt 6** 构建，结合多核并行批处理管线（`ParallelExecutor`）与单 Draw Call 实例化 Vulkan 1.2（macOS 版本经 MoltenVK）有符号距离场（SDF）渲染器，并提供渲染一致的 Qt `QPainter` 软件画布回退模式（`--software-canvas`）。将每个化学图元（包含键、楔形键、环填充、反应箭头、括号与字形）紧凑封装为 64 字节的 `SdfInstance`，配合抗锯齿 SDF 字形图集与自适应显存预算，在 GPU 路径上以单次实例化绘制调用完成提交。
+软件基于现代 **C++20** 与 **Qt 6** 构建，结合多核并行批处理管线（`ParallelExecutor`）与单 Draw Call 实例化 Vulkan 1.2（MacOS 版本经 MoltenVK）有符号距离场（SDF）渲染器，并提供渲染一致的 Qt `QPainter` 软件画布回退模式（`--software-canvas`）。将每个化学图元（包含键、楔形键、环填充、反应箭头、括号与字形）紧凑封装为 64 字节的 `SdfInstance`，配合抗锯齿 SDF 字形图集与自适应显存预算，在 GPU 路径上以单次实例化绘制调用完成提交。
 
 ---
 
@@ -24,6 +36,11 @@
 - **原生多核支持与实例化 Vulkan SDF 渲染**
   - 单次实例化绘制调用提交化学图元（64 字节/`SdfInstance`），支持核显统一内存零拷贝与独显缓冲流式策略，并在无 Vulkan 环境下自动回退 `QPainter` 软件画布；
   - 支持命令行无窗口批量导出（`jchemdraft in.cdxml --export out.svg|pdf|png|jpg`）。
+- **强大的 ChemDraw CDXML 原生双向兼容性**
+  - 无需外部依赖，原生双向解析与写出 `.cdxml` 文档（注：不支持私有二进制 `.cdx`），高精度识别并还原：
+    - **版面、色彩与富文本精度**：精确还原物理 `pt` 坐标与三维 `xyz` 坐标、多页画布网格（`HeightPages`/`WidthPages`）、全局键长线宽与双键间距参数、`<colortable>` RGB 墨水色与原子及化学键高亮底色，以及 `<fonttable>` 字体族、字号、粗斜体与 `<s>` 上下标富文本样式段；
+    - **原子、基团缩写与立体标记精度**：完整识别同位素质量数、形式电荷、跨嵌套 `<fragment>` 继承的可见 `(R)/(S)` 构型与原子编号 `<objecttag>` 标记、`Nickname` 常见基团缩写（如 `Boc`、`OTs`、`CF3`，自动过滤隐藏展开子图避免重影）、多中心配位节点（$\eta^n$ `MultiAttachment`）及可变连接点（`VariableAttachment` / `ExternalConnectionPoint`）；
+    - **键型、机理箭头与矢量着色精度**：精准解析单键、双键、居中双键、三键、芳环与半虚线双键，实楔、虚楔、空心楔、平行虚线、波浪键、前侧加粗透视双键及化学键前后置遮罩层级；完整还原直线、任意弧度电子转移弯箭头、单电子鱼钩箭头、逆合成、空心块、可逆平衡、共振与禁阻（打叉或双斜杠）反应箭头，以及三次贝塞尔开放或闭合曲线、`Solid`/`Shaded`/`Faded` 渐变填充、`<ColoredMolecularArea>` 芳环填色、单双侧方括号/圆括号/花括号及带阴影圆角矩形与椭圆边框。
 - **支持出版级的有机化学格式要求与反应机理绘图**
   - 完整键型与立体化学工具：单/双/三/芳环、实楔/虚楔/空心/波浪/配位/加粗键；
   - 弯箭头、鱼钩箭头、逆合成、空心块与可逆平衡箭头；环填充与闭合钢笔曲线阴影/渐隐；可旋转箭头与标注；括号、轨道与支持实时编辑 $R_f$ 的交互式 TLC 薄层色谱板；
@@ -31,6 +48,8 @@
 - **内置化学信息学与双语支持**
   - 原生 CIP `(R)/(S)/(E)/(Z)` 构型感知、有理数高斯消元反应配平、一级 ¹H NMR 裂分模拟、基于 MIT 协议 OPSIN 2.9.0 词表与 IUPAC 规则的原生命名解析器、14 套期刊排版预设（ACS 1996、Nature、RSC、Wiley、Angewandte Chemie、Science of Synthesis 等）与 25 类共 372 个开源二维模板（例如含严格三配位拓扑校验的 C20/C26/C60/C70 富勒烯笼）；
   - 内置中英双语界面（`编辑 → 设置…` / `Ctrl+,`）及嵌入式 DejaVu Sans 与 Droid Sans CJK 字体。
+- **更多的内置工具**
+  - 二维整洁化、平面上模拟三维构象扭转、透视旋转、景深阴影、立体构型标定、键前后置遮罩、基团缩写收展、多中心配位、可变连接点、元素与同位素、多肽序列构建、反应配平、逆合成断键、计量比计算、氢谱模拟、化合价检查、凯库勒切换、结构翻转、透视倾斜、对齐与分布、系统命名、名称转结构、结构模板库、期刊样式预设、薄层色谱板、分子轨道模板、精确质量分析。
 
 ---
 
@@ -42,7 +61,7 @@
 | **MDL V2000 MOL** (`.mol`) | 支持（GUI 与 CLI） | 支持（GUI） | 支持（文本） | 否（仅非 V2000 时回退） | 原生 C++20 V2000 读写，保留楔形键、`M  CHG`、`M  ISO` 与芳香键类型 `4`。 |
 | **MDL SDF** (`.sdf`) | 单条记录（GUI 与 CLI） | 单条记录（GUI） | 支持（文本） | 否（仅非 V2000 时回退） | 仅导入首条分子记录；遇到多记录 SDF 或属性块（`> <...>`）会在 `stderr` 打印明确警告且不保留附加属性。 |
 | **SMILES** | 支持（粘贴/菜单） | 支持 | 支持 | **是** | 通过独立外部 `obabel` 子进程调用 `-ismi -omol --gen2d` / `-imol -ocan`。 |
-| **InChI / InChIKey** | — | — | 支持（复制） | **是** | 仅复制导出，经独立外部 `obabel` 子进程生成。 |
+| **InChI / InChIKey** | — | — | 支持 | **是** | 仅复制导出，经独立外部 `obabel` 子进程生成。 |
 | **ChemDoodle XML 样式/模板** (`.cds`, `.cdt`) | 支持（样式/模板加载器） | 否 | 否 | 否 | 仅支持 XML `.cds`/`.cdt`；**不支持**通用 ChemDoodle JSON。 |
 | **W3C SVG 1.1** (`.svg`) | 否 | 支持（GUI 与 CLI `--export`） | 支持 | 否 | 文件导出按 **1:1 物理 `pt` 尺寸**输出（`width`/`height` 与 `viewBox` 及期刊键长预设严格一致），文字默认转为 `<path>` 轮廓；剪贴板 SVG 采用 2.4× 演示尺寸便于直接粘贴至文稿或演示的幻灯片中。 |
 | **多页矢量 PDF** (`.pdf`) | 否 | 支持（GUI 与 CLI `--export`） | 否 | 否 | 由 Qt `QPdfWriter` 原生按 72 pt/in 输出。 |
@@ -81,3 +100,21 @@ python3 tools/compile_iupac_lexicon.py --opsin-jar /path/to/opsin-core-2.9.0.jar
 - **开源协议**：**GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**，完整正文见 [`LICENSE`](LICENSE)，第三方完整许可正文见 [`LICENSES/`](LICENSES/)，组件与独立 `obabel` 边界说明见 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)，二进制发版对应源码政策见 [`SOURCE-AVAILABILITY.md`](SOURCE-AVAILABILITY.md)。
 - **贡献与安全报告**：见 [`CONTRIBUTING.md`](CONTRIBUTING.md) 与 [`SECURITY.md`](SECURITY.md)。
 - **作者**：**Jimmy Chen**（项目介绍页：[www.hajimmy.top/jchemdraft](https://www.hajimmy.top/jchemdraft)），永久软件归档 DOI：[10.5281/zenodo.24877397](https://doi.org/10.5281/zenodo.24877397)，引用元数据见 [`CITATION.cff`](CITATION.cff)。
+
+---
+
+## Cite
+
+如果 JChemDraft 对您的科研作图、课程教学或论文发表有所助益，欢迎引用本软件：
+
+```bibtex
+@software{chen2026jchemdraft,
+  author       = {Chen, Jingming},
+  title        = {{JChemDraft: Native Cross-Platform C++20 and Vulkan SDF 2D Chemical Structure Editor}},
+  year         = {2026},
+  publisher    = {Zenodo},
+  version      = {0.7.0},
+  doi          = {10.5281/zenodo.24877398},
+  url          = {https://doi.org/10.5281/zenodo.24877398}
+}
+```

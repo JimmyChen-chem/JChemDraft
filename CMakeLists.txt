@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 cmake_minimum_required(VERSION 3.22)
-project(jchemdraft VERSION 0.8.0 LANGUAGES CXX)
+project(jchemdraft VERSION 0.9.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -96,6 +96,8 @@ add_library(xdc_engine STATIC
     src/core/StyleSheet.cpp
     src/core/PageGrid.cpp
     src/core/ChemGraph.cpp
+    src/core/Stoichiometry.cpp
+    src/core/CdxmlCompat.cpp
     src/core/SpatialIndex.cpp
     src/core/IupacNomenclature.cpp
     src/core/IoOpenBabel.cpp

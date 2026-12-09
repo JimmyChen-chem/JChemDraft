@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "ChemGraph.hpp"
+#include "Stoichiometry.hpp"
 #include "StyleSheet.hpp"
 #include "SpatialIndex.hpp"
 #include <algorithm>
@@ -286,6 +287,7 @@ double standardAtomicWeight(uint8_t z) {
         case 40: return 91.224;
         case 41: return 92.906;
         case 42: return 95.95;
+        case 43: return 98.0;
         case 44: return 101.07;
         case 45: return 102.91;
         case 46: return 106.42;
@@ -301,10 +303,19 @@ double standardAtomicWeight(uint8_t z) {
         case 56: return 137.33;
         case 57: return 138.91;
         case 58: return 140.12;
+        case 59: return 140.908;
+        case 60: return 144.242;
+        case 61: return 145.0;
         case 62: return 150.36;
         case 63: return 151.96;
         case 64: return 157.25;
+        case 65: return 158.925;
+        case 66: return 162.500;
+        case 67: return 164.930;
+        case 68: return 167.259;
+        case 69: return 168.934;
         case 70: return 173.05;
+        case 71: return 174.967;
         case 72: return 178.49;
         case 73: return 180.95;
         case 74: return 183.84;
@@ -317,7 +328,14 @@ double standardAtomicWeight(uint8_t z) {
         case 81: return 204.38;
         case 82: return 207.2;
         case 83: return 208.98;
+        case 84: return 209.0;
+        case 85: return 210.0;
+        case 86: return 222.0;
+        case 87: return 223.0;
+        case 88: return 226.0;
+        case 89: return 227.0;
         case 90: return 232.04;
+        case 91: return 231.036;
         case 92: return 238.03;
         default: return 12.011;
     }
@@ -498,9 +516,20 @@ bool lookupNicknameComposition(const std::string& rawLbl, std::map<uint8_t, int>
     if (lbl == "SPh" || lbl == "PhS")    { outElemCounts = {{16, 1}, {6, 6}, {1, 5}}; return true; }
     if (lbl == "SO2Me" || lbl == "MeO2S"){ outElemCounts = {{16, 1}, {8, 2}, {6, 1}, {1, 3}}; return true; }
     if (lbl == "SO3H" || lbl == "HO3S")  { outElemCounts = {{16, 1}, {8, 3}, {1, 1}}; return true; }
-    if (lbl == "OTBS" || lbl == "TBSO")  { outElemCounts = {{6, 6}, {1, 15}, {8, 1}, {14, 1}}; return true; }
+    if (lbl == "OTBS" || lbl == "TBSO" || lbl == "OTBDMS" || lbl == "TBDMSO")  { outElemCounts = {{6, 6}, {1, 15}, {8, 1}, {14, 1}}; return true; }
+    if (lbl == "OTBDPS" || lbl == "TBDPSO") { outElemCounts = {{6, 16}, {1, 19}, {8, 1}, {14, 1}}; return true; }
+    if (lbl == "OTES" || lbl == "TESO")     { outElemCounts = {{6, 6}, {1, 15}, {8, 1}, {14, 1}}; return true; }
     if (lbl == "OTMS" || lbl == "TMSO")  { outElemCounts = {{6, 3}, {1, 9}, {8, 1}, {14, 1}}; return true; }
     if (lbl == "OTIPS" || lbl == "TIPSO"){ outElemCounts = {{6, 9}, {1, 21}, {8, 1}, {14, 1}}; return true; }
+    if (lbl == "TBS" || lbl == "TBDMS")  { outElemCounts = {{6, 6}, {1, 15}, {14, 1}}; return true; }
+    if (lbl == "TBDPS")                  { outElemCounts = {{6, 16}, {1, 19}, {14, 1}}; return true; }
+    if (lbl == "TIPS")                   { outElemCounts = {{6, 9}, {1, 21}, {14, 1}}; return true; }
+    if (lbl == "TES")                    { outElemCounts = {{6, 6}, {1, 15}, {14, 1}}; return true; }
+    if (lbl == "THP")                    { outElemCounts = {{6, 5}, {1, 9}, {8, 1}}; return true; }
+    if (lbl == "SEM")                    { outElemCounts = {{6, 6}, {1, 15}, {8, 1}, {14, 1}}; return true; }
+    if (lbl == "MEM")                    { outElemCounts = {{6, 4}, {1, 9}, {8, 2}}; return true; }
+    if (lbl == "Tr" || lbl == "Trt")     { outElemCounts = {{6, 19}, {1, 15}}; return true; }
+    if (lbl == "Cy")                     { outElemCounts = {{6, 6}, {1, 11}}; return true; }
     if (lbl == "TMS" || lbl == "SiMe3" || lbl == "Me3Si") { outElemCounts = {{6, 3}, {1, 9}, {14, 1}}; return true; }
     if (lbl == "SiEt3" || lbl == "Et3Si"){ outElemCounts = {{6, 6}, {1, 15}, {14, 1}}; return true; }
     if (lbl == "SnBu3" || lbl == "Bu3Sn"){ outElemCounts = {{50, 1}, {6, 12}, {1, 27}}; return true; }
@@ -921,6 +950,7 @@ void ChemGraph::clear() {
     ringFills_.clear();
     orbitals_.clear();
     tlcPlates_.clear();
+    stoichiometryTables_.clear();
     atomIndexById_.clear();
     bondIndexById_.clear();
     arrowIndexById_.clear();
@@ -932,6 +962,7 @@ void ChemGraph::clear() {
     ringFillIndexById_.clear();
     orbitalIndexById_.clear();
     tlcPlateIndexById_.clear();
+    stoichiometryTableIndexById_.clear();
     adjBonds_.clear();
     nextId_ = 1;
     bumpRevision();
@@ -968,6 +999,7 @@ XDC_DEFINE_FINDERS(TextCaption, findCaption, findCaptionMutable, captions_, capt
 XDC_DEFINE_FINDERS(RingFill, findRingFill, findRingFillMutable, ringFills_, ringFillIndexById_)
 XDC_DEFINE_FINDERS(OrbitalAnnotation, findOrbital, findOrbitalMutable, orbitals_, orbitalIndexById_)
 XDC_DEFINE_FINDERS(TlcPlateAnnotation, findTlcPlate, findTlcPlateMutable, tlcPlates_, tlcPlateIndexById_)
+XDC_DEFINE_FINDERS(StoichiometryTableAnnotation, findStoichiometryTable, findStoichiometryTableMutable, stoichiometryTables_, stoichiometryTableIndexById_)
 
 #undef XDC_DEFINE_FINDERS
 
@@ -1147,6 +1179,17 @@ uint32_t ChemGraph::addTlcPlate(const TlcPlateAnnotation& tlcTemplate) {
     return tlcPlates_.back().id;
 }
 
+uint32_t ChemGraph::addStoichiometryTable(const StoichiometryTableAnnotation& tableTemplate) {
+    StoichiometryTableAnnotation st = tableTemplate;
+    st.id = nextId_++;
+    if (st.rect.minX > st.rect.maxX) std::swap(st.rect.minX, st.rect.maxX);
+    if (st.rect.minY > st.rect.maxY) std::swap(st.rect.minY, st.rect.maxY);
+    stoichiometryTableIndexById_[st.id] = stoichiometryTables_.size();
+    stoichiometryTables_.push_back(std::move(st));
+    bumpRevision();
+    return stoichiometryTables_.back().id;
+}
+
 void ChemGraph::rebuildLookupTables() {
     atomIndexById_.clear();
     bondIndexById_.clear();
@@ -1159,6 +1202,7 @@ void ChemGraph::rebuildLookupTables() {
     ringFillIndexById_.clear();
     orbitalIndexById_.clear();
     tlcPlateIndexById_.clear();
+    stoichiometryTableIndexById_.clear();
     adjBonds_.clear();
 
     for (size_t i = 0; i < atoms_.size(); ++i) {
@@ -1179,6 +1223,7 @@ void ChemGraph::rebuildLookupTables() {
     for (size_t i = 0; i < ringFills_.size(); ++i) ringFillIndexById_[ringFills_[i].id] = i;
     for (size_t i = 0; i < orbitals_.size(); ++i) orbitalIndexById_[orbitals_[i].id] = i;
     for (size_t i = 0; i < tlcPlates_.size(); ++i) tlcPlateIndexById_[tlcPlates_[i].id] = i;
+    for (size_t i = 0; i < stoichiometryTables_.size(); ++i) stoichiometryTableIndexById_[stoichiometryTables_[i].id] = i;
 }
 
 void ChemGraph::syncAttachedSymbols() {
@@ -1308,6 +1353,7 @@ XDC_DEFINE_REMOVE(removeSymbol, symbols_, symbolIndexById_)
 XDC_DEFINE_REMOVE(removeRingFill, ringFills_, ringFillIndexById_)
 XDC_DEFINE_REMOVE(removeOrbital, orbitals_, orbitalIndexById_)
 XDC_DEFINE_REMOVE(removeTlcPlate, tlcPlates_, tlcPlateIndexById_)
+XDC_DEFINE_REMOVE(removeStoichiometryTable, stoichiometryTables_, stoichiometryTableIndexById_)
 
 #undef XDC_DEFINE_REMOVE
 
@@ -1373,11 +1419,28 @@ int ChemGraph::implicitHydrogens(uint32_t atomId) const {
         !a->customLabel.empty()) {
         return 0;
     }
-    ElementInfo info = elementInfo(a->atomicNumber);
+    const uint8_t z = a->atomicNumber;
+    const int q = int(a->charge);
+    ElementInfo info = elementInfo(z);
     int val = int(info.defaultValence);
-    if (a->atomicNumber == 7 && a->charge > 0) val = 4;
-    if (a->atomicNumber == 8 && a->charge < 0) val = 1;
-    if (a->atomicNumber == 6 && a->charge != 0) val = 3;
+    if (q != 0) {
+        if (z == 1) {
+            val = 0; // H+ and H- never carry extra implicit hydrogens
+        } else if (z == 5) {
+            val = (q < 0) ? (3 - q) : std::max(0, 3 - q); // BH4- / BF4- = 4
+        } else if (z == 6) {
+            val = std::max(0, 4 - std::abs(q)); // Carbocation / carbanion = 3
+        } else if (z == 7 || z == 15) {
+            val = std::max(0, 3 + q); // NH4+ / R4P+ = 4; R2N- = 2
+        } else if (z == 8 || z == 16 || z == 34) {
+            val = std::max(0, 2 + q); // RO- / RS- = 1; O2- = 0; H3O+ = 3
+        } else if (z == 9 || z == 17 || z == 35 || z == 53) {
+            val = (q < 0) ? 0 : (1 + q); // F-, Cl-, Br-, I- = 0; R2I+ = 2
+        } else {
+            // Charged metal / main-group ions (Na+, K+, Li+, Mg2+, Ca2+, Fe3+, Al3+, etc.) carry 0 implicit H
+            val = 0;
+        }
+    }
     int h = val - bondOrderSum(atomId);
     return std::max(0, h);
 }
@@ -2344,6 +2407,12 @@ void ChemGraph::translateSelection(const GraphSelectionSet& sel, Vec2 delta) {
             tp->rect.minY += delta.y; tp->rect.maxY += delta.y;
         }
     }
+    for (uint32_t stid : sel.stoichiometryTables) {
+        if (StoichiometryTableAnnotation* st = findStoichiometryTableMutable(stid)) {
+            st->rect.minX += delta.x; st->rect.maxX += delta.x;
+            st->rect.minY += delta.y; st->rect.maxY += delta.y;
+        }
+    }
     syncOwnedCaptions(effAtoms, sel.arrows, sel.captions);
     bumpRevision();
 }
@@ -2423,6 +2492,11 @@ void ChemGraph::scaleSelection(const GraphSelectionSet& sel, Vec2 pivot, float s
         if (TlcPlateAnnotation* tp = findTlcPlateMutable(tlcid)) {
             scaleRect(tp->rect);
             for (auto& sp : tp->spots) sp.radiusPt = std::clamp(sp.radiusPt * scaleFactor, 1.5f, 12.0f);
+        }
+    }
+    for (uint32_t stid : sel.stoichiometryTables) {
+        if (StoichiometryTableAnnotation* st = findStoichiometryTableMutable(stid)) {
+            scaleRect(st->rect);
         }
     }
     for (auto& tc : captions_) {
@@ -2595,7 +2669,9 @@ ChemGraph ChemGraph::extractSubgraph(const GraphSelectionSet& sel) const {
             arrowMap[id] = sub.addArrow(*x);
         }
     }
-    for (uint32_t id : sel.curves)    if (const auto* x = findCurve(id))    sub.addCurve(*x);
+    std::unordered_map<uint32_t, uint32_t> curveMap;
+    std::unordered_map<uint32_t, uint32_t> captionMap;
+    for (uint32_t id : sel.curves)    if (const auto* x = findCurve(id))    curveMap[id] = sub.addCurve(*x);
     for (uint32_t id : sel.boxes)     if (const auto* x = findBox(id))      sub.addBox(*x);
     for (uint32_t id : sel.brackets)  if (const auto* x = findBracket(id))  sub.addBracket(*x);
     for (const auto& tc : captions_) {
@@ -2618,10 +2694,34 @@ ChemGraph ChemGraph::extractSubgraph(const GraphSelectionSet& sel) const {
             cp.ownerId = 0;
             cp.isAutoText = false;
         }
-        sub.addCaption(cp);
+        captionMap[tc.id] = sub.addCaption(cp);
     }
     for (uint32_t id : sel.orbitals)  if (const auto* x = findOrbital(id))  sub.addOrbital(*x);
     for (uint32_t id : sel.tlcPlates) if (const auto* x = findTlcPlate(id)) sub.addTlcPlate(*x);
+    for (uint32_t id : sel.stoichiometryTables) {
+        if (const auto* x = findStoichiometryTable(id)) {
+            StoichiometryTableAnnotation cp = *x;
+            auto remapArrowSrc = [&](uint32_t srcId, ReactionArrowSourceKind kind) -> uint32_t {
+                if (srcId == 0) return 0;
+                if (kind == ReactionArrowSourceKind::PenCurve) return curveMap.count(srcId) ? curveMap[srcId] : 0;
+                if (kind == ReactionArrowSourceKind::TextCaption) return captionMap.count(srcId) ? captionMap[srcId] : 0;
+                return arrowMap.count(srcId) ? arrowMap[srcId] : 0;
+            };
+            cp.sourceArrowId = remapArrowSrc(cp.sourceArrowId, cp.sourceArrowKind);
+            if (cp.sourceArrowId == 0) cp.sourceArrowKind = ReactionArrowSourceKind::None;
+            for (auto& r : cp.reactants) {
+                std::vector<uint32_t> mapped;
+                for (uint32_t aid : r.sourceAtomIds) if (atomMap.count(aid)) mapped.push_back(atomMap[aid]);
+                r.sourceAtomIds = std::move(mapped);
+            }
+            for (auto& p : cp.products) {
+                std::vector<uint32_t> mapped;
+                for (uint32_t aid : p.sourceAtomIds) if (atomMap.count(aid)) mapped.push_back(atomMap[aid]);
+                p.sourceAtomIds = std::move(mapped);
+            }
+            sub.addStoichiometryTable(std::move(cp));
+        }
+    }
     return sub;
 }
 
@@ -2720,10 +2820,14 @@ GraphSelectionSet ChemGraph::mergeSubgraphWithSelection(const ChemGraph& sub, Ve
         arrowMap[ar.id] = narid;
         addedSel.arrows.insert(narid);
     }
+    std::unordered_map<uint32_t, uint32_t> curveMap;
+    std::unordered_map<uint32_t, uint32_t> captionMap;
     for (const auto& cv : sub.curves()) {
         PenCurve cp = cv;
         for (auto& pt : cp.anchors) pt += offsetPt;
-        addedSel.curves.insert(addCurve(cp));
+        uint32_t ncid = addCurve(cp);
+        curveMap[cv.id] = ncid;
+        addedSel.curves.insert(ncid);
     }
     for (const auto& bx : sub.boxes()) {
         FrameBox cp = bx;
@@ -2751,6 +2855,7 @@ GraphSelectionSet ChemGraph::mergeSubgraphWithSelection(const ChemGraph& sub, Ve
             else { cp.ownerKind = CaptionOwnerKind::None; cp.ownerId = 0; }
         }
         uint32_t ncid = addCaption(cp);
+        captionMap[tc.id] = ncid;
         if (cp.ownerKind == CaptionOwnerKind::None) addedSel.captions.insert(ncid);
     }
     for (const auto& ob : sub.orbitals()) {
@@ -2764,6 +2869,32 @@ GraphSelectionSet ChemGraph::mergeSubgraphWithSelection(const ChemGraph& sub, Ve
         cp.rect.minY += offsetPt.y; cp.rect.maxY += offsetPt.y;
         for (auto& sp : cp.spots) sp.id = 0;
         addedSel.tlcPlates.insert(addTlcPlate(cp));
+    }
+    for (const auto& st : sub.stoichiometryTables()) {
+        StoichiometryTableAnnotation cp = st;
+        cp.rect.minX += offsetPt.x; cp.rect.maxX += offsetPt.x;
+        cp.rect.minY += offsetPt.y; cp.rect.maxY += offsetPt.y;
+        if (cp.sourceArrowId != 0) {
+            if (cp.sourceArrowKind == ReactionArrowSourceKind::PenCurve) {
+                cp.sourceArrowId = curveMap.count(cp.sourceArrowId) ? curveMap[cp.sourceArrowId] : 0;
+            } else if (cp.sourceArrowKind == ReactionArrowSourceKind::TextCaption) {
+                cp.sourceArrowId = captionMap.count(cp.sourceArrowId) ? captionMap[cp.sourceArrowId] : 0;
+            } else {
+                cp.sourceArrowId = arrowMap.count(cp.sourceArrowId) ? arrowMap[cp.sourceArrowId] : 0;
+            }
+            if (cp.sourceArrowId == 0) cp.sourceArrowKind = ReactionArrowSourceKind::None;
+        }
+        for (auto& r : cp.reactants) {
+            std::vector<uint32_t> mapped;
+            for (uint32_t aid : r.sourceAtomIds) if (atomMap.count(aid)) mapped.push_back(atomMap[aid]);
+            r.sourceAtomIds = std::move(mapped);
+        }
+        for (auto& p : cp.products) {
+            std::vector<uint32_t> mapped;
+            for (uint32_t aid : p.sourceAtomIds) if (atomMap.count(aid)) mapped.push_back(atomMap[aid]);
+            p.sourceAtomIds = std::move(mapped);
+        }
+        addedSel.stoichiometryTables.insert(addStoichiometryTable(cp));
     }
     return addedSel;
 }
@@ -2826,6 +2957,11 @@ Rect2D ChemGraph::computeBounds() const {
     for (const auto& tp : tlcPlates_) {
         addPt({tp.rect.minX - 6.0f, tp.rect.minY - (tp.eluentText.empty() ? 4.0f : 14.0f)});
         addPt({tp.rect.maxX + 28.0f, tp.rect.maxY + 14.0f});
+    }
+    for (const auto& st : stoichiometryTables_) {
+        Rect2D tb = computeStoichiometryTableLayout(st, "Arial").totalBoundsWithHeaders;
+        addPt({tb.minX - 4.0f, tb.minY - 2.0f});
+        addPt({tb.maxX + 4.0f, tb.maxY + 4.0f});
     }
     if (!init) return {0.0f, 0.0f, 200.0f, 150.0f};
     return r.expanded(16.0f);

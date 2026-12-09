@@ -468,6 +468,7 @@ inline ElementInfo elementInfo(uint8_t z) {
         case 40: return {40, "Zr", 4, ColorRGBA::fromHex(0x0F766E)};
         case 41: return {41, "Nb", 5, ColorRGBA::fromHex(0x0F766E)};
         case 42: return {42, "Mo", 6, ColorRGBA::fromHex(0x0F766E)};
+        case 43: return {43, "Tc", 7, ColorRGBA::fromHex(0x0F766E)};
         case 44: return {44, "Ru", 3, ColorRGBA::fromHex(0x0F766E)};
         case 45: return {45, "Rh", 3, ColorRGBA::fromHex(0x0F766E)};
         case 46: return {46, "Pd", 2, ColorRGBA::fromHex(0x0F766E)};
@@ -483,10 +484,19 @@ inline ElementInfo elementInfo(uint8_t z) {
         case 56: return {56, "Ba", 2, ColorRGBA::fromHex(0x15803D)};
         case 57: return {57, "La", 3, ColorRGBA::fromHex(0x0284C7)};
         case 58: return {58, "Ce", 4, ColorRGBA::fromHex(0xCA8A04)};
+        case 59: return {59, "Pr", 3, ColorRGBA::fromHex(0x059669)};
+        case 60: return {60, "Nd", 3, ColorRGBA::fromHex(0x059669)};
+        case 61: return {61, "Pm", 3, ColorRGBA::fromHex(0x059669)};
         case 62: return {62, "Sm", 2, ColorRGBA::fromHex(0x059669)};
         case 63: return {63, "Eu", 3, ColorRGBA::fromHex(0x059669)};
         case 64: return {64, "Gd", 3, ColorRGBA::fromHex(0x059669)};
+        case 65: return {65, "Tb", 3, ColorRGBA::fromHex(0x059669)};
+        case 66: return {66, "Dy", 3, ColorRGBA::fromHex(0x059669)};
+        case 67: return {67, "Ho", 3, ColorRGBA::fromHex(0x059669)};
+        case 68: return {68, "Er", 3, ColorRGBA::fromHex(0x059669)};
+        case 69: return {69, "Tm", 3, ColorRGBA::fromHex(0x059669)};
         case 70: return {70, "Yb", 3, ColorRGBA::fromHex(0x059669)};
+        case 71: return {71, "Lu", 3, ColorRGBA::fromHex(0x059669)};
         case 72: return {72, "Hf", 4, ColorRGBA::fromHex(0x0284C7)};
         case 73: return {73, "Ta", 5, ColorRGBA::fromHex(0x0284C7)};
         case 74: return {74, "W",  6, ColorRGBA::fromHex(0x0284C7)};
@@ -499,7 +509,14 @@ inline ElementInfo elementInfo(uint8_t z) {
         case 81: return {81, "Tl", 1, ColorRGBA::fromHex(0x7C3AED)};
         case 82: return {82, "Pb", 2, ColorRGBA::fromHex(0x334155)};
         case 83: return {83, "Bi", 3, ColorRGBA::fromHex(0x7E22CE)};
+        case 84: return {84, "Po", 2, ColorRGBA::fromHex(0x7E22CE)};
+        case 85: return {85, "At", 1, ColorRGBA::fromHex(0x7E22CE)};
+        case 86: return {86, "Rn", 0, ColorRGBA::fromHex(0x0284C7)};
+        case 87: return {87, "Fr", 1, ColorRGBA::fromHex(0x7C3AED)};
+        case 88: return {88, "Ra", 2, ColorRGBA::fromHex(0x15803D)};
+        case 89: return {89, "Ac", 3, ColorRGBA::fromHex(0x0284C7)};
         case 90: return {90, "Th", 4, ColorRGBA::fromHex(0x0284C7)};
+        case 91: return {91, "Pa", 5, ColorRGBA::fromHex(0x0284C7)};
         case 92: return {92, "U",  6, ColorRGBA::fromHex(0x0284C7)};
         default: return {6,  "C",  4, ColorRGBA::fromHex(0x111111)};
     }
@@ -509,14 +526,7 @@ inline bool parseElementOrHydrogenIsotope(std::string_view sym, uint8_t& outZ, u
     outIsotope = 0;
     if (sym == "D")  { outZ = 1; outIsotope = 2; return true; }
     if (sym == "T")  { outZ = 1; outIsotope = 3; return true; }
-    static constexpr uint8_t kKnownZ[] = {
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
-        11, 12, 13, 14, 15, 16, 17, 18,
-        19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
-        37, 38, 39, 40, 41, 42, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54,
-        55, 56, 57, 58, 62, 63, 64, 70, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 90, 92
-    };
-    for (uint8_t z : kKnownZ) {
+    for (uint8_t z = 1; z <= 92; ++z) {
         if (sym == elementInfo(z).symbol) {
             outZ = z;
             return true;

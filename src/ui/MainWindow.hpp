@@ -28,6 +28,8 @@ class QMessageBox;
 
 namespace xdc {
 
+struct ReactionDetectionResult;
+
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
@@ -68,6 +70,8 @@ private slots:
     void onBalanceReactionEquation();
     void onOpenProtonNmrDialog();
     void onEditTlcPlateDialog(uint32_t tlcId);
+    void onGenerateStoichiometryFromRect(Rect2D rectPt);
+    void onEditStoichiometryTableDialog(uint32_t tableId);
     void onInlineAtomEditorRequested(uint32_t atomId, QPointF anchorLocalPx, QString currentLabel);
     void onInlineCaptionEditorRequested(Vec2 posPt,
                                         QPointF anchorLocalPx,
@@ -103,6 +107,9 @@ private:
     void rebuildWindowMenu();
     void commitActiveInlineEditor();
     void restoreCanvasKeyboardFocus();
+    bool runAbbreviationConfirmationDialog(ReactionDetectionResult& det);
+    void openStoichiometryTableEditorDialog(StoichiometryTableAnnotation& table, uint32_t existingTableId);
+    void copyStoichiometryTableToClipboard(const StoichiometryTableAnnotation& table, bool includeElnTemplate);
 
     static QVulkanInstance* sharedVkInstance_;
     QVulkanInstance* vkInstance_ = nullptr;
@@ -174,7 +181,8 @@ private:
     std::string lastBracketSub_{};
     ExpandableToolButton* btnSymbols_ = nullptr;
     ExpandableToolButton* btnOrbitals_ = nullptr;
-    ExpandableToolButton* btnLabTools_ = nullptr; // TLC Plate + Mass Spec Cleavage + Retrosynthesis!
+    ExpandableToolButton* btnLabTools_ = nullptr; // TLC Plate + Mass Spec Cleavage + Retrosynthesis + Stoichiometry Table!
+    ActiveTool lastLabTool_ = ActiveTool::DrawTlcPlate;
 
     // Right Drawer Live HRMS & Elemental Analysis Card
     QLabel* hrmsCardLabel_ = nullptr;

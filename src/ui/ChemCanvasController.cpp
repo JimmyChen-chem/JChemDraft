@@ -3,6 +3,7 @@
 
 #include "ChemCanvasController.hpp"
 #include "../core/IoOpenBabel.hpp"
+#include "../core/Stoichiometry.hpp"
 
 #include <QApplication>
 #include <QBuffer>
@@ -315,7 +316,7 @@ void ChemCanvasController::clearHighlightOnSelection() {
 
 void ChemCanvasController::setSelectionFontFamily(const std::string& family) {
     if (family.empty()) return;
-    bool hasSel = !overlay_.sel.atoms.empty() || !overlay_.sel.captions.empty();
+    bool hasSel = !overlay_.sel.atoms.empty() || !overlay_.sel.captions.empty() || !overlay_.sel.stoichiometryTables.empty();
     if (hasSel) {
         undo_.pushState(graph_);
         for (uint32_t aid : overlay_.sel.atoms) {
@@ -324,12 +325,27 @@ void ChemCanvasController::setSelectionFontFamily(const std::string& family) {
         for (uint32_t cid : overlay_.sel.captions) {
             if (TextCaption* tc = graph_.findCaptionMutable(cid)) tc->fontFamily = family;
         }
+        for (uint32_t stid : overlay_.sel.stoichiometryTables) {
+            if (StoichiometryTableAnnotation* st = graph_.findStoichiometryTableMutable(stid)) {
+                st->fontFamily = family;
+                autoSizeStoichiometryTableRect(*st, {st->rect.minX, st->rect.minY}, family);
+            }
+        }
+        spatial_.syncWithGraph(graph_);
+        recomputeSelectionFrame(true);
     } else if (overlay_.hoverHit.kind == HitKind::Atom) {
         undo_.pushState(graph_);
         if (Atom* a = graph_.findAtomMutable(overlay_.hoverHit.id)) a->customFontFamily = family;
     } else if (overlay_.hoverHit.kind == HitKind::Caption) {
         undo_.pushState(graph_);
         if (TextCaption* tc = graph_.findCaptionMutable(overlay_.hoverHit.id)) tc->fontFamily = family;
+    } else if (overlay_.hoverHit.kind == HitKind::StoichiometryTable) {
+        undo_.pushState(graph_);
+        if (StoichiometryTableAnnotation* st = graph_.findStoichiometryTableMutable(overlay_.hoverHit.id)) {
+            st->fontFamily = family;
+            autoSizeStoichiometryTableRect(*st, {st->rect.minX, st->rect.minY}, family);
+            spatial_.syncWithGraph(graph_);
+        }
     } else {
         activeTextFontFamily_ = family;
     }
@@ -338,6 +354,11 @@ void ChemCanvasController::setSelectionFontFamily(const std::string& family) {
 }
 
 std::string ChemCanvasController::activeOrSelectedFontFamily() const {
+    for (uint32_t stid : overlay_.sel.stoichiometryTables) {
+        if (const StoichiometryTableAnnotation* st = graph_.findStoichiometryTable(stid)) {
+            return st->fontFamily.empty() ? std::string("Arial") : st->fontFamily;
+        }
+    }
     for (uint32_t cid : overlay_.sel.captions) {
         if (const TextCaption* tc = graph_.findCaption(cid)) {
             return tc->fontFamily.empty() ? style_.fontFamily : tc->fontFamily;
@@ -354,7 +375,8 @@ std::string ChemCanvasController::activeOrSelectedFontFamily() const {
 void ChemCanvasController::setSelectionFontSizeOrScale(float sizePt) {
     sizePt = std::clamp(sizePt, 4.0f, 48.0f);
     bool hasSel = !overlay_.sel.atoms.empty() || !overlay_.sel.captions.empty() ||
-                  !overlay_.sel.symbols.empty() || !overlay_.sel.orbitals.empty();
+                  !overlay_.sel.symbols.empty() || !overlay_.sel.orbitals.empty() ||
+                  !overlay_.sel.stoichiometryTables.empty();
     if (hasSel) {
         undo_.pushState(graph_);
         for (uint32_t aid : overlay_.sel.atoms) {
@@ -369,6 +391,12 @@ void ChemCanvasController::setSelectionFontSizeOrScale(float sizePt) {
         for (uint32_t obid : overlay_.sel.orbitals) {
             if (OrbitalAnnotation* ob = graph_.findOrbitalMutable(obid)) ob->lengthPt = sizePt * 2.2f;
         }
+        for (uint32_t stid : overlay_.sel.stoichiometryTables) {
+            if (StoichiometryTableAnnotation* st = graph_.findStoichiometryTableMutable(stid)) {
+                st->fontSizePt = std::clamp(sizePt, 6.0f, 18.0f);
+                autoSizeStoichiometryTableRect(*st, {st->rect.minX, st->rect.minY}, style_.fontFamily);
+            }
+        }
         spatial_.syncWithGraph(graph_);
         recomputeSelectionFrame(true);
     } else if (overlay_.hoverHit.kind == HitKind::Atom) {
@@ -380,6 +408,13 @@ void ChemCanvasController::setSelectionFontSizeOrScale(float sizePt) {
     } else if (overlay_.hoverHit.kind == HitKind::Symbol) {
         undo_.pushState(graph_);
         if (ChemSymbolAnnotation* s = graph_.findSymbolMutable(overlay_.hoverHit.id)) s->sizePt = sizePt;
+    } else if (overlay_.hoverHit.kind == HitKind::StoichiometryTable) {
+        undo_.pushState(graph_);
+        if (StoichiometryTableAnnotation* st = graph_.findStoichiometryTableMutable(overlay_.hoverHit.id)) {
+            st->fontSizePt = std::clamp(sizePt, 6.0f, 18.0f);
+            autoSizeStoichiometryTableRect(*st, {st->rect.minX, st->rect.minY}, style_.fontFamily);
+            spatial_.syncWithGraph(graph_);
+        }
     } else {
         activeTextFontSizePt_ = sizePt;
     }
@@ -388,6 +423,9 @@ void ChemCanvasController::setSelectionFontSizeOrScale(float sizePt) {
 }
 
 float ChemCanvasController::activeOrSelectedFontSizePt() const {
+    for (uint32_t stid : overlay_.sel.stoichiometryTables) {
+        if (const StoichiometryTableAnnotation* st = graph_.findStoichiometryTable(stid)) return st->fontSizePt;
+    }
     for (uint32_t sid : overlay_.sel.symbols) {
         if (const ChemSymbolAnnotation* s = graph_.findSymbol(sid)) return s->sizePt;
     }
@@ -911,6 +949,11 @@ std::vector<MovableAlignUnit> collectExplicitSelectedUnits(const ChemGraph& grap
     for (uint32_t tlcid : sel.tlcPlates) {
         if (const TlcPlateAnnotation* tp = graph.findTlcPlate(tlcid)) {
             MovableAlignUnit u; u.sel.tlcPlates.insert(tlcid); u.box = tp->rect; units.push_back(std::move(u));
+        }
+    }
+    for (uint32_t stid : sel.stoichiometryTables) {
+        if (const StoichiometryTableAnnotation* st = graph.findStoichiometryTable(stid)) {
+            MovableAlignUnit u; u.sel.stoichiometryTables.insert(stid); u.box = st->rect; units.push_back(std::move(u));
         }
     }
     return units;
@@ -1646,6 +1689,10 @@ bool ChemCanvasController::triggerInlineEditAtScreenPos(QPointF localPx) {
             return true;
         }
     }
+    if (hit.kind == HitKind::StoichiometryTable) {
+        emit requestEditStoichiometryTableDialog(hit.id);
+        return true;
+    }
 
     // Unified linear & curved Bezier reaction arrow condition lookup (direct click OR within 20 pt above/below arrow)!
     uint32_t matchedArrowId = (hit.kind == HitKind::Arrow) ? hit.id : 0;
@@ -1765,15 +1812,22 @@ void ChemCanvasController::recomputeSelectionFrame(bool preserveCustomPivot) {
     for (uint32_t tlcid : overlay_.sel.tlcPlates) {
         if (const TlcPlateAnnotation* tp = graph_.findTlcPlate(tlcid)) includeRect(tp->rect);
     }
+    for (uint32_t stid : overlay_.sel.stoichiometryTables) {
+        if (const StoichiometryTableAnnotation* st = graph_.findStoichiometryTable(stid)) {
+            includeRect(computeStoichiometryTableLayout(*st, style_.fontFamily).totalBoundsWithHeaders);
+        }
+    }
 
     size_t totalSelCount = frameAtoms.size() + overlay_.sel.arrows.size() + overlay_.sel.curves.size() +
                            overlay_.sel.boxes.size() + overlay_.sel.brackets.size() + overlay_.sel.captions.size() +
-                           overlay_.sel.symbols.size() + overlay_.sel.orbitals.size() + overlay_.sel.tlcPlates.size();
+                           overlay_.sel.symbols.size() + overlay_.sel.orbitals.size() + overlay_.sel.tlcPlates.size() +
+                           overlay_.sel.stoichiometryTables.size();
     bool onlySingleAtomOrBond = (totalSelCount <= 1 && frameAtoms.size() <= 1 &&
                                  overlay_.sel.symbols.empty() && overlay_.sel.captions.empty() &&
                                  overlay_.sel.brackets.empty() && overlay_.sel.arrows.empty() &&
                                  overlay_.sel.curves.empty() && overlay_.sel.orbitals.empty() &&
-                                 overlay_.sel.tlcPlates.empty() && overlay_.sel.boxes.empty());
+                                 overlay_.sel.tlcPlates.empty() && overlay_.sel.stoichiometryTables.empty() &&
+                                 overlay_.sel.boxes.empty());
     if (!init || onlySingleAtomOrBond) {
         overlay_.customRotationPivotSet = false;
         emit selectionTypographyChanged();
@@ -1860,6 +1914,7 @@ void ChemCanvasController::selectAll() {
     for (const auto& s : graph_.symbols())   overlay_.sel.symbols.insert(s.id);
     for (const auto& ob : graph_.orbitals()) overlay_.sel.orbitals.insert(ob.id);
     for (const auto& tp : graph_.tlcPlates())overlay_.sel.tlcPlates.insert(tp.id);
+    for (const auto& st : graph_.stoichiometryTables()) overlay_.sel.stoichiometryTables.insert(st.id);
     recomputeSelectionFrame();
     emit sceneChanged();
 }
@@ -1870,6 +1925,21 @@ void ChemCanvasController::clearSelection() {
     overlay_.hasAngleOverlay = false;
     overlay_.customRotationPivotSet = false;
     emit selectionTypographyChanged();
+    emit sceneChanged();
+}
+
+void ChemCanvasController::selectStoichiometryTable(uint32_t tableId) {
+    spatial_.syncWithGraph(graph_);
+    overlay_.sel.clear();
+    if (graph_.findStoichiometryTable(tableId)) {
+        overlay_.sel.stoichiometryTables.insert(tableId);
+    }
+    if (tool_ == ActiveTool::ReactionStoichiometry) {
+        tool_ = lastSelectionTool_;
+        emit toolStateChanged();
+    }
+    recomputeSelectionFrame();
+    updateHoverState(lastCursorDocPt_);
     emit sceneChanged();
 }
 
@@ -1889,6 +1959,7 @@ void ChemCanvasController::deleteSelectionOrHovered() {
         std::vector<uint32_t> symbolsToDel(overlay_.sel.symbols.begin(), overlay_.sel.symbols.end());
         std::vector<uint32_t> orbsToDel(overlay_.sel.orbitals.begin(), overlay_.sel.orbitals.end());
         std::vector<uint32_t> tlcsToDel(overlay_.sel.tlcPlates.begin(), overlay_.sel.tlcPlates.end());
+        std::vector<uint32_t> stoichToDel(overlay_.sel.stoichiometryTables.begin(), overlay_.sel.stoichiometryTables.end());
 
         for (uint32_t id : bondsToDel)    graph_.removeBond(id);
         for (uint32_t id : atomsToDel)    graph_.removeAtom(id);
@@ -1909,6 +1980,7 @@ void ChemCanvasController::deleteSelectionOrHovered() {
         for (uint32_t id : symbolsToDel)  graph_.removeSymbol(id);
         for (uint32_t id : orbsToDel)     graph_.removeOrbital(id);
         for (uint32_t id : tlcsToDel)     graph_.removeTlcPlate(id);
+        for (uint32_t id : stoichToDel)   graph_.removeStoichiometryTable(id);
         clearSelection();
     } else {
         switch (overlay_.hoverHit.kind) {
@@ -1941,6 +2013,9 @@ void ChemCanvasController::deleteSelectionOrHovered() {
                     graph_.removeTlcPlate(overlay_.hoverHit.id);
                 }
                 break;
+            case HitKind::StoichiometryTable:
+                graph_.removeStoichiometryTable(overlay_.hoverHit.id);
+                break;
             default: break;
         }
         overlay_.hoverHit = {};
@@ -1967,7 +2042,8 @@ void ChemCanvasController::copySelectionAs(ClipboardCopyFormat fmt) {
     IoChemBridge::refreshAutoCIP(sub, style_.fontSizePt);
     bool emptySub = sub.atoms().empty() && sub.arrows().empty() && sub.boxes().empty() &&
                     sub.curves().empty() && sub.brackets().empty() && sub.captions().empty() &&
-                    sub.orbitals().empty() && sub.tlcPlates().empty() && sub.symbols().empty();
+                    sub.orbitals().empty() && sub.tlcPlates().empty() && sub.stoichiometryTables().empty() &&
+                    sub.symbols().empty();
     if (emptySub) return;
 
     Rect2D bounds = sub.computeBounds();
@@ -2264,7 +2340,8 @@ bool ChemCanvasController::pasteFromClipboard() {
     }
     if (!ok || (pasted.atoms().empty() && pasted.arrows().empty() && pasted.boxes().empty() &&
                 pasted.curves().empty() && pasted.captions().empty() && pasted.brackets().empty() &&
-                pasted.tlcPlates().empty() && pasted.orbitals().empty() && pasted.symbols().empty())) {
+                pasted.tlcPlates().empty() && pasted.stoichiometryTables().empty() &&
+                pasted.orbitals().empty() && pasted.symbols().empty())) {
         return false;
     }
 
@@ -2494,6 +2571,9 @@ void ChemCanvasController::applyEraserAtPoint(Vec2 docPt) {
             } else {
                 graph_.removeTlcPlate(h.id);
             }
+            break;
+        case HitKind::StoichiometryTable:
+            graph_.removeStoichiometryTable(h.id);
             break;
         default: break;
     }
@@ -2943,6 +3023,7 @@ void ChemCanvasController::onMousePressed(QPointF localPx, Qt::MouseButton butto
                 case HitKind::Symbol:    return overlay_.sel.symbols.count(overlay_.hoverHit.id) > 0;
                 case HitKind::Orbital:   return overlay_.sel.orbitals.count(overlay_.hoverHit.id) > 0;
                 case HitKind::TlcPlate:  return overlay_.sel.tlcPlates.count(overlay_.hoverHit.id) > 0;
+                case HitKind::StoichiometryTable: return overlay_.sel.stoichiometryTables.count(overlay_.hoverHit.id) > 0;
                 default: return false;
             }
         };
@@ -3098,6 +3179,17 @@ void ChemCanvasController::onMousePressed(QPointF localPx, Qt::MouseButton butto
             {1, 0.64f, 2.8f, 0.0f, false, false, ColorRGBA::fromHex(0x059669, 0.90f)},
             {2, 0.64f, 3.2f, 0.0f, false, true, ColorRGBA::fromHex(0x059669, 0.92f)}
         };
+        emit sceneChanged();
+        return;
+    }
+
+    // Reaction Stoichiometry Table Marquee Tool
+    if (tool_ == ActiveTool::ReactionStoichiometry) {
+        dragStartDocPt_ = docPt;
+        pressHit_ = overlay_.hoverHit;
+        dragAction_ = DragAction::MarqueeStoichiometry;
+        overlay_.hasMarqueeBox = true;
+        overlay_.marqueeRectPt = {docPt.x, docPt.y, docPt.x, docPt.y};
         emit sceneChanged();
         return;
     }
@@ -3580,6 +3672,7 @@ void ChemCanvasController::onMouseMoved(QPointF localPx, Qt::MouseButtons /*butt
                 case HitKind::Symbol:    return overlay_.sel.symbols.count(pressHit_.id) > 0;
                 case HitKind::Orbital:   return overlay_.sel.orbitals.count(pressHit_.id) > 0;
                 case HitKind::TlcPlate:  return overlay_.sel.tlcPlates.count(pressHit_.id) > 0;
+                case HitKind::StoichiometryTable: return overlay_.sel.stoichiometryTables.count(pressHit_.id) > 0;
                 default: return false;
             }
         };
@@ -3607,6 +3700,7 @@ void ChemCanvasController::onMouseMoved(QPointF localPx, Qt::MouseButtons /*butt
             else if (pressHit_.kind == HitKind::Symbol)      overlay_.sel.symbols.insert(pressHit_.id);
             else if (pressHit_.kind == HitKind::Orbital)     overlay_.sel.orbitals.insert(pressHit_.id);
             else if (pressHit_.kind == HitKind::TlcPlate)    overlay_.sel.tlcPlates.insert(pressHit_.id);
+            else if (pressHit_.kind == HitKind::StoichiometryTable) overlay_.sel.stoichiometryTables.insert(pressHit_.id);
             recomputeSelectionFrame();
         }
 
@@ -3981,6 +4075,16 @@ void ChemCanvasController::onMouseMoved(QPointF localPx, Qt::MouseButtons /*butt
         return;
     }
 
+    // Marquee Selection for Reaction Stoichiometry Table generation
+    if (dragAction_ == DragAction::MarqueeStoichiometry) {
+        overlay_.marqueeRectPt = {
+            std::min(dragStartDocPt_.x, docPt.x), std::min(dragStartDocPt_.y, docPt.y),
+            std::max(dragStartDocPt_.x, docPt.x), std::max(dragStartDocPt_.y, docPt.y)
+        };
+        emit sceneChanged();
+        return;
+    }
+
     // Marquee Selection: selects Atoms, Bonds, TextCaptions, Arrows, [ ]‡ Brackets, Curves, Boxes, Orbitals, TLC!
     if (dragAction_ == DragAction::MarqueeSelect) {
         overlay_.marqueeRectPt = {
@@ -4043,6 +4147,7 @@ void ChemCanvasController::onMouseMoved(QPointF localPx, Qt::MouseButtons /*butt
         for (uint32_t id : q.symbolIds)   overlay_.sel.symbols.insert(id);
         for (uint32_t id : q.orbitalIds)  overlay_.sel.orbitals.insert(id);
         for (uint32_t id : q.tlcPlateIds) overlay_.sel.tlcPlates.insert(id);
+        for (uint32_t id : q.stoichiometryTableIds) overlay_.sel.stoichiometryTables.insert(id);
         for (uint32_t id : q.boxIds) {
             if (const FrameBox* bx = graph_.findBox(id)) {
                 if (overlay_.marqueeRectPt.contains(bx->rect.center())) overlay_.sel.boxes.insert(id);
@@ -4133,6 +4238,11 @@ void ChemCanvasController::onMouseMoved(QPointF localPx, Qt::MouseButtons /*butt
             for (uint32_t tlcid : q.tlcPlateIds) {
                 if (const TlcPlateAnnotation* tp = graph_.findTlcPlate(tlcid); tp && isPointInsidePolygon(tp->rect.center(), overlay_.lassoPointsPt)) {
                     overlay_.sel.tlcPlates.insert(tlcid);
+                }
+            }
+            for (uint32_t stid : q.stoichiometryTableIds) {
+                if (const StoichiometryTableAnnotation* st = graph_.findStoichiometryTable(stid); st && isPointInsidePolygon(st->rect.center(), overlay_.lassoPointsPt)) {
+                    overlay_.sel.stoichiometryTables.insert(stid);
                 }
             }
             for (uint32_t bxid : q.boxIds) {
@@ -4382,6 +4492,9 @@ void ChemCanvasController::onMouseReleased(QPointF localPx, Qt::MouseButton butt
                     toggleInSet(overlay_.sel.tlcPlates, pressHit_.id);
                 }
                 break;
+            case HitKind::StoichiometryTable:
+                toggleInSet(overlay_.sel.stoichiometryTables, pressHit_.id);
+                break;
             default: break;
         }
         recomputeSelectionFrame();
@@ -4535,6 +4648,21 @@ void ChemCanvasController::onMouseReleased(QPointF localPx, Qt::MouseButton butt
             pressHit_.kind == HitKind::None && !(pressMods_ & Qt::ShiftModifier)) {
             clearSelection();
         }
+    } else if (dragAction_ == DragAction::MarqueeStoichiometry) {
+        overlay_.hasMarqueeBox = false;
+        Rect2D box = overlay_.marqueeRectPt;
+        bool validDrag = (box.width() >= 8.0f || box.height() >= 8.0f);
+        dragAction_ = DragAction::None;
+        updateHoverState(docPt);
+        emit sceneChanged();
+        if (validDrag) {
+            emit requestGenerateStoichiometryFromRect(box);
+        } else if (pressHit_.kind == HitKind::StoichiometryTable) {
+            emit requestEditStoichiometryTableDialog(pressHit_.id);
+        } else {
+            emit statusMessageRequested(i18n::tr(language_, "请拖拽框选一个完整反应区域（包含箭头、反应物与产物）以自动生成投料表"));
+        }
+        return;
     } else if (dragAction_ == DragAction::MarqueeSelect) {
         overlay_.hasMarqueeBox = false;
         if (maxDragDistPx_ < 4.5f && !(pressMods_ & Qt::ShiftModifier)) {
@@ -4683,6 +4811,11 @@ void ChemCanvasController::onMouseDoubleClicked(QPointF localPx, Qt::MouseButton
             emit requestEditTlcPlateDialog(tp->id);
             return;
         }
+    }
+
+    if (hit.kind == HitKind::StoichiometryTable) {
+        emit requestEditStoichiometryTableDialog(hit.id);
+        return;
     }
 
     // Universal Double-Click Selection on Graphic Borders/Boxes, Brackets, Arrows/Arcs, Curves, Orbitals & Symbols!
@@ -5082,13 +5215,40 @@ void ChemCanvasController::onKeyPressed(int key, QString text, Qt::KeyboardModif
         return;
     }
     if (key == Qt::Key_Escape) {
+        if (dragAction_ == DragAction::MarqueeStoichiometry ||
+            dragAction_ == DragAction::MarqueeSelect ||
+            dragAction_ == DragAction::LassoSelect) {
+            const bool restoreSelection = (dragAction_ == DragAction::MarqueeSelect ||
+                                           dragAction_ == DragAction::LassoSelect);
+            dragAction_ = DragAction::None;
+            overlay_.hasMarqueeBox = false;
+            overlay_.hasLassoCurve = false;
+            overlay_.lassoPointsPt.clear();
+            if (restoreSelection) {
+                overlay_.sel = dragInitialSel_;
+                recomputeSelectionFrame();
+            }
+            emit sceneChanged();
+            return;
+        }
         if (!overlay_.sel.empty()) clearSelection();
         else setActiveTool(ActiveTool::PanCanvas); // Esc on empty selection returns cleanly to Hand Pan!
         return;
     }
 
-    // [Enter] on hovered atom or caption opens PPT-style inline editor right in-place!
+    // [Enter] opens selected stoichiometry table editor or hovered atom/caption inline editor!
     if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+        const bool singleTableSelected =
+            overlay_.sel.stoichiometryTables.size() == 1 &&
+            overlay_.sel.atoms.empty() && overlay_.sel.bonds.empty() &&
+            overlay_.sel.arrows.empty() && overlay_.sel.curves.empty() &&
+            overlay_.sel.boxes.empty() && overlay_.sel.brackets.empty() &&
+            overlay_.sel.captions.empty() && overlay_.sel.symbols.empty() &&
+            overlay_.sel.orbitals.empty() && overlay_.sel.tlcPlates.empty();
+        if (singleTableSelected) {
+            emit requestEditStoichiometryTableDialog(*overlay_.sel.stoichiometryTables.begin());
+            return;
+        }
         if (hkHit.kind == HitKind::Caption) {
             if (const TextCaption* tc = graph_.findCaption(hkHit.id)) {
                 emit requestInlineCaptionEditor(
@@ -5103,6 +5263,8 @@ void ChemCanvasController::onKeyPressed(int key, QString text, Qt::KeyboardModif
             }
         } else if (hkHit.kind == HitKind::TlcPlate) {
             emit requestEditTlcPlateDialog(hkHit.id);
+        } else if (hkHit.kind == HitKind::StoichiometryTable) {
+            emit requestEditStoichiometryTableDialog(hkHit.id);
         }
         return;
     }

@@ -26,7 +26,8 @@ enum class HitKind : uint8_t {
     Caption = 11,
     Orbital = 12,
     TlcPlate = 13,
-    ArrowHeadSizeHandle = 14
+    ArrowHeadSizeHandle = 14,
+    StoichiometryTable = 15
 };
 
 struct HitResult {
@@ -56,6 +57,7 @@ struct ViewportQueryResult {
     std::vector<uint32_t> captionIds;
     std::vector<uint32_t> orbitalIds;
     std::vector<uint32_t> tlcPlateIds;
+    std::vector<uint32_t> stoichiometryTableIds;
 };
 
 namespace TlcHitSub {
@@ -130,6 +132,7 @@ private:
     float cellSizePt_ = 48.0f;
     uint64_t cachedRevision_ = 0;
     std::unordered_map<CellCoord, CellBucket, CellHash> cells_;
+    std::unordered_map<uint32_t, Rect2D> stoichBoundsCache_;
 };
 
 } // namespace xdc

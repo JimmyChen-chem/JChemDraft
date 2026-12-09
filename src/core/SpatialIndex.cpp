@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "SpatialIndex.hpp"
+#include "Stoichiometry.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -226,6 +227,10 @@ void SpatialIndex::syncWithGraph(const ChemGraph& graph) {
     cachedRevision_ = graph.revision();
     cells_.clear();
     cells_.reserve(graph.atoms().size() / 4 + 16);
+    stoichBoundsCache_.clear();
+    for (const auto& st : graph.stoichiometryTables()) {
+        stoichBoundsCache_[st.id] = computeStoichiometryTableLayout(st, "Arial").totalBoundsWithHeaders;
+    }
 
     for (const auto& a : graph.atoms()) {
         if (!a.customLabel.empty() || a.atomicNumber != 6 || a.isotope > 0 || a.charge != 0) {
@@ -610,6 +615,26 @@ HitResult SpatialIndex::hitTest(const ChemGraph& graph,
         }
     }
 
+    // 5b. Interactive GPU-Accelerated Reaction Stoichiometry Tables (using cached layout bounds)
+    for (auto it = graph.stoichiometryTables().rbegin(); it != graph.stoichiometryTables().rend(); ++it) {
+        const auto& st = *it;
+        auto cbIt = stoichBoundsCache_.find(st.id);
+        Rect2D totalBox = (cbIt != stoichBoundsCache_.end())
+            ? cbIt->second
+            : computeStoichiometryTableLayout(st, "Arial").totalBoundsWithHeaders;
+        if (totalBox.expanded(3.0f).contains(posPt)) {
+            StoichiometryTableLayout lay = computeStoichiometryTableLayout(st, "Arial");
+            int subCell = -1;
+            for (size_t ci = 0; ci < lay.cells.size(); ++ci) {
+                if (lay.cells[ci].cellRect.contains(posPt)) {
+                    subCell = int(ci);
+                    break;
+                }
+            }
+            return {HitKind::StoichiometryTable, st.id, subCell, 1.4f};
+        }
+    }
+
     // 6. FrameBoxes
     std::unordered_set<uint32_t> testedBoxes;
     for (int32_t cy = cMin.cy; cy <= cMax.cy; ++cy) {
@@ -706,6 +731,13 @@ ViewportQueryResult SpatialIndex::queryRect(const ChemGraph& graph, const Rect2D
         tpBox.maxY += 14.0f;
         tpBox.maxX += 24.0f;
         if (rectPt.intersects(tpBox)) out.tlcPlateIds.push_back(tp.id);
+    }
+    for (const auto& st : graph.stoichiometryTables()) {
+        auto cbIt = stoichBoundsCache_.find(st.id);
+        Rect2D stBox = (cbIt != stoichBoundsCache_.end())
+            ? cbIt->second
+            : computeStoichiometryTableLayout(st, "Arial").totalBoundsWithHeaders;
+        if (rectPt.intersects(stBox.expanded(4.0f))) out.stoichiometryTableIds.push_back(st.id);
     }
 
     CellCoord c0 = toCell({rectPt.minX, rectPt.minY});

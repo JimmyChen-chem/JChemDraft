@@ -3,6 +3,7 @@
 
 #include "MainWindow.hpp"
 #include "../core/IoOpenBabel.hpp"
+#include "../core/Stoichiometry.hpp"
 
 #include <QAbstractItemView>
 #include <algorithm>
@@ -32,6 +33,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPlainTextEdit>
@@ -40,6 +42,7 @@
 #include <QRadioButton>
 #include <QScreen>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStatusBar>
 #include <QTableWidget>
@@ -554,7 +557,8 @@ bool MainWindow::isPristineDocument() const {
     const ChemGraph& g = controller_->graph();
     return g.atoms().empty() && g.bonds().empty() && g.arrows().empty() && g.curves().empty() &&
            g.boxes().empty() && g.brackets().empty() && g.captions().empty() && g.symbols().empty() &&
-           g.orbitals().empty() && g.tlcPlates().empty() && g.ringFills().empty() &&
+           g.orbitals().empty() && g.tlcPlates().empty() && g.stoichiometryTables().empty() &&
+           g.ringFills().empty() &&
            !controller_->undoStack().canUndo() && documentDigest() == savedDigest_;
 }
 
@@ -819,6 +823,8 @@ MainWindow::MainWindow(QVulkanInstance* vkInstance, QWidget* parent)
     connect(controller_, &ChemCanvasController::requestInlineCaptionEditor, this, &MainWindow::onInlineCaptionEditorRequested);
     connect(controller_, &ChemCanvasController::requestInlineTlcLaneEditor, this, &MainWindow::onInlineTlcLaneEditorRequested);
     connect(controller_, &ChemCanvasController::requestEditTlcPlateDialog, this, &MainWindow::onEditTlcPlateDialog);
+    connect(controller_, &ChemCanvasController::requestGenerateStoichiometryFromRect, this, &MainWindow::onGenerateStoichiometryFromRect);
+    connect(controller_, &ChemCanvasController::requestEditStoichiometryTableDialog, this, &MainWindow::onEditStoichiometryTableDialog);
 
     syncUiFromStyle();
     syncStrokeControlsFromController();
@@ -2263,24 +2269,35 @@ QWidget* MainWindow::buildLeftToolPalette() {
         controller_->setBracketSuperscriptMode(lastBracketSup_, lastBracketSub_, lastBracketStyle_);
     });
 
-    // #12 Lab, Mass Spec & Retrosynthetic Disconnection Tools!
+    // #12 Organic Lab Notebook, TLC, Mass Spec, Retrosynthesis & Stoichiometry Table Tools!
     btnLabTools_ = makeExpBtn(ToolIconId::TlcPlate,
-        i18n::tr(language_, "实验、谱图与逆合成分析组件 (TLC 薄层色谱板 / 质谱断裂 m/z 切割刀 / 逆合成断键生成前体 ✂⇒)"));
-    auto* labGrid = new IconGridPopup(3, this);
+        i18n::tr(language_, "有机实验记录与分析组件 (TLC 薄层色谱板 / 质谱断裂 m/z / 逆合成断键 ✂⇒ / 框选反应自动生成投料表)"));
+    auto* labGrid = new IconGridPopup(4, this);
     labGrid->addTile(ToolIconId::TlcPlate, i18n::tr(language_, "TLC 薄层色谱板 (拖拽绘制，自动计算标注 Rf 值)"), [this]() {
+        lastLabTool_ = ActiveTool::DrawTlcPlate;
         btnLabTools_->setIcon(VectorIconFactory::make(ToolIconId::TlcPlate));
         controller_->setActiveTool(ActiveTool::DrawTlcPlate);
     });
     labGrid->addTile(ToolIconId::MassFrag, i18n::tr(language_, "质谱断裂切割工具 (划过单键自动生成裂解符号并计算两侧精确 m/z！)"), [this]() {
+        lastLabTool_ = ActiveTool::MassFragmentation;
         btnLabTools_->setIcon(VectorIconFactory::make(ToolIconId::MassFrag));
         controller_->setActiveTool(ActiveTool::MassFragmentation);
     });
     labGrid->addTile(ToolIconId::RetrosynCut, i18n::tr(language_, "逆合成断键工具 ✂⇒ (划过化学键自动生成逆合成箭头与合成子前体！)"), [this]() {
+        lastLabTool_ = ActiveTool::RetrosynDisconnect;
         btnLabTools_->setIcon(VectorIconFactory::make(ToolIconId::RetrosynCut));
         controller_->setActiveTool(ActiveTool::RetrosynDisconnect);
     });
+    labGrid->addTile(ToolIconId::StoichiometryTable, i18n::tr(language_, "反应投料表生成工具 (拖拽框选反应式，自动识别箭头方向/反应物/条件/产物并生成 GPU 加速可编辑投料表！)"), [this]() {
+        lastLabTool_ = ActiveTool::ReactionStoichiometry;
+        btnLabTools_->setIcon(VectorIconFactory::make(ToolIconId::StoichiometryTable));
+        controller_->setActiveTool(ActiveTool::ReactionStoichiometry);
+        if (hintLabel_) {
+            hintLabel_->setText(i18n::tr(language_, "反应投料表工具：请在画布上拖拽框选一个完整反应（含箭头、反应物、条件与产物），松开鼠标自动生成可编辑投料表"));
+        }
+    });
     btnLabTools_->setGridPopup(labGrid);
-    connect(btnLabTools_, &QToolButton::clicked, this, [this]() { controller_->setActiveTool(ActiveTool::DrawTlcPlate); });
+    connect(btnLabTools_, &QToolButton::clicked, this, [this]() { controller_->setActiveTool(lastLabTool_); });
 
     v->addStretch(1);
     return scrollablePalette(panel, 52);
@@ -2566,7 +2583,8 @@ void MainWindow::syncToolButtonsFromController() {
         btnSymbols_->setChecked(true);
     } else if (t == ActiveTool::DrawOrbital && btnOrbitals_) {
         btnOrbitals_->setChecked(true);
-    } else if ((t == ActiveTool::DrawTlcPlate || t == ActiveTool::MassFragmentation || t == ActiveTool::RetrosynDisconnect) && btnLabTools_) {
+    } else if ((t == ActiveTool::DrawTlcPlate || t == ActiveTool::MassFragmentation ||
+                t == ActiveTool::RetrosynDisconnect || t == ActiveTool::ReactionStoichiometry) && btnLabTools_) {
         btnLabTools_->setChecked(true);
     }
 }
@@ -3106,6 +3124,36 @@ void MainWindow::onCanvasContextMenu(QPointF localPx, QPoint globalPos) {
             }
         });
         menu.addSeparator();
+    } else if (hit.kind == HitKind::StoichiometryTable) {
+        uint32_t stId = hit.id;
+        menu.addAction(i18n::tr(language_, "编辑反应投料表 (修改当量 / 质量 / 摩尔 / 密度 / 产率)..."), this, [this, stId]() {
+            onEditStoichiometryTableDialog(stId);
+        });
+        menu.addAction(i18n::tr(language_, "复制投料表 (可直接粘贴至 Word / Excel)"), this, [this, stId]() {
+            if (const StoichiometryTableAnnotation* st = controller_->graph().findStoichiometryTable(stId)) {
+                copyStoichiometryTableToClipboard(*st, false);
+            }
+        });
+        menu.addAction(i18n::tr(language_, "复制完整实验记录模板 (含 Experiment Number / Protocol / Result)"), this, [this, stId]() {
+            if (const StoichiometryTableAnnotation* st = controller_->graph().findStoichiometryTable(stId)) {
+                copyStoichiometryTableToClipboard(*st, true);
+            }
+        });
+        menu.addAction(i18n::tr(language_, "自动贴合表格尺寸"), this, [this, stId]() {
+            if (StoichiometryTableAnnotation* st = controller_->graph().findStoichiometryTableMutable(stId)) {
+                controller_->undoStack().pushState(controller_->graph());
+                autoSizeStoichiometryTableRect(*st, {st->rect.minX, st->rect.minY}, controller_->style().fontFamily);
+                controller_->graph().bumpRevision();
+                controller_->selectStoichiometryTable(stId);
+            }
+        });
+        menu.addAction(i18n::tr(language_, "删除投料表"), this, [this, stId]() {
+            controller_->undoStack().pushState(controller_->graph());
+            controller_->graph().removeStoichiometryTable(stId);
+            controller_->clearSelection();
+            emit controller_->sceneChanged();
+        });
+        menu.addSeparator();
     }
 
     if (!controller_->overlay().sel.bonds.empty()) {
@@ -3138,6 +3186,11 @@ void MainWindow::onCanvasContextMenu(QPointF localPx, QPoint globalPos) {
 
     if (!controller_->overlay().sel.atoms.empty() || hit.kind == HitKind::Atom || hit.kind == HitKind::Bond) {
         menu.addAction(i18n::tr(language_, "在结构下方生成 IUPAC 系统命名 (Ctrl+N)"), this, &MainWindow::onGenerateIupacCaptionBelowSelection);
+        menu.addSeparator();
+    }
+    if (!controller_->overlay().sel.arrows.empty() ||
+        (!controller_->overlay().sel.atoms.empty() && !controller_->graph().arrows().empty())) {
+        menu.addAction(i18n::tr(language_, "从选中反应自动生成投料表..."), this, &MainWindow::onOpenStoichiometryGrid);
         menu.addSeparator();
     }
 
@@ -3350,125 +3403,962 @@ void MainWindow::onEditTlcPlateDialog(uint32_t tlcId) {
 }
 
 // ============================================================================
-// #40 Interactive Reaction Stoichiometry Calculator & Canvas Table Builder!
+// #40 Interactive Reaction Stoichiometry Table (GPU SDF + ELN Export)
 // ============================================================================
-void MainWindow::onOpenStoichiometryGrid() {
+void MainWindow::copyStoichiometryTableToClipboard(const StoichiometryTableAnnotation& table, bool includeElnTemplate) {
+    auto* mime = new QMimeData();
+    std::string html = exportStoichiometryTableHtml(table, includeElnTemplate);
+    std::string tsv = exportStoichiometryTableTsv(table);
+    mime->setHtml(QString::fromStdString(html));
+    mime->setText(QString::fromStdString(tsv));
+    QApplication::clipboard()->setMimeData(mime);
+    if (hintLabel_) {
+        hintLabel_->setText(includeElnTemplate
+            ? i18n::tr(language_, "已复制完整有机实验记录模板 (HTML + TSV，可直接粘贴至 Word / ELN)")
+            : i18n::tr(language_, "已复制反应投料表 (Word 富文本表格 + Excel 制表符格式)"));
+    }
+}
+
+bool MainWindow::runAbbreviationConfirmationDialog(ReactionDetectionResult& det) {
+    if (!det.needsAbbreviationConfirmation()) return true;
+
+    struct RowBinding {
+        DetectedReactionSpecies* sp = nullptr;
+        QCheckBox* chkInclude = nullptr;
+        QComboBox* cmbCandidate = nullptr;
+        QLineEdit* edtFormula = nullptr;
+        QLabel* lblMw = nullptr;
+        QCheckBox* chkUseDensity = nullptr;
+    };
+
+    std::vector<DetectedReactionSpecies*> targets;
+    int drawnReactants = 0;
+    int drawnProducts = 0;
+    for (auto& sp : det.reactants) {
+        if (sp.source == DetectedSpeciesSource::ReagentAbbreviation ||
+            sp.source == DetectedSpeciesSource::AmbiguousAbbreviation ||
+            sp.source == DetectedSpeciesSource::UnresolvedText) {
+            targets.push_back(&sp);
+        } else {
+            ++drawnReactants;
+        }
+    }
+    for (auto& sp : det.products) {
+        if (sp.source == DetectedSpeciesSource::ReagentAbbreviation ||
+            sp.source == DetectedSpeciesSource::AmbiguousAbbreviation ||
+            sp.source == DetectedSpeciesSource::UnresolvedText) {
+            targets.push_back(&sp);
+        } else {
+            ++drawnProducts;
+        }
+    }
+    if (targets.empty()) return true;
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(i18n::tr(language_, "试剂缩写映射与分子式确认 — JChemDraft"));
+    dlg.resize(980, std::clamp(260 + int(targets.size()) * 46, 360, 620));
+    auto* vbox = new QVBoxLayout(&dlg);
+    vbox->setSpacing(8);
+
+    auto* infoBanner = new QLabel(
+        i18n::tr(language_,
+                 "已自动解析 %1 个结构式/分子式反应物、%2 个产物。以下 %3 项为试剂缩写或未指定分子式的文本条件：\n"
+                 "• 已知缩写已默认映射至本地化学试剂库（显示全称与分子式）；若存在多个试剂共用同一缩写已标红警示，请在下拉框中确认。\n"
+                 "• 未识别缩写请手动填写分子式（如 C8H19N），或取消勾选“纳入”以跳过非投料备注。")
+            .arg(drawnReactants).arg(drawnProducts).arg(int(targets.size())),
+        &dlg);
+    infoBanner->setWordWrap(true);
+    infoBanner->setStyleSheet(
+        "background:#F8FAFC; color:#1E293B; border:1px solid #CBD5E1; border-radius:6px; padding:8px 10px; font-size:9pt;");
+    vbox->addWidget(infoBanner);
+
+    auto* tbl = new QTableWidget(int(targets.size()), 7, &dlg);
+    tbl->setHorizontalHeaderLabels({
+        i18n::tr(language_, "纳入"),
+        i18n::tr(language_, "位置/角色"),
+        i18n::tr(language_, "原标注"),
+        i18n::tr(language_, "识别状态"),
+        i18n::tr(language_, "本地库映射 (全称与分子式)"),
+        i18n::tr(language_, "确认分子式 (可手动输入)"),
+        i18n::tr(language_, "MW / 参考密度")
+    });
+    tbl->verticalHeader()->setVisible(false);
+    tbl->verticalHeader()->setDefaultSectionSize(38);
+    tbl->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    tbl->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    tbl->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    tbl->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    tbl->horizontalHeader()->setSectionResizeMode(4, QHeaderView::Stretch);
+    tbl->horizontalHeader()->setSectionResizeMode(5, QHeaderView::Interactive);
+    tbl->horizontalHeader()->setSectionResizeMode(6, QHeaderView::ResizeToContents);
+    tbl->setColumnWidth(5, 145);
+
+    auto roleLabelFor = [&](DetectedReactionRole role) -> QString {
+        switch (role) {
+            case DetectedReactionRole::Reactant:       return i18n::tr(language_, "反应物");
+            case DetectedReactionRole::ConditionAbove: return i18n::tr(language_, "箭头上方条件");
+            case DetectedReactionRole::ConditionBelow: return i18n::tr(language_, "箭头下方条件");
+            case DetectedReactionRole::Product:        return i18n::tr(language_, "产物");
+        }
+        return i18n::tr(language_, "反应物");
+    };
+
+    std::vector<RowBinding> bindings;
+    bindings.reserve(targets.size());
+
+    for (int row = 0; row < int(targets.size()); ++row) {
+        DetectedReactionSpecies* sp = targets[size_t(row)];
+        RowBinding rb;
+        rb.sp = sp;
+
+        // Col 0: Include checkbox
+        auto* chkHost = new QWidget(tbl);
+        auto* chkLay = new QHBoxLayout(chkHost);
+        chkLay->setContentsMargins(6, 0, 6, 0);
+        chkLay->setAlignment(Qt::AlignCenter);
+        rb.chkInclude = new QCheckBox(chkHost);
+        rb.chkInclude->setChecked(sp->includeInTable);
+        chkLay->addWidget(rb.chkInclude);
+        tbl->setCellWidget(row, 0, chkHost);
+
+        // Col 1: Role
+        auto* roleItem = new QTableWidgetItem(roleLabelFor(sp->role));
+        roleItem->setFlags(roleItem->flags() & ~Qt::ItemIsEditable);
+        tbl->setItem(row, 1, roleItem);
+
+        // Col 2: Raw text
+        auto* rawItem = new QTableWidgetItem(QString::fromStdString(sp->rawText));
+        rawItem->setFlags(rawItem->flags() & ~Qt::ItemIsEditable);
+        QFont bf = rawItem->font();
+        bf.setBold(true);
+        rawItem->setFont(bf);
+        tbl->setItem(row, 2, rawItem);
+
+        // Col 3: Status badge
+        QString statusTxt;
+        QColor statusFg(0x1D, 0x4E, 0xD8);
+        QColor statusBg(0xEF, 0xF6, 0xFF);
+        if (sp->source == DetectedSpeciesSource::AmbiguousAbbreviation) {
+            statusTxt = i18n::tr(language_, "⚠ 多试剂歧义 (%1 候选)").arg(int(sp->candidates.size()));
+            statusFg = QColor(0xB4, 0x53, 0x09);
+            statusBg = QColor(0xFF, 0xFB, 0xEB);
+        } else if (sp->source == DetectedSpeciesSource::UnresolvedText) {
+            statusTxt = i18n::tr(language_, "❌ 未识别：请手动填分子式");
+            statusFg = QColor(0xB9, 0x1C, 0x1C);
+            statusBg = QColor(0xFE, 0xF2, 0xF2);
+        } else {
+            statusTxt = sp->isSolvent
+                ? i18n::tr(language_, "本地库默认映射 (溶剂)")
+                : i18n::tr(language_, "本地库默认映射");
+        }
+        auto* statusItem = new QTableWidgetItem(statusTxt);
+        statusItem->setFlags(statusItem->flags() & ~Qt::ItemIsEditable);
+        statusItem->setForeground(statusFg);
+        statusItem->setBackground(statusBg);
+        QFont sf = statusItem->font();
+        if (sp->source != DetectedSpeciesSource::ReagentAbbreviation) sf.setBold(true);
+        statusItem->setFont(sf);
+        tbl->setItem(row, 3, statusItem);
+
+        // Col 4: Candidate combo
+        rb.cmbCandidate = new QComboBox(tbl);
+        for (size_t ci = 0; ci < sp->candidates.size(); ++ci) {
+            const auto& cand = sp->candidates[ci];
+            QString desc = QString("%1  [%2, MW %3]")
+                .arg(QString::fromStdString(cand.fullName))
+                .arg(QString::fromStdString(cand.hillFormula))
+                .arg(cand.mw, 0, 'f', 2);
+            if (ci == 0 && sp->candidates.size() > 1) {
+                desc = i18n::tr(language_, "默认: %1").arg(desc);
+            }
+            rb.cmbCandidate->addItem(desc, int(ci));
+        }
+        rb.cmbCandidate->addItem(i18n::tr(language_, "手动输入自定义分子式..."), -1);
+        if (!sp->candidates.empty()) {
+            int initIdx = std::clamp(sp->selectedCandidateIdx, 0, int(sp->candidates.size()) - 1);
+            rb.cmbCandidate->setCurrentIndex(initIdx);
+        } else {
+            rb.cmbCandidate->setCurrentIndex(0);
+        }
+        tbl->setCellWidget(row, 4, rb.cmbCandidate);
+
+        // Col 5: Editable molecular formula
+        rb.edtFormula = new QLineEdit(QString::fromStdString(sp->hillFormula), tbl);
+        rb.edtFormula->setPlaceholderText(i18n::tr(language_, "如 C8H19N / NaBH4"));
+        tbl->setCellWidget(row, 5, rb.edtFormula);
+
+        // Col 6: Live MW + optional reference density checkbox
+        auto* mwHost = new QWidget(tbl);
+        auto* mwLay = new QHBoxLayout(mwHost);
+        mwLay->setContentsMargins(4, 0, 4, 0);
+        mwLay->setSpacing(6);
+        rb.lblMw = new QLabel(mwHost);
+        rb.chkUseDensity = new QCheckBox(mwHost);
+        rb.chkUseDensity->setChecked(false);
+        mwLay->addWidget(rb.lblMw);
+        mwLay->addWidget(rb.chkUseDensity);
+        tbl->setCellWidget(row, 6, mwHost);
+
+        bindings.push_back(rb);
+    }
+
+    auto refreshRowMwAndDensity = [&](size_t idx) {
+        auto& rb = bindings[idx];
+        FormulaParseResult fp = parseChemicalFormula(rb.edtFormula->text().trimmed().toStdString());
+        if (fp.valid && fp.mw > 0.1) {
+            rb.lblMw->setText(QString("MW %1").arg(fp.mw, 0, 'f', 2));
+            rb.lblMw->setStyleSheet("color:#0F766E; font-weight:600;");
+        } else {
+            rb.lblMw->setText(i18n::tr(language_, "分子式无效"));
+            rb.lblMw->setStyleSheet("color:#DC2626; font-weight:600;");
+        }
+
+        std::optional<double> refD;
+        int candIdx = rb.cmbCandidate->currentData().toInt();
+        // Bind reference density strictly to the selected candidate's exact Hill formula:
+        // if the user edits the formula manually to another substance, hide & uncheck density!
+        if (fp.valid && candIdx >= 0 && candIdx < int(rb.sp->candidates.size()) &&
+            rb.sp->candidates[size_t(candIdx)].hillFormula == fp.hillFormula) {
+            refD = rb.sp->candidates[size_t(candIdx)].referenceDensityGPerMl;
+        }
+        if (refD && *refD > 0.0) {
+            rb.chkUseDensity->setVisible(true);
+            rb.chkUseDensity->setText(QString("ρ=%1").arg(*refD, 0, 'f', 3));
+            rb.chkUseDensity->setToolTip(i18n::tr(language_, "勾选后将自动填入参考密度 %1 g/mL").arg(*refD, 0, 'f', 3));
+            rb.chkUseDensity->setProperty("refDensity", *refD);
+        } else {
+            rb.chkUseDensity->setVisible(false);
+            rb.chkUseDensity->setChecked(false);
+            rb.chkUseDensity->setProperty("refDensity", QVariant());
+        }
+    };
+
+    for (size_t i = 0; i < bindings.size(); ++i) {
+        refreshRowMwAndDensity(i);
+        connect(bindings[i].cmbCandidate, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg, [&, i](int) {
+            auto& rb = bindings[i];
+            int candIdx = rb.cmbCandidate->currentData().toInt();
+            if (candIdx >= 0 && candIdx < int(rb.sp->candidates.size())) {
+                QSignalBlocker blk(rb.edtFormula);
+                rb.edtFormula->setText(QString::fromStdString(rb.sp->candidates[size_t(candIdx)].hillFormula));
+            }
+            rb.chkUseDensity->setChecked(false);
+            refreshRowMwAndDensity(i);
+        });
+        connect(bindings[i].edtFormula, &QLineEdit::textChanged, &dlg, [&, i](const QString&) {
+            refreshRowMwAndDensity(i);
+        });
+    }
+
+    vbox->addWidget(tbl, 1);
+
+    // Quick local reagent library search bar
+    auto* libRow = new QHBoxLayout();
+    libRow->addWidget(new QLabel(i18n::tr(language_, "查询本地试剂库:"), &dlg));
+    auto* libFilter = new QLineEdit(&dlg);
+    libFilter->setPlaceholderText(i18n::tr(language_, "输入缩写或英文全称筛选（如 HATU / DMAP / Pyridine / NaH）..."));
+    auto* libCombo = new QComboBox(&dlg);
+    libCombo->setMinimumWidth(340);
+    const auto& allReag = allBuiltinReagents();
+    auto populateLibCombo = [&](const QString& qStr) {
+        libCombo->clear();
+        QString q = qStr.trimmed().toLower();
+        int shown = 0;
+        for (size_t ri = 0; ri < allReag.size() && shown < 80; ++ri) {
+            const auto& r = allReag[ri];
+            QString ab = QString::fromStdString(r.abbrev);
+            QString fn = QString::fromStdString(r.fullName);
+            QString fm = QString::fromStdString(r.hillFormula);
+            if (!q.isEmpty() && !ab.toLower().contains(q) && !fn.toLower().contains(q) && !fm.toLower().contains(q)) {
+                continue;
+            }
+            libCombo->addItem(QString("%1 — %2 [%3, MW %4]").arg(ab, fn, fm).arg(r.mw, 0, 'f', 2), int(ri));
+            ++shown;
+        }
+    };
+    populateLibCombo(QString());
+    connect(libFilter, &QLineEdit::textChanged, &dlg, populateLibCombo);
+
+    auto* btnApplyLib = new QPushButton(i18n::tr(language_, "填入当前选中行"), &dlg);
+    connect(btnApplyLib, &QPushButton::clicked, &dlg, [&]() {
+        int curRow = tbl->currentRow();
+        if (curRow < 0 || curRow >= int(bindings.size())) curRow = 0;
+        if (curRow >= int(bindings.size()) || libCombo->currentIndex() < 0) return;
+        int libIdx = libCombo->currentData().toInt();
+        if (libIdx < 0 || libIdx >= int(allReag.size())) return;
+        const auto& picked = allReag[size_t(libIdx)];
+        auto& rb = bindings[size_t(curRow)];
+        rb.sp->candidates.push_back(picked);
+        int newCandIdx = int(rb.sp->candidates.size()) - 1;
+        QString desc = QString("%1  [%2, MW %3]")
+            .arg(QString::fromStdString(picked.fullName))
+            .arg(QString::fromStdString(picked.hillFormula))
+            .arg(picked.mw, 0, 'f', 2);
+        int insertPos = std::max(0, rb.cmbCandidate->count() - 1);
+        rb.cmbCandidate->insertItem(insertPos, desc, newCandIdx);
+        rb.cmbCandidate->setCurrentIndex(insertPos);
+        rb.edtFormula->setText(QString::fromStdString(picked.hillFormula));
+        rb.chkInclude->setChecked(true);
+        refreshRowMwAndDensity(size_t(curRow));
+    });
+
+    libRow->addWidget(libFilter, 1);
+    libRow->addWidget(libCombo, 2);
+    libRow->addWidget(btnApplyLib);
+    vbox->addLayout(libRow);
+
+    auto* btnRow = new QHBoxLayout();
+    btnRow->addStretch(1);
+    auto* btnCancel = new QPushButton(i18n::tr(language_, "取消"), &dlg);
+    auto* btnOk = new QPushButton(i18n::tr(language_, "确认并进入投料表"), &dlg);
+    btnOk->setDefault(true);
+    btnOk->setStyleSheet("background:#0284C7; color:#FFFFFF; font-weight:600; padding:6px 16px; border-radius:5px;");
+    btnRow->addWidget(btnCancel);
+    btnRow->addWidget(btnOk);
+    vbox->addLayout(btnRow);
+
+    connect(btnCancel, &QPushButton::clicked, &dlg, &QDialog::reject);
+    connect(btnOk, &QPushButton::clicked, &dlg, [&]() {
+        for (size_t i = 0; i < bindings.size(); ++i) {
+            const auto& rb = bindings[i];
+            if (!rb.chkInclude->isChecked()) continue;
+            FormulaParseResult fp = parseChemicalFormula(rb.edtFormula->text().trimmed().toStdString());
+            if (!fp.valid || fp.mw <= 0.1) {
+                tbl->setCurrentCell(int(i), 5);
+                rb.edtFormula->setFocus();
+                QMessageBox::warning(
+                    &dlg,
+                    i18n::tr(language_, "需要有效的分子式"),
+                    i18n::tr(language_, "已勾选的试剂「%1」尚未填写有效的分子式。请手动输入分子式（例如 C8H19N），或取消勾选“纳入”以跳过该项。")
+                        .arg(QString::fromStdString(rb.sp->rawText)));
+                return;
+            }
+        }
+
+        // Write confirmed mappings back to ReactionDetectionResult
+        for (size_t i = 0; i < bindings.size(); ++i) {
+            auto& rb = bindings[i];
+            DetectedReactionSpecies* sp = rb.sp;
+            sp->includeInTable = rb.chkInclude->isChecked();
+            if (!sp->includeInTable) continue;
+
+            std::string rawF = rb.edtFormula->text().trimmed().toStdString();
+            FormulaParseResult fp = parseChemicalFormula(rawF);
+            sp->hillFormula = fp.hillFormula;
+            sp->mw = fp.mw;
+
+            int candIdx = rb.cmbCandidate->currentData().toInt();
+            const bool matchesCandidate = (candIdx >= 0 && candIdx < int(sp->candidates.size()) &&
+                                           sp->candidates[size_t(candIdx)].hillFormula == fp.hillFormula);
+            if (matchesCandidate) {
+                sp->selectedCandidateIdx = candIdx;
+                sp->resolvedFullName = sp->candidates[size_t(candIdx)].fullName;
+            } else {
+                sp->resolvedFullName.clear();
+            }
+
+            if (matchesCandidate && rb.chkUseDensity->isVisible() && rb.chkUseDensity->isChecked()) {
+                sp->acceptedDensityGPerMl = rb.chkUseDensity->property("refDensity").toDouble();
+            } else {
+                sp->acceptedDensityGPerMl.reset();
+            }
+        }
+        dlg.accept();
+    });
+
+    return (dlg.exec() == QDialog::Accepted);
+}
+
+void MainWindow::openStoichiometryTableEditorDialog(StoichiometryTableAnnotation& table, uint32_t existingTableId) {
+    recalculateStoichiometryTable(table);
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(i18n::tr(language_, "反应投料表编辑器 (Reaction Stoichiometry Table) — JChemDraft"));
+    dlg.resize(1060, 560);
+    auto* vbox = new QVBoxLayout(&dlg);
+    vbox->setSpacing(8);
+
+    // Top mapping / diagnostic banner
+    auto* bannerLabel = new QLabel(&dlg);
+    bannerLabel->setWordWrap(true);
+    bannerLabel->setStyleSheet(
+        "background:#F0F9FF; color:#0C4A6E; border:1px solid #BAE6FD; border-radius:6px; padding:6px 10px; font-size:8.6pt;");
+    vbox->addWidget(bannerLabel);
+
+    // Toolbar row: add/remove reactant & product + options
+    auto* toolRow = new QHBoxLayout();
+    auto* btnAddR = new QPushButton(i18n::tr(language_, "+ 添加反应物"), &dlg);
+    auto* btnAddP = new QPushButton(i18n::tr(language_, "+ 添加产物"), &dlg);
+    auto* btnDelCol = new QPushButton(i18n::tr(language_, "- 删除当前列"), &dlg);
+    auto* chkAnnotations = new QCheckBox(i18n::tr(language_, "画布标注缩写/编号来源"), &dlg);
+    chkAnnotations->setChecked(table.showAbbrevTags);
+    toolRow->addWidget(btnAddR);
+    toolRow->addWidget(btnAddP);
+    toolRow->addWidget(btnDelCol);
+    toolRow->addSpacing(12);
+    toolRow->addWidget(chkAnnotations);
+    toolRow->addStretch(1);
+    auto* fontBadge = new QLabel(
+        i18n::tr(language_, "画布默认排版: %1 %2 pt (Vulkan GPU SDF 加速渲染)")
+            .arg(QString::fromStdString(table.fontFamily.empty() ? std::string("Arial") : table.fontFamily))
+            .arg(table.fontSizePt, 0, 'f', 1),
+        &dlg);
+    fontBadge->setStyleSheet("color:#64748B; font-size:8.5pt;");
+    toolRow->addWidget(fontBadge);
+    vbox->addLayout(toolRow);
+
+    // Main 11-row two-sided table matching the standard lab notebook stoichiometry grid
+    auto* grid = new QTableWidget(&dlg);
+    grid->setRowCount(kStoichRowCount);
+    grid->verticalHeader()->setVisible(false);
+    grid->verticalHeader()->setDefaultSectionSize(28);
+    grid->setAlternatingRowColors(false);
+    grid->setStyleSheet(
+        "QTableWidget { background:#FFFFFF; gridline-color:#CBD5E1; font-family:'Arial'; font-size:9.5pt; }"
+        "QHeaderView::section { background:#F8FAFC; color:#0F172A; font-weight:600; border:1px solid #CBD5E1; padding:4px; }");
+    vbox->addWidget(grid, 1);
+
+    auto* unitHint = new QLabel(
+        i18n::tr(language_,
+                 "提示：单击 Limiting? 行可切换限量反应物；未写单位时默认 质量=g、摩尔=mol、体积=mL、密度=g/mL、浓度=M。"
+                 "支持带单位输入与自动递进换算（kg–g–mg、mol–mmol、L–mL–μL），修改任意当量、质量、摩尔、%Weight、密度或浓度均全局实时联动。"),
+        &dlg);
+    unitHint->setWordWrap(true);
+    unitHint->setStyleSheet("color:#475569; font-size:8.4pt;");
+    vbox->addWidget(unitHint);
+
+    static const char* kLeftRowLabels[kStoichRowCount] = {
+        "Formula", "MW", "Limiting?", "Equivalents", "Sample Mass",
+        "%Weight", "Molarity", "Density", "Volume", "Reactant Moles", "Reactant Mass"
+    };
+    static const char* kRightRowLabels[kStoichRowCount] = {
+        "Formula", "MW", "Equivalents", "%Completion", "Expected Mass",
+        "Expected Moles", "Measured Mass", "Purity", "Product Mass", "Product Moles", "%Yield"
+    };
+
+    bool refreshing = false;
+    auto updateBanner = [&]() {
+        QStringList notes;
+        for (size_t i = 0; i < table.reactants.size(); ++i) {
+            const auto& r = table.reactants[i];
+            if (r.fromAbbreviation || !r.sourceAbbrev.empty()) {
+                QString src = QString::fromStdString(r.sourceAbbrev.empty() ? r.label : r.sourceAbbrev);
+                QString full = QString::fromStdString(r.resolvedFullName);
+                QString fm = QString::fromStdString(r.formula);
+                if (!full.isEmpty()) {
+                    notes << QString("%1 → %2 (%3)%4")
+                        .arg(src, full, fm, r.wasAmbiguous ? i18n::tr(language_, " [已确认歧义]") : QString());
+                } else if (!fm.isEmpty()) {
+                    notes << QString("%1 → %2").arg(src, fm);
+                }
+            }
+        }
+        for (size_t i = 0; i < table.products.size(); ++i) {
+            const auto& p = table.products[i];
+            if (p.fromAbbreviation || !p.sourceAbbrev.empty()) {
+                QString src = QString::fromStdString(p.sourceAbbrev.empty() ? p.label : p.sourceAbbrev);
+                QString full = QString::fromStdString(p.resolvedFullName);
+                QString fm = QString::fromStdString(p.formula);
+                if (!full.isEmpty()) notes << QString("%1 → %2 (%3)").arg(src, full, fm);
+                else if (!fm.isEmpty()) notes << QString("%1 → %2").arg(src, fm);
+            }
+        }
+        if (notes.isEmpty()) {
+            bannerLabel->setText(
+                i18n::tr(language_, "当前共 %1 个反应物/条件（左侧 Reactants），%2 个产物（右侧 Products）；可直接点击单元格编辑当量、质量、纯度、密度或产率。")
+                    .arg(int(table.reactants.size())).arg(int(table.products.size())));
+        } else {
+            bannerLabel->setText(
+                i18n::tr(language_, "试剂缩写映射说明：%1").arg(notes.join("  |  ")));
+        }
+    };
+
+    auto populateGrid = [&]() {
+        refreshing = true;
+        QSignalBlocker blk(grid);
+
+        const int rCount = std::max(1, int(table.reactants.size()));
+        const int pCount = std::max(1, int(table.products.size()));
+        const int pLabelCol = 1 + rCount;
+        const int totalCols = 1 + rCount + 1 + pCount;
+        grid->setColumnCount(totalCols);
+
+        QStringList headers;
+        headers << i18n::tr(language_, "Reactants 项");
+        for (int i = 0; i < rCount; ++i) {
+            if (i < int(table.reactants.size())) {
+                const auto& r = table.reactants[size_t(i)];
+                QString tag = QString("R%1").arg(i + 1);
+                if (!r.label.empty() && r.label != r.formula) {
+                    tag += QString(" (%1)").arg(QString::fromStdString(r.label));
+                }
+                if (r.fromCondition) tag += i18n::tr(language_, " [条件]");
+                headers << tag;
+            } else {
+                headers << "R1";
+            }
+        }
+        headers << i18n::tr(language_, "Products 项");
+        for (int i = 0; i < pCount; ++i) {
+            if (i < int(table.products.size())) {
+                const auto& p = table.products[size_t(i)];
+                QString tag = QString("P%1").arg(i + 1);
+                if (!p.label.empty() && p.label != p.formula) {
+                    tag += QString(" (%1)").arg(QString::fromStdString(p.label));
+                }
+                headers << tag;
+            } else {
+                headers << "P1";
+            }
+        }
+        grid->setHorizontalHeaderLabels(headers);
+
+        auto setCell = [&](int row, int col, const QString& txt, bool editable, bool bold = false, bool italic = false,
+                           QColor bg = Qt::white, QColor fg = QColor(0x0F, 0x17, 0x2A), const QString& tip = QString()) {
+            auto* it = new QTableWidgetItem(txt);
+            if (!editable) it->setFlags(it->flags() & ~Qt::ItemIsEditable);
+            QFont f = it->font();
+            f.setFamily("Arial");
+            f.setBold(bold);
+            f.setItalic(italic);
+            it->setFont(f);
+            it->setBackground(bg);
+            it->setForeground(fg);
+            if (!tip.isEmpty()) it->setToolTip(tip);
+            grid->setItem(row, col, it);
+        };
+
+        const QColor labelBg(0xF8, 0xFA, 0xFC);
+        const QColor calcBg(0xFA, 0xFA, 0xFA);
+        const QColor inputBg(0xFF, 0xFF, 0xFF);
+        const QColor limBg(0xEC, 0xFD, 0xF5);
+
+        for (int row = 0; row < kStoichRowCount; ++row) {
+            setCell(row, 0, QString::fromLatin1(kLeftRowLabels[row]), false, false, false, labelBg, QColor(0x33, 0x41, 0x55));
+            setCell(row, pLabelCol, QString::fromLatin1(kRightRowLabels[row]), false, false, false, QColor(0xF1, 0xF5, 0xF9), QColor(0x33, 0x41, 0x55));
+        }
+
+        // Reactant columns
+        for (int i = 0; i < rCount; ++i) {
+            int col = 1 + i;
+            if (i >= int(table.reactants.size())) {
+                for (int row = 0; row < kStoichRowCount; ++row) setCell(row, col, "", false, false, false, calcBg);
+                continue;
+            }
+            const auto& r = table.reactants[size_t(i)];
+            QString fTip;
+            if (!r.resolvedFullName.empty()) {
+                fTip = QString::fromStdString(r.resolvedFullName);
+            }
+            setCell(0, col, QString::fromStdString(r.formula), true, true, false, inputBg, QColor(0x0F, 0x17, 0x2A), fTip);
+            setCell(1, col, r.mw > 0.0 ? QString::fromStdString(formatMW(r.mw)) : "", true, false, false, inputBg);
+            setCell(2, col, r.isLimiting ? "Yes" : "No", false, r.isLimiting, r.isLimiting,
+                    r.isLimiting ? limBg : inputBg, r.isLimiting ? QColor(0x04, 0x78, 0x57) : QColor(0x33, 0x41, 0x55),
+                    i18n::tr(language_, "单击切换为限量反应物 (Limiting = Yes)"));
+            setCell(3, col, QString::fromStdString(formatEquivalents(r.equivalents)), true, false, false, inputBg);
+            setCell(4, col, r.sampleMassG ? QString::fromStdString(formatMassSmart(*r.sampleMassG)) : "", true, true, true, inputBg);
+            setCell(5, col, r.weightPercent ? QString::fromStdString(formatPercent(*r.weightPercent)) : "", true, false, false, inputBg,
+                    QColor(0x0F, 0x17, 0x2A), i18n::tr(language_, "纯度/质量分数 (如 50% 将自动按比例补偿 Sample Mass)"));
+            setCell(6, col, r.molarityM ? QString::fromStdString(formatMolarity(*r.molarityM)) : "", true, false, false, inputBg);
+            setCell(7, col, r.densityGPerMl ? QString::fromStdString(formatDensity(*r.densityGPerMl)) : "", true, false, false, inputBg,
+                    QColor(0x0F, 0x17, 0x2A), i18n::tr(language_, "液体密度 (g/mL)，输入后自动由质量推算 Volume"));
+            setCell(8, col, r.volumeMl ? QString::fromStdString(formatVolumeSmart(*r.volumeMl)) : "", true, false, false, inputBg);
+            setCell(9, col, r.reactantMoles ? QString::fromStdString(formatMolesSmart(*r.reactantMoles)) : "", true, false, false, inputBg);
+            setCell(10, col, r.reactantMassG ? QString::fromStdString(formatMassSmart(*r.reactantMassG)) : "", true, false, false, inputBg);
+        }
+
+        // Product columns
+        for (int i = 0; i < pCount; ++i) {
+            int col = pLabelCol + 1 + i;
+            if (i >= int(table.products.size())) {
+                for (int row = 0; row < kStoichRowCount; ++row) setCell(row, col, "", false, false, false, calcBg);
+                continue;
+            }
+            const auto& p = table.products[size_t(i)];
+            setCell(0, col, QString::fromStdString(p.formula), true, true, false, inputBg);
+            setCell(1, col, p.mw > 0.0 ? QString::fromStdString(formatMW(p.mw)) : "", true, false, false, inputBg);
+            setCell(2, col, p.showEquivalents ? QString::fromStdString(formatEquivalents(p.equivalents)) : "", true, false, false, inputBg);
+            setCell(3, col, p.completionPercent ? QString::fromStdString(formatPercent(*p.completionPercent)) : "", true, false, false, inputBg);
+            setCell(4, col, p.expectedMassG ? QString::fromStdString(formatMassSmart(*p.expectedMassG)) : "", false, false, false, calcBg);
+            setCell(5, col, p.expectedMoles ? QString::fromStdString(formatMolesSmart(*p.expectedMoles)) : "", false, false, false, calcBg);
+            setCell(6, col, p.measuredMassG ? QString::fromStdString(formatMassSmart(*p.measuredMassG)) : "", true, true, true, inputBg);
+            setCell(7, col, p.purityPercent ? QString::fromStdString(formatPercent(*p.purityPercent)) : "", true, false, false, inputBg);
+            setCell(8, col, p.productMassG ? QString::fromStdString(formatMassSmart(*p.productMassG)) : "", false, false, false, calcBg);
+            setCell(9, col, p.productMoles ? QString::fromStdString(formatMolesSmart(*p.productMoles)) : "", false, false, false, calcBg);
+            setCell(10, col, p.yieldPercent ? QString::fromStdString(formatPercent(*p.yieldPercent)) : "", true, false, false, inputBg);
+        }
+
+        grid->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+        grid->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+        grid->horizontalHeader()->setSectionResizeMode(pLabelCol, QHeaderView::ResizeToContents);
+        updateBanner();
+        refreshing = false;
+    };
+
+    populateGrid();
+
+    // Clicking Row 2 (Limiting?) switches limiting reactant immediately
+    connect(grid, &QTableWidget::cellClicked, &dlg, [&](int row, int col) {
+        if (refreshing || row != 2) return;
+        const int rCount = int(table.reactants.size());
+        if (col >= 1 && col < 1 + rCount) {
+            setStoichiometryLimitingReactant(table, size_t(col - 1));
+            populateGrid();
+        }
+    });
+
+    // Helper for ambiguous abbreviation disambiguation on manual Formula row edits
+    auto pickAmbiguousAbbrevCandidate = [&](const std::string& rawTxt,
+                                            ReagentCandidate& outPicked,
+                                            bool& outCancelled) -> bool {
+        outCancelled = false;
+        std::string trimmed = QString::fromStdString(rawTxt).trimmed().toStdString();
+        if (trimmed.empty()) return false;
+        auto cands = lookupReagentAbbreviation(trimmed);
+        if (cands.size() <= 1) return false;
+        auto fp = parseChemicalFormula(trimmed);
+        bool exactKeyHit = false;
+        for (const auto& c : cands) {
+            if (c.abbrev == trimmed) { exactKeyHit = true; break; }
+        }
+        if (fp.valid && !exactKeyHit) return false;
+        QStringList items;
+        for (const auto& c : cands) {
+            items << QString("%1  [%2, MW %3]")
+                         .arg(QString::fromStdString(c.fullName))
+                         .arg(QString::fromStdString(c.hillFormula))
+                         .arg(c.mw, 0, 'f', 2);
+        }
+        bool ok = false;
+        QString chosen = QInputDialog::getItem(
+            &dlg,
+            i18n::tr(language_, "多义试剂缩写确认"),
+            i18n::tr(language_, "缩写「%1」对应多个化学试剂，请选择要映射的目标试剂：").arg(QString::fromStdString(trimmed)),
+            items, 0, false, &ok);
+        if (!ok) {
+            outCancelled = true;
+            return false;
+        }
+        int pickIdx = items.indexOf(chosen);
+        if (pickIdx >= 0 && pickIdx < int(cands.size())) {
+            outPicked = cands[size_t(pickIdx)];
+            return true;
+        }
+        return false;
+    };
+
+    // Global reactive cell edits
+    connect(grid, &QTableWidget::cellChanged, &dlg, [&](int row, int col) {
+        if (refreshing) return;
+        QTableWidgetItem* it = grid->item(row, col);
+        if (!it) return;
+        std::string txt = it->text().trimmed().toStdString();
+
+        const int rCount = std::max(1, int(table.reactants.size()));
+        const int pLabelCol = 1 + rCount;
+
+        if (col >= 1 && col < 1 + int(table.reactants.size())) {
+            size_t ri = size_t(col - 1);
+            switch (row) {
+                case 0: {
+                    ReagentCandidate picked;
+                    bool cancelled = false;
+                    if (pickAmbiguousAbbrevCandidate(txt, picked, cancelled)) {
+                        editReactantFormula(table, ri, picked.hillFormula);
+                        if (ri < table.reactants.size()) {
+                            table.reactants[ri].resolvedFullName = picked.fullName;
+                            table.reactants[ri].sourceAbbrev = txt;
+                            table.reactants[ri].fromAbbreviation = true;
+                            table.reactants[ri].wasAmbiguous = true;
+                            table.reactants[ri].unresolved = false;
+                        }
+                    } else if (!cancelled) {
+                        editReactantFormula(table, ri, txt);
+                    }
+                    break;
+                }
+                case 1:
+                    if (auto v = parsePositiveDouble(txt)) editReactantMW(table, ri, *v);
+                    break;
+                case 3:
+                    if (auto v = parsePositiveDouble(txt)) editReactantEquivalents(table, ri, *v);
+                    break;
+                case 4:
+                    if (txt.empty()) editReactantSampleMass(table, ri, std::nullopt);
+                    else if (auto v = parseMassToGrams(txt)) editReactantSampleMass(table, ri, v);
+                    break;
+                case 5:
+                    if (txt.empty()) editReactantWeightPercent(table, ri, std::nullopt);
+                    else if (auto v = parsePercentValue(txt, false, false)) editReactantWeightPercent(table, ri, v);
+                    break;
+                case 6:
+                    if (txt.empty()) editReactantMolarity(table, ri, std::nullopt);
+                    else if (auto v = parseMolarityToM(txt)) editReactantMolarity(table, ri, v);
+                    break;
+                case 7:
+                    if (txt.empty()) editReactantDensity(table, ri, std::nullopt);
+                    else if (auto v = parseDensityToGPerMl(txt)) editReactantDensity(table, ri, v);
+                    break;
+                case 8:
+                    if (txt.empty()) editReactantVolume(table, ri, std::nullopt);
+                    else if (auto v = parseVolumeToMl(txt)) editReactantVolume(table, ri, v);
+                    break;
+                case 9:
+                    if (txt.empty()) editReactantMoles(table, ri, std::nullopt);
+                    else if (auto v = parseMolesToMol(txt)) editReactantMoles(table, ri, v);
+                    break;
+                case 10:
+                    if (txt.empty()) editReactantMass(table, ri, std::nullopt);
+                    else if (auto v = parseMassToGrams(txt)) editReactantMass(table, ri, v);
+                    break;
+                default: break;
+            }
+            populateGrid();
+        } else if (col > pLabelCol && col <= pLabelCol + int(table.products.size())) {
+            size_t pi = size_t(col - (pLabelCol + 1));
+            switch (row) {
+                case 0: {
+                    ReagentCandidate picked;
+                    bool cancelled = false;
+                    if (pickAmbiguousAbbrevCandidate(txt, picked, cancelled)) {
+                        editProductFormula(table, pi, picked.hillFormula);
+                        if (pi < table.products.size()) {
+                            table.products[pi].resolvedFullName = picked.fullName;
+                            table.products[pi].sourceAbbrev = txt;
+                            table.products[pi].fromAbbreviation = true;
+                            table.products[pi].wasAmbiguous = true;
+                            table.products[pi].unresolved = false;
+                        }
+                    } else if (!cancelled) {
+                        editProductFormula(table, pi, txt);
+                    }
+                    break;
+                }
+                case 1:
+                    if (auto v = parsePositiveDouble(txt)) editProductMW(table, pi, *v);
+                    break;
+                case 2:
+                    if (txt.empty()) editProductEquivalents(table, pi, std::nullopt);
+                    else if (auto v = parsePositiveDouble(txt)) editProductEquivalents(table, pi, v);
+                    break;
+                case 3:
+                    if (txt.empty()) editProductCompletion(table, pi, std::nullopt);
+                    else if (auto v = parsePercentValue(txt, false, false)) editProductCompletion(table, pi, v);
+                    break;
+                case 6:
+                    if (txt.empty()) editProductMeasuredMass(table, pi, std::nullopt);
+                    else if (auto v = parseMassToGrams(txt)) editProductMeasuredMass(table, pi, v);
+                    break;
+                case 7:
+                    if (txt.empty()) editProductPurity(table, pi, std::nullopt);
+                    else if (auto v = parsePercentValue(txt, false, false)) editProductPurity(table, pi, v);
+                    break;
+                case 10:
+                    if (txt.empty()) editProductYield(table, pi, std::nullopt);
+                    else if (auto v = parsePercentValue(txt, true, true)) editProductYield(table, pi, v);
+                    break;
+                default: break;
+            }
+            populateGrid();
+        }
+    });
+
+    connect(btnAddR, &QPushButton::clicked, &dlg, [&]() {
+        StoichiometryReactant nr;
+        nr.isLimiting = table.reactants.empty();
+        nr.equivalents = 1.0;
+        nr.showEquivalents = !nr.isLimiting;
+        table.reactants.push_back(std::move(nr));
+        recalculateStoichiometryTable(table);
+        populateGrid();
+    });
+    connect(btnAddP, &QPushButton::clicked, &dlg, [&]() {
+        StoichiometryProduct np;
+        np.equivalents = 1.0;
+        np.showEquivalents = false;
+        table.products.push_back(std::move(np));
+        recalculateStoichiometryTable(table);
+        populateGrid();
+    });
+    connect(btnDelCol, &QPushButton::clicked, &dlg, [&]() {
+        int col = grid->currentColumn();
+        const int rCount = std::max(1, int(table.reactants.size()));
+        const int pLabelCol = 1 + rCount;
+        if (col >= 1 && col < 1 + int(table.reactants.size())) {
+            removeStoichiometryReactant(table, size_t(col - 1));
+            populateGrid();
+        } else if (col > pLabelCol && col <= pLabelCol + int(table.products.size())) {
+            removeStoichiometryProduct(table, size_t(col - (pLabelCol + 1)));
+            populateGrid();
+        }
+    });
+    connect(chkAnnotations, &QCheckBox::toggled, &dlg, [&](bool on) {
+        table.showAbbrevTags = on;
+    });
+
+    auto* btnBar = new QHBoxLayout();
+    auto* btnCopyTable = new QPushButton(i18n::tr(language_, "复制投料表 (Word / Excel)"), &dlg);
+    auto* btnCopyEln = new QPushButton(i18n::tr(language_, "复制实验记录模板 (ELN)"), &dlg);
+    auto* btnApplyCanvas = new QPushButton(
+        existingTableId != 0
+            ? i18n::tr(language_, "更新画布投料表")
+            : i18n::tr(language_, "插入投料表到画布 (GPU 渲染)"),
+        &dlg);
+    btnApplyCanvas->setDefault(true);
+    btnApplyCanvas->setStyleSheet("background:#0284C7; color:#FFFFFF; font-weight:600; padding:6px 16px; border-radius:5px;");
+    auto* btnCancel = new QPushButton(i18n::tr(language_, "取消"), &dlg);
+    btnBar->addWidget(btnCopyTable);
+    btnBar->addWidget(btnCopyEln);
+    btnBar->addStretch(1);
+    btnBar->addWidget(btnCancel);
+    btnBar->addWidget(btnApplyCanvas);
+    vbox->addLayout(btnBar);
+
+    connect(btnCopyTable, &QPushButton::clicked, &dlg, [&]() {
+        copyStoichiometryTableToClipboard(table, false);
+    });
+    connect(btnCopyEln, &QPushButton::clicked, &dlg, [&]() {
+        copyStoichiometryTableToClipboard(table, true);
+    });
+    connect(btnCancel, &QPushButton::clicked, &dlg, &QDialog::reject);
+    connect(btnApplyCanvas, &QPushButton::clicked, &dlg, [&]() {
+        if (table.reactants.empty() && table.products.empty()) {
+            QMessageBox::information(
+                &dlg,
+                i18n::tr(language_, "生成反应投料表"),
+                i18n::tr(language_, "投料表至少需要保留一个反应物或产物列，无法应用空表。"));
+            return;
+        }
+        table.showAbbrevTags = chkAnnotations->isChecked();
+        recalculateStoichiometryTable(table);
+        controller_->undoStack().pushState(controller_->graph());
+        uint32_t finalId = existingTableId;
+        if (existingTableId != 0) {
+            if (StoichiometryTableAnnotation* cur = controller_->graph().findStoichiometryTableMutable(existingTableId)) {
+                const Rect2D keepRect = cur->rect;
+                const Vec2 keepTopLeft{keepRect.minX, keepRect.minY};
+                const uint32_t keepId = cur->id;
+                const bool columnCountChanged =
+                    (cur->reactants.size() != table.reactants.size()) ||
+                    (cur->products.size() != table.products.size());
+                *cur = table;
+                cur->id = keepId;
+                if (columnCountChanged || keepRect.width() <= 1.0f || keepRect.height() <= 1.0f) {
+                    autoSizeStoichiometryTableRect(*cur, keepTopLeft, controller_->style().fontFamily);
+                } else {
+                    cur->rect = keepRect;
+                }
+                controller_->graph().bumpRevision();
+            }
+        } else {
+            autoSizeStoichiometryTableRect(table, {table.rect.minX, table.rect.minY}, controller_->style().fontFamily);
+            finalId = controller_->graph().addStoichiometryTable(table);
+        }
+        controller_->selectStoichiometryTable(finalId);
+        if (hintLabel_) {
+            hintLabel_->setText(existingTableId != 0
+                ? i18n::tr(language_, "已更新画布投料表（双击表格可再次编辑，右键可复制至 Word / Excel）")
+                : i18n::tr(language_, "已在画布下方生成 GPU 加速投料表（可自由拖动位置，双击随时修改投料数据）"));
+        }
+        dlg.accept();
+    });
+
+    dlg.exec();
+    restoreCanvasKeyboardFocus();
+}
+
+void MainWindow::onGenerateStoichiometryFromRect(Rect2D rectPt) {
     commitActiveInlineEditor();
-    auto comps = controller_->graph().allConnectedComponents();
-    if (comps.empty()) {
-        QMessageBox::information(this, i18n::tr(language_, "反应化学计量表"), i18n::tr(language_, "当前画布没有分子结构。请先绘制反应物与产物！"));
+    ReactionDetectionResult det = analyzeReactionInRect(
+        controller_->graph(), rectPt, controller_->style().fixedBondLengthPt);
+    if (det.reactants.empty() && det.products.empty()) {
+        QMessageBox::information(
+            this,
+            i18n::tr(language_, "生成反应投料表"),
+            i18n::tr(language_, "框选区域内未检测到有效的化学结构、分子式或试剂缩写。请确保选取框覆盖完整反应（反应物、反应箭头与产物）。"));
+        restoreCanvasKeyboardFocus();
         return;
     }
 
-    float arrowMidX = -1e9f;
-    for (const auto& ar : controller_->graph().arrows()) {
-        if (ar.isLinear()) { arrowMidX = (ar.p0.x + ar.p3.x) * 0.5f; break; }
-    }
-
-    struct CompEntry {
-        bool isProduct;
-        QString role;
-        FormulaStats stats;
-    };
-    std::vector<CompEntry> entries;
-    int rIdx = 1, pIdx = 1;
-    for (const auto& c : comps) {
-        std::unordered_set<uint32_t> aset(c.atomIds.begin(), c.atomIds.end());
-        FormulaStats fs = controller_->graph().computeFormulaAndWeight(aset);
-        bool isProd = (arrowMidX > -1e8f && c.centroid.x > arrowMidX);
-        QString role = isProd ? i18n::tr(language_, "产物 P%1").arg(pIdx++) : i18n::tr(language_, "底物/试剂 R%1").arg(rIdx++);
-        entries.push_back({isProd, role, fs});
-    }
-
-    QDialog dlg(this);
-    dlg.setWindowTitle(i18n::tr(language_, "反应化学计量表 (Reaction Stoichiometry Grid)"));
-    dlg.resize(720, 360);
-    auto* vbox = new QVBoxLayout(&dlg);
-
-    auto* topRow = new QHBoxLayout();
-    topRow->addWidget(new QLabel(i18n::tr(language_, "基准底物 (R1 = 1.00 eq.) 投料摩尔量:"), &dlg));
-    auto* baseMmolSpin = new QDoubleSpinBox(&dlg);
-    baseMmolSpin->setRange(0.001, 10000.0);
-    baseMmolSpin->setDecimals(3);
-    baseMmolSpin->setValue(1.000);
-    baseMmolSpin->setSuffix(" mmol");
-    topRow->addWidget(baseMmolSpin);
-    topRow->addStretch(1);
-    vbox->addLayout(topRow);
-
-    auto* table = new QTableWidget(int(entries.size()), 6, &dlg);
-    table->setHorizontalHeaderLabels({
-        i18n::tr(language_, "角色"), i18n::tr(language_, "分子式"), i18n::tr(language_, "分子量 (g/mol)"),
-        i18n::tr(language_, "当量 (eq.)"), i18n::tr(language_, "摩尔数 (mmol)"), i18n::tr(language_, "理论/投料质量 (mg)")
-    });
-    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-
-    for (int i = 0; i < int(entries.size()); ++i) {
-        table->setItem(i, 0, new QTableWidgetItem(entries[size_t(i)].role));
-        table->setItem(i, 1, new QTableWidgetItem(QString::fromStdString(entries[size_t(i)].stats.hillFormula)));
-        table->setItem(i, 2, new QTableWidgetItem(QString::number(entries[size_t(i)].stats.molecularWeight, 'f', 2)));
-        table->setItem(i, 3, new QTableWidgetItem(i == 0 || entries[size_t(i)].isProduct ? "1.00" : "1.20"));
-        table->setItem(i, 4, new QTableWidgetItem(""));
-        table->setItem(i, 5, new QTableWidgetItem(""));
-        for (int col : {0, 1, 2, 4, 5}) {
-            table->item(i, col)->setFlags(table->item(i, col)->flags() & ~Qt::ItemIsEditable);
+    if (det.needsAbbreviationConfirmation()) {
+        if (!runAbbreviationConfirmationDialog(det)) {
+            restoreCanvasKeyboardFocus();
+            return;
         }
     }
 
-    auto recomputeTable = [&]() {
-        double baseMmol = baseMmolSpin->value();
-        for (int i = 0; i < int(entries.size()); ++i) {
-            bool ok = false;
-            double eq = table->item(i, 3)->text().toDouble(&ok);
-            if (!ok || eq <= 0.0) eq = 1.0;
-            double mmol = baseMmol * eq;
-            double massMg = mmol * entries[size_t(i)].stats.molecularWeight;
-            table->item(i, 4)->setText(QString::number(mmol, 'f', 3));
-            table->item(i, 5)->setText(QString::number(massMg, 'f', 1) + " mg");
+    StoichiometryTableAnnotation tbl = buildStoichiometryTableFromDetection(det, controller_->style());
+    if (tbl.reactants.empty() && tbl.products.empty()) {
+        QMessageBox::information(
+            this,
+            i18n::tr(language_, "生成反应投料表"),
+            i18n::tr(language_, "当前未勾选任何可纳入投料表的反应物或产物。"));
+        restoreCanvasKeyboardFocus();
+        return;
+    }
+
+    recalculateStoichiometryTable(tbl);
+    autoSizeStoichiometryTableRect(tbl, {tbl.rect.minX, tbl.rect.minY}, controller_->style().fontFamily);
+    openStoichiometryTableEditorDialog(tbl, 0);
+}
+
+void MainWindow::onEditStoichiometryTableDialog(uint32_t tableId) {
+    commitActiveInlineEditor();
+    const StoichiometryTableAnnotation* cur = controller_->graph().findStoichiometryTable(tableId);
+    if (!cur) return;
+    StoichiometryTableAnnotation workingCopy = *cur;
+    openStoichiometryTableEditorDialog(workingCopy, tableId);
+}
+
+void MainWindow::onOpenStoichiometryGrid() {
+    commitActiveInlineEditor();
+
+    // If a single stoichiometry table is already selected, edit it directly!
+    if (controller_->overlay().sel.stoichiometryTables.size() == 1) {
+        onEditStoichiometryTableDialog(*controller_->overlay().sel.stoichiometryTables.begin());
+        return;
+    }
+
+    ReactionDetectionResult det;
+    const bool hasExplicitSelection = !controller_->overlay().sel.empty();
+    if (hasExplicitSelection) {
+        det = analyzeReactionFromSelection(
+            controller_->graph(), controller_->overlay().sel, controller_->style().fixedBondLengthPt);
+        if (det.reactants.empty() && det.products.empty()) {
+            QMessageBox::information(
+                this,
+                i18n::tr(language_, "反应化学计量表"),
+                i18n::tr(language_, "当前选中对象中未检测到可识别的反应结构、分子式或试剂文本。请扩大选区或取消选区后再试。"));
+            restoreCanvasKeyboardFocus();
+            return;
         }
-    };
-    recomputeTable();
-
-    connect(baseMmolSpin, &QDoubleSpinBox::valueChanged, &dlg, [&](double) { recomputeTable(); });
-    connect(table, &QTableWidget::cellChanged, &dlg, [&](int, int col) {
-        if (col == 3) recomputeTable();
-    });
-
-    vbox->addWidget(table);
-
-    auto* btnBar = new QHBoxLayout();
-    auto* btnCopyTsv = new QPushButton(i18n::tr(language_, "复制计量表 (可直接粘贴至 Excel / Word / PPT)"), &dlg);
-    auto* btnInsertCanvas = new QPushButton(i18n::tr(language_, "插入计量摘要到画布下方"), &dlg);
-    auto* btnClose = new QPushButton(i18n::tr(language_, "关闭"), &dlg);
-    btnBar->addWidget(btnCopyTsv);
-    btnBar->addWidget(btnInsertCanvas);
-    btnBar->addStretch(1);
-    btnBar->addWidget(btnClose);
-    vbox->addLayout(btnBar);
-
-    auto buildSummaryString = [&](const QString& sep) {
-        QStringList rows;
-        rows << QStringList{i18n::tr(language_, "角色"), i18n::tr(language_, "分子式"), i18n::tr(language_, "分子量 (g/mol)"), i18n::tr(language_, "当量"), "mmol", i18n::tr(language_, "质量")}.join(sep);
-        for (int r = 0; r < table->rowCount(); ++r) {
-            QStringList cols;
-            for (int c = 0; c < 6; ++c) cols << table->item(r, c)->text();
-            rows << cols.join(sep);
+    } else {
+        Rect2D fullBounds = controller_->graph().computeBounds();
+        if (fullBounds.minX <= fullBounds.maxX) {
+            det = analyzeReactionInRect(
+                controller_->graph(), fullBounds.expanded(12.0f), controller_->style().fixedBondLengthPt);
         }
-        return rows.join('\n');
-    };
+    }
+    if (det.reactants.empty() && det.products.empty()) {
+        QMessageBox::information(
+            this,
+            i18n::tr(language_, "反应化学计量表"),
+            i18n::tr(language_, "当前画布没有可识别的反应结构或试剂文本。请先绘制反应式，或使用左侧 TLC 实验板块中的“反应投料表工具”框选反应！"));
+        restoreCanvasKeyboardFocus();
+        return;
+    }
 
-    connect(btnCopyTsv, &QPushButton::clicked, &dlg, [&]() {
-        QApplication::clipboard()->setText(buildSummaryString("\t"));
-        hintLabel_->setText(i18n::tr(language_, "已复制反应化学计量表 (TSV 制表符格式)"));
-    });
-    connect(btnInsertCanvas, &QPushButton::clicked, &dlg, [&]() {
-        Rect2D b = controller_->graph().computeBounds();
-        controller_->commitInlineCaption({b.minX + 18.0f, b.maxY + 14.0f}, 0, buildSummaryString("   |   "));
-        dlg.accept();
-    });
-    connect(btnClose, &QPushButton::clicked, &dlg, &QDialog::accept);
-    dlg.exec();
-    restoreCanvasKeyboardFocus();
+    if (det.needsAbbreviationConfirmation()) {
+        if (!runAbbreviationConfirmationDialog(det)) {
+            restoreCanvasKeyboardFocus();
+            return;
+        }
+    }
+
+    StoichiometryTableAnnotation tbl = buildStoichiometryTableFromDetection(det, controller_->style());
+    recalculateStoichiometryTable(tbl);
+    autoSizeStoichiometryTableRect(tbl, {tbl.rect.minX, tbl.rect.minY}, controller_->style().fontFamily);
+    openStoichiometryTableEditorDialog(tbl, 0);
 }
 
 void MainWindow::onOpenDocument() {

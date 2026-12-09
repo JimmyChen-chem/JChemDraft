@@ -49,7 +49,8 @@ enum class ActiveTool : uint8_t {
     StampCustomTemplate = 20, // Interactive attachment-atom sprout / outward bond-fusion template stamping!
     RetrosynDisconnect = 21,  // Corey retrosynthetic bond disconnection slash (✂⇒ generating severed precursors!)
     AtomMapping = 22,         // Reaction [1]->[1] atom-to-atom mapping drag tool!
-    BondFormingPusher = 23    // Concerted dual radical fishhook bond-forming electron pusher!
+    BondFormingPusher = 23,   // Concerted dual radical fishhook bond-forming electron pusher!
+    ReactionStoichiometry = 24 // Marquee-select a reaction scheme to generate an interactive GPU-accelerated stoichiometry table
 };
 
 enum class CounterStyle : uint8_t {
@@ -240,6 +241,7 @@ public:
     bool performRedo();
     void selectAll();
     void clearSelection();
+    void selectStoichiometryTable(uint32_t tableId);
     void deleteSelectionOrHovered();
     void cutSelectionToClipboard();
     void copySelectionToClipboard();
@@ -310,6 +312,8 @@ signals:
                                     uint32_t newOwnerId);
     void requestInlineTlcLaneEditor(uint32_t tlcId, int fieldCode, QPointF anchorLocalPx, QString currentText);
     void requestEditTlcPlateDialog(uint32_t tlcId);
+    void requestGenerateStoichiometryFromRect(Rect2D rectPt);
+    void requestEditStoichiometryTableDialog(uint32_t tableId);
     void requestFitPageInView();
 
 private:
@@ -348,6 +352,7 @@ private:
         CreateFrameBox,
         CreateBracket,
         MarqueeSelect,
+        MarqueeStoichiometry,
         LassoSelect
     };
 

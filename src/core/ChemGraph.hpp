@@ -4,6 +4,7 @@
 #pragma once
 
 #include "ChemTypes.hpp"
+#include "StoichiometryTypes.hpp"
 #include <atomic>
 #include <cstdint>
 #include <mutex>
@@ -354,17 +355,18 @@ struct GraphSelectionSet {
     std::unordered_set<uint32_t> symbols;
     std::unordered_set<uint32_t> orbitals;
     std::unordered_set<uint32_t> tlcPlates;
+    std::unordered_set<uint32_t> stoichiometryTables;
 
     bool empty() const {
         return atoms.empty() && bonds.empty() && arrows.empty() && curves.empty() &&
                boxes.empty() && brackets.empty() && captions.empty() && symbols.empty() &&
-               orbitals.empty() && tlcPlates.empty();
+               orbitals.empty() && tlcPlates.empty() && stoichiometryTables.empty();
     }
 
     void clear() {
         atoms.clear(); bonds.clear(); arrows.clear(); curves.clear();
         boxes.clear(); brackets.clear(); captions.clear(); symbols.clear();
-        orbitals.clear(); tlcPlates.clear();
+        orbitals.clear(); tlcPlates.clear(); stoichiometryTables.clear();
     }
 };
 
@@ -443,6 +445,7 @@ public:
     const std::vector<RingFill>& ringFills() const { return ringFills_; }
     const std::vector<OrbitalAnnotation>& orbitals() const { return orbitals_; }
     const std::vector<TlcPlateAnnotation>& tlcPlates() const { return tlcPlates_; }
+    const std::vector<StoichiometryTableAnnotation>& stoichiometryTables() const { return stoichiometryTables_; }
 
     const Atom* findAtom(uint32_t id) const;
     Atom* findAtomMutable(uint32_t id);
@@ -466,6 +469,8 @@ public:
     OrbitalAnnotation* findOrbitalMutable(uint32_t id);
     const TlcPlateAnnotation* findTlcPlate(uint32_t id) const;
     TlcPlateAnnotation* findTlcPlateMutable(uint32_t id);
+    const StoichiometryTableAnnotation* findStoichiometryTable(uint32_t id) const;
+    StoichiometryTableAnnotation* findStoichiometryTableMutable(uint32_t id);
 
     const Bond* findBondBetween(uint32_t atomA, uint32_t atomB) const;
     Bond* findBondBetweenMutable(uint32_t atomA, uint32_t atomB);
@@ -485,6 +490,7 @@ public:
     uint32_t setOrUpdateRingFill(const std::vector<uint32_t>& ringAtoms, ColorRGBA color, std::optional<FillStyle> style = std::nullopt);
     uint32_t addOrbital(const OrbitalAnnotation& orbTemplate);
     uint32_t addTlcPlate(const TlcPlateAnnotation& tlcTemplate);
+    uint32_t addStoichiometryTable(const StoichiometryTableAnnotation& tableTemplate);
 
     bool removeAtom(uint32_t atomId);
     bool removeBond(uint32_t bondId);
@@ -497,6 +503,7 @@ public:
     bool removeRingFill(uint32_t ringFillId);
     bool removeOrbital(uint32_t orbId);
     bool removeTlcPlate(uint32_t tlcId);
+    bool removeStoichiometryTable(uint32_t tableId);
 
     std::vector<uint32_t> neighborAtoms(uint32_t atomId) const;
     std::vector<uint32_t> incidentBonds(uint32_t atomId) const;
@@ -713,6 +720,7 @@ private:
     std::vector<RingFill> ringFills_;
     std::vector<OrbitalAnnotation> orbitals_;
     std::vector<TlcPlateAnnotation> tlcPlates_;
+    std::vector<StoichiometryTableAnnotation> stoichiometryTables_;
 
     std::unordered_map<uint32_t, size_t> atomIndexById_;
     std::unordered_map<uint32_t, size_t> bondIndexById_;
@@ -725,6 +733,7 @@ private:
     std::unordered_map<uint32_t, size_t> ringFillIndexById_;
     std::unordered_map<uint32_t, size_t> orbitalIndexById_;
     std::unordered_map<uint32_t, size_t> tlcPlateIndexById_;
+    std::unordered_map<uint32_t, size_t> stoichiometryTableIndexById_;
     std::unordered_map<uint32_t, std::vector<uint32_t>> adjBonds_;
     uint32_t nextTlcSpotId_ = 1;
 

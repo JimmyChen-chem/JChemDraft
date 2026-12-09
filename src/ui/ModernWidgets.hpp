@@ -245,7 +245,8 @@ enum class ToolIconId {
     TlcPlate,
     MassFrag,
     Perspective3D,
-    RetrosynCut
+    RetrosynCut,
+    StoichiometryTable
 };
 
 class VectorIconFactory {
@@ -799,6 +800,33 @@ public:
                 p.drawLine(QPointF(13.0, 21.0), QPointF(21.5, 21.0));
                 p.drawLine(QPointF(19.0, 15.5), QPointF(24.0, 19.5));
                 p.drawLine(QPointF(19.0, 23.5), QPointF(24.0, 19.5));
+                break;
+            }
+            case ToolIconId::StoichiometryTable: {
+                // Crisp stoichiometry table icon: dashed marquee corner + Reactants|Products grid
+                p.setPen(QPen(QColor(0x02, 0x84, 0xC7), 1.35));
+                p.drawLine(QPointF(4.5, 5.2), QPointF(11.0, 5.2));
+                p.setPen(QPen(QColor(0x05, 0x96, 0x69), 1.35));
+                p.drawLine(QPointF(17.2, 5.2), QPointF(23.5, 5.2));
+                p.setPen(QPen(accent, 1.45));
+                p.setBrush(Qt::white);
+                p.drawRect(QRectF(4.2, 7.6, 19.6, 15.6));
+                // Vertical column dividers (Label | Reactant | Products)
+                p.setPen(QPen(accent, 1.15));
+                p.drawLine(QPointF(10.0, 7.6), QPointF(10.0, 23.2));
+                p.drawLine(QPointF(16.6, 7.6), QPointF(16.6, 23.2));
+                // Subtle text-row marks inside cells
+                p.setPen(QPen(QColor(0x47, 0x55, 0x69), 1.1));
+                p.drawLine(QPointF(5.8, 11.4), QPointF(8.6, 11.4));
+                p.drawLine(QPointF(11.5, 11.4), QPointF(15.0, 11.4));
+                p.drawLine(QPointF(18.2, 11.4), QPointF(22.0, 11.4));
+                p.setPen(QPen(QColor(0x94, 0xA3, 0xB8), 1.0));
+                p.drawLine(QPointF(5.8, 15.4), QPointF(8.6, 15.4));
+                p.drawLine(QPointF(11.5, 15.4), QPointF(15.0, 15.4));
+                p.drawLine(QPointF(18.2, 15.4), QPointF(22.0, 15.4));
+                p.drawLine(QPointF(5.8, 19.4), QPointF(8.6, 19.4));
+                p.drawLine(QPointF(11.5, 19.4), QPointF(15.0, 19.4));
+                p.drawLine(QPointF(18.2, 19.4), QPointF(22.0, 19.4));
                 break;
             }
         }

@@ -27,7 +27,22 @@
 
 **JChemDraft** is an open-source, native cross-platform (**Linux**, **MacOS**, and **Windows**) bilingual (English/Chinese) desktop application for drawing 2D chemical structures, stereochemical conformations, reaction mechanisms, and simulated experimental spectra.
 
-Implemented in modern **C++20** with **Qt 6**, the software combines a multi-core parallel scene-batching pipeline (`ParallelExecutor`) with a single-draw-call instanced **Vulkan 1.2** (via MoltenVK on MacOS) Signed Distance Field (SDF) renderer, alongside a rendering-consistent Qt `QPainter` software canvas fallback (`--software-canvas`). Each chemical primitive—including bonds, stereochemical wedges, ring fills, reaction arrows, brackets, and text glyphs—is compactly packed into a 64-byte `SdfInstance` structure and submitted in a single instanced draw call on the GPU path, paired with an anti-aliased SDF glyph atlas and adaptive GPU memory budgeting.
+Implemented in modern **C++20** with **Qt 6**, the software combines a multi-core parallel scene-batching pipeline (`ParallelExecutor`) with a single-draw-call instanced **Vulkan 1.2** (via MoltenVK on MacOS) Signed Distance Field (SDF) renderer, alongside a rendering-consistent Qt `QPainter` software canvas fallback (`--software-canvas`). Each chemical primitive—including bonds, stereochemical wedges, ring fills, reaction arrows, brackets, stoichiometry tables, and text glyphs—is compactly packed into a 64-byte `SdfInstance` structure and submitted in a single instanced draw call on the GPU path, paired with an anti-aliased SDF glyph atlas and adaptive GPU memory budgeting.
+
+---
+
+## What's New in v0.9.0
+
+### New Features
+- **GPU-Accelerated Interactive Reaction Stoichiometry Table (TLC Lab Palette):** Marquee-select any reaction scheme (or trigger from an existing selection) under the TLC laboratory-recording flyout to automatically generate an editable, publication-formatted (`Arial` 8.5 pt, `Reactants` | `Products`) stoichiometry table rendered natively through the Vulkan SDF instanced GPU pipeline.
+- **Direction- & Thickness-Agnostic Reaction Perception:** Recognizes reaction arrows of arbitrary stroke width, style, and orientation (straight, curved, start-tip-only, `PenCurve`, retrosynthetic reversed-flow, and rotated Unicode arrow captions) while excluding resonance arrows and electron-pushing pushers; groups above/below arrow conditions uniformly on the `Reactants` side, sorts species along reaction flow, and merges adjacent opposite-charge ion pairs.
+- **Built-in Chemical Reagent Abbreviation Library & Disambiguation Dialog:** Resolves ~200 common organic reagents, bases, catalysts, and solvents with explicit multi-candidate disambiguation (displaying full chemical name, Hill formula, MW, and opt-in reference density) alongside manual formula entry.
+- **Global Reactive Stoichiometry Calculator & Progressive Unit Ladders:** Dynamically links `Equivalents`, `Sample Mass`, `%Weight` assay purity compensation, `Molarity`, `Density`, `Volume`, `Reactant Moles`, `Reactant Mass`, `Limiting?`, `%Completion`, `Measured Mass`, `Purity`, `Product Mass/Moles`, and `%Yield`, with automatic bounded unit scaling (`kg–g–mg`, `mol–mmol`, `L–mL–μL` with Greek `μ`) and one-click Word / Excel / ELN clipboard export.
+
+### Improvements & Changes
+- **Strict CDXML DTD Bidirectional Interoperability:** Eliminated all non-standard custom XML tags and attributes in favor of strict CDXML DTD compliance with monotonic XML IDs, visible `<group>` fallback geometry for stoichiometry tables, hidden persistent `<objecttag>` payloads, native `<stoichiometrygrid>` import, and strict preservation of external editor edits without compromising GPU rendering speed.
+- **Complete Z=1–92 Periodic Table & Chemical Formula Parser Upgrades:** Added full lanthanide and heavy-element support (Z=1–92, e.g., `PrCl3`), exact isotopic mass parsing (`<sup>13</sup>CH4`, `¹³CH4`, `D`, `T`), monatomic metal cation charge handling (`Fe3+`, `Cu2+`, `Al3+`), hyphenated alkyl groups (`i-PrOH`, `t-BuOK`, `n-BuLi`), and accurate charged-ion implicit hydrogen counting (`Na+ Cl-` → `ClNa`).
+- **SVG 1.1 Cell Clipping & Explicit White Ink Round-Trip:** Added `<clipPath>` and geometric glyph clipping to the native SVG 1.1 exporter for resized stoichiometry tables, preserved explicit white ink (`color="2"`) across CDXML round-trips, and refined `Escape`/`Enter` canvas interaction and manual table sizing stability.
 
 ---
 
@@ -49,7 +64,7 @@ Implemented in modern **C++20** with **Qt 6**, the software combines a multi-cor
   - Native Cahn–Ingold–Prelog (CIP) `(R)/(S)/(E)/(Z)` stereodescriptor perception, rational Gaussian-elimination stoichiometry balancing, first-order ¹H NMR multiplet simulation, MIT-licensed Cambridge OPSIN 2.9.0 systematic IUPAC name-to-structure parsing compiled ahead-of-time via open-source GraalVM Community Edition into a zero-JVM native helper (`jchemdraft-opsin`, paired with a built-in C++20 lexicon fallback and reverse structure-to-IUPAC name generation), 14 journal style presets (ACS 1996, Nature, RSC, Wiley, Angewandte Chemie, Science of Synthesis, etc.), and 25 categories comprising 372 open-source 2D templates (including mathematically validated trivalent C20/C26/C60/C70 fullerene cages);
   - Built-in English/Chinese interface switching (`Edit → Settings…` / `Ctrl+,`) with embedded DejaVu Sans and Droid Sans CJK fonts.
 - **More Built-in Tools**
-  - 2D cleanup, 2D-projected 3D conformational torsion, perspective rotation, depth shading, stereodescriptor assignment, bond crossing masks, group abbreviation toggling, multicenter coordination, variable attachment points, elements and isotopes, peptide sequence builder, reaction balancing, retrosynthetic disconnection, stoichiometry calculation, ¹H NMR simulation, valence checking, Kekulé toggling, structure flipping, perspective tilting, alignment and distribution, IUPAC naming, name-to-structure, structure template library, journal style presets, TLC plates, molecular orbital templates, exact-mass analysis.
+  - 2D cleanup, 2D-projected 3D conformational torsion, perspective rotation, depth shading, stereodescriptor assignment, bond crossing masks, group abbreviation toggling, multicenter coordination, variable attachment points, elements and isotopes, peptide sequence builder, reaction balancing, retrosynthetic disconnection, interactive reaction stoichiometry table & ELN export, ¹H NMR simulation, valence checking, Kekulé toggling, structure flipping, perspective tilting, alignment and distribution, IUPAC naming, name-to-structure, structure template library, journal style presets, TLC plates, molecular orbital templates, exact-mass analysis.
 
 ---
 
@@ -131,8 +146,8 @@ If JChemDraft is helpful in your research, teaching, or publications, please cit
   title        = {{JChemDraft: Native Cross-Platform C++20 and Vulkan SDF 2D Chemical Structure Editor}},
   year         = {2026},
   publisher    = {Zenodo},
-  version      = {0.8.0},
-  doi          = {10.5281/zenodo.24889607},
-  url          = {https://doi.org/10.5281/zenodo.24889607}
+  version      = {0.9.0},
+  doi          = {10.5281/zenodo.24877397},
+  url          = {https://doi.org/10.5281/zenodo.24877397}
 }
 ```

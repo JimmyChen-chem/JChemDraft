@@ -2,6 +2,24 @@
 
 All notable changes to **JChemDraft** are documented in this file.
 
+## [0.9.0] - 2026-12-09
+
+### Added
+- **GPU-Accelerated Interactive Reaction Stoichiometry Table Tool (TLC Lab Palette):** Added a marquee-selection and selection-based reaction stoichiometry table generator (`src/core/Stoichiometry.cpp`, `src/core/StoichiometryTypes.hpp`) directly under the TLC laboratory recording flyout.
+  - **Direction- & Thickness-Agnostic Arrow Perception:** Recognizes reaction arrows of arbitrary stroke width, style, and orientation (straight, curved, start-tip-only, `PenCurve` arrows, retrosynthetic reversed-flow arrows, and rotated Unicode arrow captions) while excluding resonance arrows (`↔`, double-headed straight arrows) and electron-pushing/fishhook curved arrows; places all above/below arrow conditions on the `Reactants` side and sorts species strictly along reaction flow.
+  - **Local Chemical Reagent Abbreviation Library & Disambiguation Dialog:** Includes a built-in library of ~200 organic reagents, catalysts, bases, and solvents with explicit ambiguity detection, full-name and Hill-formula display, opt-in reference density provenance, and manual formula editing.
+  - **Global Reactive Stoichiometry Calculator & Progressive Unit Ladders:** Dynamically links `Equivalents`, `Sample Mass`, `%Weight` (assay purity compensation), `Molarity`, `Density`, `Volume`, `Reactant Moles`, `Reactant Mass`, `Limiting?`, `%Completion`, `Measured Mass`, `Purity`, `Product Mass/Moles`, and `%Yield` across all columns, with bounded progressive display/input units (`kg–g–mg`, `mol–mmol`, `L–mL–μL` using Greek `μ`, `g/mL`, `M`).
+  - **Vulkan GPU SDF Table Rendering & Publication ELN Export:** Renders publication-formatted English `Arial` 8.5 pt tables (`Reactants` | `Products`) via single-draw-call Vulkan SDF instancing (and clipped SVG 1.1 / PDF / PNG export), with double-click / `Enter` editing and one-click Word/Excel/ELN clipboard export.
+- **Strict CDXML DTD Bidirectional Interoperability Module (`src/core/CdxmlCompat.cpp`):** Replaced legacy non-standard XML tags and attributes with strict CDXML DTD output using strictly monotonic XML IDs, standard `<group>` fallback geometry for stoichiometry tables, hidden persistent `<objecttag>` payloads, native `<stoichiometrygrid>` import, and strict precedence for external editor modifications.
+
+### Changed
+- **Complete Z=1–92 Periodic Table & Enhanced Chemical Formula Parser:** Expanded element symbol and IUPAC atomic-weight tables across all elements Z=1–92 (including full lanthanide support such as `PrCl3`), added exact isotopic mass parsing (`<sup>13</sup>CH4`, `¹³CH4`, `D`, `T`), monatomic metal cation charge handling (`Fe3+`, `Cu2+`, `Al3+`), hyphenated alkyl superatoms (`i-PrOH`, `t-BuOK`, `n-BuLi`), and improved charged-ion implicit hydrogen counting (`Na+ Cl-` → `ClNa`).
+- **SVG 1.1 Vector Engine Cell Clipping & Explicit White Ink Round-Trip:** Added `<clipPath>` emission and geometric filled-glyph clipping to `Svg11PaintEngine`, and preserved explicit white ink (`color="2"`) across atoms, bonds, arrows, captions, TLC spots, and table borders during CDXML round-trip.
+
+### Fixed
+- **Interactive Stoichiometry & Canvas Ergonomics:** Hardened underdetermined scale invalidation, pending non-limiting entry resolution, sub-`1e-6` catalytic equivalent precision and overflow guards, manual table resize stability, `Escape` marquee/lasso selection rollback, and `Enter` single-selected table editing.
+- **External CDXML Edit Preservation:** Ensured external modifications to bond orders, arrowhead tips, interior curve points, removed nickname labels, deleted ring fills, edited TLC spots, shifted stoichiometry table groups (with zero duplicate fallback artifacts), and stale `SupersededBy` legacy graphics survive round-trip reload intact.
+
 ## [0.8.0] - 2026-12-06
 
 ### Added

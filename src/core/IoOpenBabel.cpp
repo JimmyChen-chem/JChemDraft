@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "IoOpenBabel.hpp"
+#include "CdxmlCompat.hpp"
 #include "IupacNomenclature.hpp"
 #include "SpatialIndex.hpp"
+#include "Stoichiometry.hpp"
 #include "../gpu/SdfGlyphAtlas.hpp"
 
 #include <QBuffer>
@@ -171,6 +173,7 @@ void paintVectorScene(QPainter& painter,
             float yShift = 0.0f;
             float capH = 0.0f;
         };
+        constexpr float kFontPrecisionScale = 8.0f; // Exact sub-pt precision (e.g. 8.5 pt -> 68 px / 8.0)
         std::vector<SegItem> items;
         float totalW = 0.0f;
         float mainCapH = fontSizePt * 0.72f;
@@ -186,15 +189,15 @@ void paintVectorScene(QPainter& painter,
                 if (piece.isEmpty()) return;
                 float scale = (scMode == TextScriptMode::Normal) ? 1.0f : 0.72f;
                 QFont f(qFam);
-                f.setPixelSize(std::max(3, int(std::round(fontSizePt * scale))));
+                f.setPixelSize(std::max(12, int(std::round(fontSizePt * scale * kFontPrecisionScale))));
                 f.setBold(r.bold);
                 f.setItalic(forceIt);
                 QFontMetricsF m(f);
-                if (scMode == TextScriptMode::Normal) mainCapH = float(m.capHeight());
+                if (scMode == TextScriptMode::Normal) mainCapH = float(m.capHeight()) / kFontPrecisionScale;
                 float ySh = (scMode == TextScriptMode::Subscript) ? (fontSizePt * 0.23f)
                           : ((scMode == TextScriptMode::Superscript) ? (-fontSizePt * 0.36f) : 0.0f);
-                float adv = float(m.horizontalAdvance(piece));
-                items.push_back({f, piece, adv, ySh, float(m.capHeight())});
+                float adv = float(m.horizontalAdvance(piece)) / kFontPrecisionScale;
+                items.push_back({f, piece, adv, ySh, float(m.capHeight()) / kFontPrecisionScale});
                 totalW += adv;
             };
 
@@ -236,15 +239,15 @@ void paintVectorScene(QPainter& painter,
                         int ovEnd   = std::min(segLen, eCp - cpCursor);
                         if (ovStart > 0) {
                             QString pre = QString::fromUcs4(reinterpret_cast<const char32_t*>(ucs4.data()), ovStart);
-                            xBefore += float(ms.horizontalAdvance(pre));
+                            xBefore += float(ms.horizontalAdvance(pre)) / kFontPrecisionScale;
                         }
                         if (ovEnd > ovStart) {
                             QString mid = QString::fromUcs4(reinterpret_cast<const char32_t*>(ucs4.data() + ovStart), ovEnd - ovStart);
-                            float midAdv = float(ms.horizontalAdvance(mid));
+                            float midAdv = float(ms.horizontalAdvance(mid)) / kFontPrecisionScale;
                             if (ovStart == (sCp - cpCursor) && (cpCursor + ovEnd) >= eCp) {
                                 QRectF br = ms.tightBoundingRect(mid);
-                                if (br.width() > 0.05) {
-                                    inkCenterInSpan = float(br.left() + br.width() * 0.5);
+                                if (br.width() > 0.05 * double(kFontPrecisionScale)) {
+                                    inkCenterInSpan = float((br.left() + br.width() * 0.5) / double(kFontPrecisionScale));
                                 }
                             }
                             spanAdv += midAdv;
@@ -261,7 +264,7 @@ void paintVectorScene(QPainter& painter,
                 }
             } else if (atomAnchor.align == AtomLabelAlign::FirstAtomAnchor) {
                 QFontMetricsF m0(items.front().font);
-                float firstCharW = float(m0.horizontalAdvance(items.front().text.left(1)));
+                float firstCharW = float(m0.horizontalAdvance(items.front().text.left(1))) / kFontPrecisionScale;
                 curX = anchorPt.x - firstCharW * 0.5f;
             } else if (atomAnchor.align == AtomLabelAlign::LastAtomAnchor) {
                 float xBeforeLast = 0.0f;
@@ -270,8 +273,8 @@ void paintVectorScene(QPainter& painter,
                 for (const auto& seg : items) {
                     if (std::abs(seg.yShift) < 0.02f && !seg.text.isEmpty()) {
                         QFontMetricsF ms(seg.font);
-                        float prefixW = float(ms.horizontalAdvance(seg.text.left(seg.text.size() - 1)));
-                        lastCharW = float(ms.horizontalAdvance(seg.text.right(1)));
+                        float prefixW = float(ms.horizontalAdvance(seg.text.left(seg.text.size() - 1))) / kFontPrecisionScale;
+                        lastCharW = float(ms.horizontalAdvance(seg.text.right(1))) / kFontPrecisionScale;
                         xBeforeLast = accum + prefixW;
                     }
                     accum += seg.adv;
@@ -283,7 +286,11 @@ void paintVectorScene(QPainter& painter,
         }
         float baseY = centerHoriz ? (anchorPt.y + mainCapH * 0.5f) : anchorPt.y;
         for (const auto& it : items) {
-            drawTextOrPath({curX, baseY + it.yShift}, it.font, it.text, qcol);
+            painter.save();
+            painter.translate(curX, baseY + it.yShift);
+            painter.scale(1.0 / double(kFontPrecisionScale), 1.0 / double(kFontPrecisionScale));
+            drawTextOrPath({0.0f, 0.0f}, it.font, it.text, qcol);
+            painter.restore();
             curX += it.adv;
         }
     };
@@ -622,6 +629,70 @@ void paintVectorScene(QPainter& painter,
                 drawRichChemLine(oss.str(), {float(x + sp.radiusPt + 2.2), float(y + 2.2)}, false,
                                  style.fontFamily, 6.6f, false, false, TextScriptMode::Normal, false, false, sc);
             }
+        }
+    }
+
+    // 0d. GPU-Matched Vector Reaction Stoichiometry Tables (QPainter / SVG / PDF / PNG / JPG)
+    for (const auto& st : graph.stoichiometryTables()) {
+        const std::string fontFam = st.fontFamily.empty() ? style.fontFamily : st.fontFamily;
+        StoichiometryTableLayout lay = computeStoichiometryTableLayout(st, fontFam);
+        const Rect2D& r = lay.outerRect;
+        QRectF qr(r.minX - originOffsetPt.x, r.minY - originOffsetPt.y, r.width(), r.height());
+        QPen borderPen(toQColor(st.borderColor), std::max(0.45f, st.borderWidthPt), Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin);
+        painter.setPen(borderPen);
+        painter.setBrush(QColor(255, 255, 255, transparentBackground ? 245 : 255));
+        painter.drawRect(qr);
+
+        // Vertical column dividers only (no inner horizontal grid lines, matching reference layout)
+        for (size_t ci = 1; ci + 1 < lay.colX.size(); ++ci) {
+            double x = lay.colX[ci] - originOffsetPt.x;
+            QPen divPen(toQColor(st.borderColor),
+                        (ci == lay.productsSplitColIdx) ? std::max(0.50f, st.borderWidthPt * 1.12f) : std::max(0.45f, st.borderWidthPt),
+                        Qt::SolidLine, Qt::FlatCap);
+            painter.setPen(divPen);
+            painter.drawLine(QPointF(x, qr.top()), QPointF(x, qr.bottom()));
+        }
+
+        // Italic letter-spaced "Reactants" & "Products" section headers above top border (exact fractional pt precision!)
+        constexpr double kHdrPrecisionScale = 8.0;
+        QFont hdrFont(QString::fromStdString(fontFam));
+        hdrFont.setPixelSize(std::max(12, int(std::round(double(lay.headerFontSizePt) * kHdrPrecisionScale))));
+        hdrFont.setItalic(true);
+        hdrFont.setLetterSpacing(QFont::AbsoluteSpacing, double(lay.headerFontSizePt) * 0.16 * kHdrPrecisionScale);
+        QColor tCol = toQColor(st.textColor);
+        auto paintHdr = [&](float x, float y, const QString& txt) {
+            painter.save();
+            painter.translate(double(x - originOffsetPt.x), double(y - originOffsetPt.y));
+            painter.scale(1.0 / kHdrPrecisionScale, 1.0 / kHdrPrecisionScale);
+            drawTextOrPath({0.0f, 0.0f}, hdrFont, txt, tCol);
+            painter.restore();
+        };
+        paintHdr(lay.reactantsHeaderX, lay.headerBaselineY, QStringLiteral("Reactants"));
+        paintHdr(lay.productsHeaderX, lay.headerBaselineY, QStringLiteral("Products"));
+
+        // Cell text runs with exact bold/italic/subscript styling and strict per-cell clipping!
+        const size_t numCols = (lay.colX.size() >= 2) ? (lay.colX.size() - 1) : 0;
+        for (size_t idx = 0; idx < lay.cells.size(); ++idx) {
+            const auto& cell = lay.cells[idx];
+            if (cell.markupText.empty() || numCols == 0) continue;
+            size_t row = idx / numCols;
+            if (row >= lay.rowBaselineY.size()) continue;
+            QRectF clipR(double(cell.cellRect.minX - originOffsetPt.x) + 0.4,
+                         double(cell.cellRect.minY - originOffsetPt.y) + 0.2,
+                         std::max(0.0, double(cell.cellRect.width()) - 0.8),
+                         std::max(0.0, double(cell.cellRect.height()) - 0.4));
+            if (clipR.width() <= 0.5 || clipR.height() <= 0.5) continue;
+            painter.save();
+            QPainterPath clipP;
+            clipP.addRect(clipR);
+            painter.setClipPath(clipP);
+            drawRichChemLine(cell.markupText,
+                             {cell.cellRect.minX + lay.cellPadXPt - originOffsetPt.x,
+                              lay.rowBaselineY[row] - originOffsetPt.y},
+                             /*centerHoriz=*/false, fontFam, lay.fontSizePt,
+                             false, false, TextScriptMode::Normal,
+                             /*autoSub=*/false, /*isAtomWithCharge=*/false, tCol);
+            painter.restore();
         }
     }
 
@@ -3642,658 +3713,9 @@ std::vector<NmrMultipletGroup> IoChemBridge::simulateFirstOrderProtonNmr(const C
 // CDXML serialization and parsing
 // ============================================================================
 std::string IoChemBridge::writeCdxmlString(const ChemGraph& graph, const StyleSheet& style, const PageGrid& pages) {
-    QByteArray buf;
-    QXmlStreamWriter xml(&buf);
-    xml.setAutoFormatting(true);
-    xml.writeStartDocument("1.0");
-    xml.writeDTD("<!DOCTYPE CDXML SYSTEM \"http://www.cambridgesoft.com/xml/cdxml.dtd\">");
-
-    // Collect color palette (CDXML indices: 2 = background white, 3 = foreground ink, 4+ = custom colors)
-    std::vector<ColorRGBA> palette;
-    palette.push_back({1.0f, 1.0f, 1.0f, 1.0f}); // idx 2
-    palette.push_back(style.defaultInkColor);     // idx 3
-
-    auto registerColor = [&](const ColorRGBA& c) -> int {
-        uint32_t hex = c.toHexRGB();
-        for (size_t i = 0; i < palette.size(); ++i) {
-            if (palette[i].toHexRGB() == hex) return int(i + 2);
-        }
-        palette.push_back(c);
-        return int(palette.size() + 1);
-    };
-
-    for (const auto& a : graph.atoms()) if (a.customColor) registerColor(*a.customColor);
-    for (const auto& b : graph.bonds()) if (b.customColor) registerColor(*b.customColor);
-    for (const auto& ar : graph.arrows()) if (ar.customColor) registerColor(*ar.customColor);
-    for (const auto& bx : graph.boxes()) registerColor(bx.borderColor);
-    for (const auto& br : graph.brackets()) registerColor(br.color);
-    for (const auto& rf : graph.ringFills()) registerColor(rf.color);
-    // Register opaque CDXML highlight and fill colors as they appear over white paper.
-    for (const auto& rf : graph.ringFills()) registerColor(blendOverWhite(rf.color));
-    for (const auto& a : graph.atoms()) if (a.highlightColor) registerColor(blendOverWhite(*a.highlightColor));
-    for (const auto& b : graph.bonds()) if (b.highlightColor) registerColor(blendOverWhite(*b.highlightColor));
-    for (const auto& cv : graph.curves()) {
-        registerColor(cv.color);
-        if (cv.fillColor) registerColor(*cv.fillColor);
-    }
-    for (const auto& cap : graph.captions()) {
-        registerColor(cap.color);
-    }
-    for (const auto& tp : graph.tlcPlates()) {
-        for (const auto& sp : tp.spots) {
-            registerColor(sp.color);
-        }
-    }
-
-    Rect2D docBounds = pages.totalDocumentRect();
-    xml.writeStartElement("CDXML");
-    xml.writeAttribute("Creator", "JChemDraft");
-    xml.writeAttribute("BoundingBox", QString("%1 %2 %3 %4")
-        .arg(docBounds.minX, 0, 'f', 2).arg(docBounds.minY, 0, 'f', 2)
-        .arg(docBounds.maxX, 0, 'f', 2).arg(docBounds.maxY, 0, 'f', 2));
-    xml.writeAttribute("BondLength", QString::number(style.fixedBondLengthPt, 'f', 2));
-    xml.writeAttribute("LineWidth", QString::number(style.lineWidthPt, 'f', 2));
-    xml.writeAttribute("BoldWidth", QString::number(style.boldWidthPt, 'f', 2));
-    xml.writeAttribute("BondSpacing", QString::number(style.bondSpacingRatio * 100.0f, 'f', 1));
-    xml.writeAttribute("HashSpacing", QString::number(style.hashSpacingPt, 'f', 2));
-    xml.writeAttribute("MarginWidth", QString::number(style.atomMarginPt, 'f', 2));
-    xml.writeAttribute("LabelFont", "3");
-    xml.writeAttribute("LabelSize", QString::number(style.fontSizePt, 'f', 1));
-
-    // <colortable>
-    xml.writeStartElement("colortable");
-    for (const auto& c : palette) {
-        xml.writeStartElement("color");
-        xml.writeAttribute("r", QString::number(c.r, 'f', 4));
-        xml.writeAttribute("g", QString::number(c.g, 'f', 4));
-        xml.writeAttribute("b", QString::number(c.b, 'f', 4));
-        xml.writeEndElement();
-    }
-    xml.writeEndElement(); // colortable
-
-    // <fonttable>
-    xml.writeStartElement("fonttable");
-    xml.writeStartElement("font");
-    xml.writeAttribute("id", "3");
-    xml.writeAttribute("charset", "utf-8");
-    xml.writeAttribute("name", QString::fromStdString(style.fontFamily));
-    xml.writeEndElement();
-    xml.writeEndElement(); // fonttable
-
-    // <page>
-    xml.writeStartElement("page");
-    xml.writeAttribute("id", "100000");
-    xml.writeAttribute("HeightPages", QString::number(pages.rows()));
-    xml.writeAttribute("WidthPages", QString::number(pages.cols()));
-    xml.writeAttribute("BoundingBox", QString("0 0 %1 %2")
-        .arg(docBounds.width(), 0, 'f', 2).arg(docBounds.height(), 0, 'f', 2));
-
-    // <fragment> containing atoms & bonds
-    if (!graph.atoms().empty()) {
-        xml.writeStartElement("fragment");
-        xml.writeAttribute("id", "100001");
-
-        uint32_t nextNickXmlId = 1000000;
-        for (const auto& a : graph.atoms()) {
-            xml.writeStartElement("n");
-            xml.writeAttribute("id", QString::number(a.id));
-            xml.writeAttribute("p", QString("%1 %2").arg(a.pos.x, 0, 'f', 2).arg(a.pos.y, 0, 'f', 2));
-            if (std::abs(a.posZ) > 1e-3f) {
-                xml.writeAttribute("xyz", QString("%1 %2 %3")
-                    .arg(a.pos.x, 0, 'f', 2).arg(a.pos.y, 0, 'f', 2).arg(a.posZ, 0, 'f', 2));
-            }
-            if (a.depthShade3D) {
-                xml.writeAttribute("XdcDepthShade", "1");
-            }
-            if (a.nodeKind == SpecialNodeKind::MultiAttachment || a.nodeKind == SpecialNodeKind::VariableAttachment) {
-                xml.writeAttribute("Element", "0");
-                xml.writeAttribute("NodeType",
-                    (a.nodeKind == SpecialNodeKind::VariableAttachment) ? "VariableAttachment" : "MultiAttachment");
-                if (!a.attachmentAtomIds.empty()) {
-                    QStringList attList;
-                    for (uint32_t hid : a.attachmentAtomIds) attList << QString::number(hid);
-                    xml.writeAttribute("Attachments", attList.join(' '));
-                }
-            } else if (a.atomicNumber != 6) {
-                xml.writeAttribute("Element", QString::number(a.atomicNumber));
-            }
-            if (a.isotope > 0) {
-                xml.writeAttribute("Isotope", QString::number(a.isotope));
-            }
-            if (a.charge != 0) {
-                xml.writeAttribute("Charge", QString::number(a.charge));
-            }
-            if (a.customColor) {
-                xml.writeAttribute("color", QString::number(registerColor(*a.customColor)));
-            }
-            if (a.highlightColor) {
-                xml.writeAttribute("highlightColor", QString::number(registerColor(blendOverWhite(*a.highlightColor))));
-                xml.writeAttribute("XdcHighlight", QString("%1 %2 %3 %4")
-                    .arg(a.highlightColor->r, 0, 'f', 3).arg(a.highlightColor->g, 0, 'f', 3)
-                    .arg(a.highlightColor->b, 0, 'f', 3).arg(a.highlightColor->a, 0, 'f', 3));
-            }
-            if (!a.stereoLabel.empty() && !graph.findStereoCaptionForAtom(a.id)) {
-                xml.writeAttribute("XdcCIP", QString::fromStdString(a.stereoLabel));
-            }
-            if (a.hideAutoStereo) xml.writeAttribute("XdcHideStereo", "1");
-            if (a.newmanRingRadiusPt > 0.1f) xml.writeAttribute("XdcNewmanR", QString::number(a.newmanRingRadiusPt, 'f', 2));
-            if (a.atomMapNumber > 0) xml.writeAttribute("XdcAtomMap", QString::number(a.atomMapNumber));
-            if (!a.customFontFamily.empty()) xml.writeAttribute("XdcFont", QString::fromStdString(a.customFontFamily));
-            if (a.customFontSizePt > 1.0f) xml.writeAttribute("XdcFontSize", QString::number(a.customFontSizePt, 'f', 1));
-            if (a.bold) xml.writeAttribute("XdcBold", "1");
-            if (a.italic) xml.writeAttribute("XdcItalic", "1");
-            if (a.scriptMode != TextScriptMode::Normal) xml.writeAttribute("XdcScript", QString::number(int(a.scriptMode)));
-            if (a.autoSubscriptOverride.has_value()) xml.writeAttribute("XdcAutoSub", *a.autoSubscriptOverride ? "1" : "0");
-            if (!a.customLabel.empty()) {
-                xml.writeAttribute("NodeType", "Nickname");
-                const auto nbs = graph.neighborAtoms(a.id);
-                if (nbs.size() == 1) {
-                    const Atom* nbAtom = graph.findAtom(nbs[0]);
-                    const Bond* extBond = graph.findBondBetween(a.id, nbs[0]);
-                    ChemGraph probe;
-                    const Vec2 anchorPos = nbAtom ? nbAtom->pos : (a.pos + Vec2{-style.fixedBondLengthPt, 0.0f});
-                    const uint32_t extAid = probe.addAtom(anchorPos, 6);
-                    const uint32_t rootAid = probe.addAtom(a.pos, a.atomicNumber);
-                    if (Atom* mutRoot = probe.findAtomMutable(rootAid)) {
-                        mutRoot->customLabel = a.customLabel;
-                    }
-                    probe.addBond(extAid, rootAid, extBond ? extBond->order : BondOrder::Single);
-                    if (probe.expandNicknameAtom(rootAid, style.fixedBondLengthPt)) {
-                        if (extBond) {
-                            xml.writeAttribute("BondOrdering", QString::number(200000 + extBond->id));
-                        }
-                        const uint32_t fragXmlId = nextNickXmlId++;
-                        std::unordered_map<uint32_t, uint32_t> subXmlIds;
-                        for (const auto& sa : probe.atoms()) {
-                            subXmlIds[sa.id] = nextNickXmlId++;
-                        }
-                        xml.writeStartElement("fragment");
-                        xml.writeAttribute("id", QString::number(fragXmlId));
-                        xml.writeAttribute("ConnectionOrder", QString::number(subXmlIds[extAid]));
-                        for (const auto& sa : probe.atoms()) {
-                            xml.writeStartElement("n");
-                            xml.writeAttribute("id", QString::number(subXmlIds[sa.id]));
-                            xml.writeAttribute("p", QString("%1 %2").arg(sa.pos.x, 0, 'f', 2).arg(sa.pos.y, 0, 'f', 2));
-                            if (sa.id == extAid) {
-                                xml.writeAttribute("NodeType", "ExternalConnectionPoint");
-                            } else {
-                                if (sa.atomicNumber != 6) {
-                                    xml.writeAttribute("Element", QString::number(sa.atomicNumber));
-                                }
-                                if (sa.charge != 0) {
-                                    xml.writeAttribute("Charge", QString::number(sa.charge));
-                                }
-                                if (sa.isotope > 0) {
-                                    xml.writeAttribute("Isotope", QString::number(sa.isotope));
-                                }
-                            }
-                            xml.writeEndElement(); // child n
-                        }
-                        for (const auto& sb : probe.bonds()) {
-                            xml.writeStartElement("b");
-                            xml.writeAttribute("id", QString::number(nextNickXmlId++));
-                            xml.writeAttribute("B", QString::number(subXmlIds[sb.atomA]));
-                            xml.writeAttribute("E", QString::number(subXmlIds[sb.atomB]));
-                            int sbOrd = (sb.order == BondOrder::Double) ? 2 : ((sb.order == BondOrder::Triple) ? 3 : 1);
-                            xml.writeAttribute("Order", (sb.order == BondOrder::Aromatic) ? QStringLiteral("1.5") : QString::number(sbOrd));
-                            xml.writeEndElement(); // child b
-                        }
-                        xml.writeEndElement(); // child fragment
-                    }
-                }
-                xml.writeStartElement("t");
-                xml.writeAttribute("p", QString("%1 %2").arg(a.pos.x, 0, 'f', 2).arg(a.pos.y, 0, 'f', 2));
-                xml.writeStartElement("s");
-                xml.writeAttribute("font", "3");
-                xml.writeAttribute("size", QString::number(style.fontSizePt, 'f', 1));
-                xml.writeCharacters(QString::fromStdString(a.customLabel));
-                xml.writeEndElement(); // s
-                xml.writeEndElement(); // t
-            }
-            xml.writeEndElement(); // n
-        }
-
-        for (const auto& b : graph.bonds()) {
-            xml.writeStartElement("b");
-            xml.writeAttribute("id", QString::number(200000 + b.id));
-            uint32_t beginId = b.atomA;
-            uint32_t endId = b.atomB;
-            if (b.stereo == BondStereo::SolidWedgeRev || b.stereo == BondStereo::HashedWedgeRev || b.stereo == BondStereo::HollowWedgeRev) {
-                std::swap(beginId, endId);
-            }
-            xml.writeAttribute("B", QString::number(beginId));
-            xml.writeAttribute("E", QString::number(endId));
-
-            // Compute Order & Display ONCE so PartialDouble NEVER writes duplicate Order attributes!
-            QString orderStr = "1";
-            QString dispStr;
-            if (b.stereo == BondStereo::PartialDouble) {
-                orderStr = "1.5";
-                dispStr = "Dash";
-            } else if (b.order == BondOrder::Aromatic) {
-                orderStr = "1.5";
-            } else {
-                int ord = (b.order == BondOrder::Double) ? 2 : ((b.order == BondOrder::Triple) ? 3 : 1);
-                orderStr = QString::number(ord);
-                if (b.stereo == BondStereo::SolidWedge || b.stereo == BondStereo::SolidWedgeRev) dispStr = "WedgeBegin";
-                else if (b.stereo == BondStereo::HollowWedge || b.stereo == BondStereo::HollowWedgeRev) dispStr = "HollowWedgeBegin";
-                else if (b.stereo == BondStereo::HashedWedge || b.stereo == BondStereo::HashedWedgeRev) dispStr = "WedgedHashBegin";
-                else if (b.stereo == BondStereo::HashedParallel) dispStr = "Hash";
-                else if (b.stereo == BondStereo::Wavy) dispStr = "Wavy";
-                else if (b.stereo == BondStereo::Dashed) dispStr = "Dash";
-                else if (b.stereo == BondStereo::Bold) dispStr = "Bold";
-                else if (b.stereo == BondStereo::BoldAndThinDouble) dispStr = "Bold"; // with Order="2"
-            }
-            xml.writeAttribute("Order", orderStr);
-            if (!dispStr.isEmpty()) xml.writeAttribute("Display", dispStr);
-            if (b.stereo == BondStereo::CrossedDouble && b.order == BondOrder::Double) {
-                xml.writeAttribute("DoubleBondPosition", "Crossing");
-            } else if (b.doubleAlign == DoubleBondAlign::Centered && b.order == BondOrder::Double) {
-                xml.writeAttribute("DoubleBondPosition", "Center");
-            }
-            xml.writeAttribute("XdcOrder", QString::number(int(b.order)));
-            xml.writeAttribute("XdcStereo", QString::number(int(b.stereo)));
-            if (b.doubleAlign != DoubleBondAlign::Auto) {
-                xml.writeAttribute("XdcAlign", QString::number(int(b.doubleAlign)));
-            }
-            if (b.customLineWidthPt) {
-                xml.writeAttribute("LineWidth", QString::number(*b.customLineWidthPt, 'f', 2));
-            }
-            if (b.customColor) {
-                xml.writeAttribute("color", QString::number(registerColor(*b.customColor)));
-            }
-            if (b.highlightColor) {
-                xml.writeAttribute("highlightColor", QString::number(registerColor(blendOverWhite(*b.highlightColor))));
-                xml.writeAttribute("XdcHighlight", QString("%1 %2 %3 %4")
-                    .arg(b.highlightColor->r, 0, 'f', 3).arg(b.highlightColor->g, 0, 'f', 3)
-                    .arg(b.highlightColor->b, 0, 'f', 3).arg(b.highlightColor->a, 0, 'f', 3));
-            }
-            if (!b.stereoLabel.empty() && !graph.findStereoCaptionForBond(b.id)) {
-                xml.writeAttribute("XdcCIP", QString::fromStdString(b.stereoLabel));
-            }
-            if (b.hideAutoStereo) xml.writeAttribute("XdcHideStereo", "1");
-            if (b.zLayer != 0) {
-                xml.writeAttribute("Z", QString::number(b.zLayer));
-                xml.writeAttribute("XdcZ", QString::number(b.zLayer));
-            }
-            xml.writeEndElement(); // b
-        }
-
-        // Write the standard CDXML molecular area alongside the native xdc_ringfill record.
-        for (const auto& rf : graph.ringFills()) {
-            QStringList bondIds;
-            const size_t n = rf.atomIds.size();
-            for (size_t i = 0; i < n; ++i) {
-                if (const Bond* rb = graph.findBondBetween(rf.atomIds[i], rf.atomIds[(i + 1) % n])) bondIds << QString::number(200000 + rb->id);
-            }
-            if (bondIds.size() < 3) continue;
-            xml.writeStartElement("ColoredMolecularArea");
-            xml.writeAttribute("id", QString::number(700000 + rf.id));
-            xml.writeAttribute("bgcolor", QString::number(registerColor(blendOverWhite(rf.color))));
-            xml.writeAttribute("BasisObjects", bondIds.join(' '));
-            xml.writeEndElement();
-        }
-
-        xml.writeEndElement(); // fragment
-    }
-
-    // Write <arrow> elements with extension attributes for the exact Bézier path, tip and pattern.
-    for (const auto& ar : graph.arrows()) {
-        xml.writeStartElement("arrow");
-        xml.writeAttribute("id", QString::number(300000 + ar.id));
-        xml.writeAttribute("BoundingBox", QString("%1 %2 %3 %4")
-            .arg(std::min(ar.p0.x, ar.p3.x), 0, 'f', 2).arg(std::min(ar.p0.y, ar.p3.y), 0, 'f', 2)
-            .arg(std::max(ar.p0.x, ar.p3.x), 0, 'f', 2).arg(std::max(ar.p0.y, ar.p3.y), 0, 'f', 2));
-        xml.writeAttribute("Tail3D", QString("%1 %2 0").arg(ar.p0.x, 0, 'f', 2).arg(ar.p0.y, 0, 'f', 2));
-        xml.writeAttribute("Head3D", QString("%1 %2 0").arg(ar.p3.x, 0, 'f', 2).arg(ar.p3.y, 0, 'f', 2));
-        xml.writeAttribute("XdcBezier", QString("%1 %2 %3 %4 %5 %6 %7 %8")
-            .arg(ar.p0.x, 0, 'f', 2).arg(ar.p0.y, 0, 'f', 2)
-            .arg(ar.p1.x, 0, 'f', 2).arg(ar.p1.y, 0, 'f', 2)
-            .arg(ar.p2.x, 0, 'f', 2).arg(ar.p2.y, 0, 'f', 2)
-            .arg(ar.p3.x, 0, 'f', 2).arg(ar.p3.y, 0, 'f', 2));
-        xml.writeAttribute("XdcKind", QString::number(int(ar.kind)));
-        xml.writeAttribute("XdcPattern", QString::number(int(ar.pattern)));
-        xml.writeAttribute("XdcStartTip", QString::number(int(ar.startTip)));
-        xml.writeAttribute("XdcEndTip", QString::number(int(ar.endTip)));
-        if (ar.arcAngleRad > 1e-4f) {
-            xml.writeAttribute("XdcArcAng", QString::number(ar.arcAngleRad, 'f', 5));
-            if (ar.arcFlip) xml.writeAttribute("XdcArcFlip", "1");
-        }
-        if (ar.pusherDots > 0) xml.writeAttribute("XdcPusherDots", QString::number(ar.pusherDots));
-        if (std::abs(ar.headScale - 1.0f) > 1e-3f) {
-            xml.writeAttribute("HeadSize", QString::number(int(std::round(ar.headScale * 1000.0f))));
-            xml.writeAttribute("XdcHeadScale", QString::number(ar.headScale, 'f', 3));
-        }
-        if (ar.customLineWidthPt) xml.writeAttribute("XdcLW", QString::number(*ar.customLineWidthPt, 'f', 2));
-        // Write the standard head description alongside the Xdc* attributes used for exact round trips.
-        auto cdHead = [](ArrowTipStyle t) -> QString {
-            switch (t) {
-            case ArrowTipStyle::None: return QString();
-            case ArrowTipStyle::FishhookLeft: return QStringLiteral("HalfLeft");
-            case ArrowTipStyle::FishhookRight: return QStringLiteral("HalfRight");
-            default: return QStringLiteral("Full");
-            }
-        };
-        if (ar.kind == ArrowKind::Retrosynthetic) {
-            xml.writeAttribute("ArrowheadHead", "Full");
-            xml.writeAttribute("ArrowheadType", "Angle");
-            xml.writeAttribute("ArrowShaftSpacing", "300");
-        } else if (ar.kind == ArrowKind::HollowBlock) {
-            xml.writeAttribute("ArrowheadHead", "Full");
-            xml.writeAttribute("ArrowheadType", "Hollow");
-            xml.writeAttribute("ArrowShaftSpacing", "600");
-        } else if (ar.kind == ArrowKind::Equilibrium) {
-            xml.writeAttribute("ArrowheadHead", "HalfLeft");
-            xml.writeAttribute("ArrowheadTail", "HalfLeft");
-            xml.writeAttribute("ArrowheadType", "Solid");
-            xml.writeAttribute("ArrowShaftSpacing", "300");
-        } else {
-            const QString h = cdHead(ar.endTip), t = cdHead(ar.startTip);
-            if (!h.isEmpty()) xml.writeAttribute("ArrowheadHead", h);
-            if (!t.isEmpty()) xml.writeAttribute("ArrowheadTail", t);
-            xml.writeAttribute("ArrowheadType", (ar.endTip == ArrowTipStyle::HollowOpen) ? "Hollow"
-                                                : (ar.endTip == ArrowTipStyle::Chevron ? "Angle" : "Solid"));
-        }
-
-        if (ar.customColor) xml.writeAttribute("color", QString::number(registerColor(*ar.customColor)));
-        xml.writeEndElement(); // arrow
-    }
-
-    // <graphic> elements for Dashed / Solid FrameBoxes
-    for (const auto& bx : graph.boxes()) {
-        xml.writeStartElement("graphic");
-        xml.writeAttribute("id", QString::number(400000 + bx.id));
-        xml.writeAttribute("BoundingBox", QString("%1 %2 %3 %4")
-            .arg(bx.rect.minX, 0, 'f', 2).arg(bx.rect.minY, 0, 'f', 2)
-            .arg(bx.rect.maxX, 0, 'f', 2).arg(bx.rect.maxY, 0, 'f', 2));
-        xml.writeAttribute("GraphicType", (bx.shapeKind == BoxShapeKind::Oval) ? "Oval" : "Rectangle");
-        xml.writeAttribute("RectangleType", bx.dashed ? "Dashed" : "Plain");
-        xml.writeAttribute("XdcBoxShape", QString::number(int(bx.shapeKind)));
-        xml.writeAttribute("XdcBoxStyle", QString::number(int(bx.visualStyle)));
-        xml.writeAttribute("XdcCornerR", QString::number(bx.cornerRadiusPt, 'f', 2));
-        xml.writeAttribute("XdcLW", QString::number(bx.lineWidthPt, 'f', 2));
-        xml.writeAttribute("XdcPattern", QString::number(int(bx.pattern)));
-        if (bx.fillColor) {
-            xml.writeAttribute("XdcFill", QString("%1 %2 %3 %4")
-                .arg(bx.fillColor->r, 0, 'f', 3).arg(bx.fillColor->g, 0, 'f', 3)
-                .arg(bx.fillColor->b, 0, 'f', 3).arg(bx.fillColor->a, 0, 'f', 3));
-        }
-        xml.writeAttribute("color", QString::number(registerColor(bx.borderColor)));
-        xml.writeEndElement();
-    }
-
-    // Preserve colored RingFills, PenCurves, Brackets, Symbols, Captions, Orbitals & TLC Plates cleanly in CDXML
-    for (const auto& rf : graph.ringFills()) {
-        xml.writeStartElement("xdc_ringfill");
-        QStringList ids;
-        for (uint32_t aid : rf.atomIds) ids << QString::number(aid);
-        xml.writeAttribute("atoms", ids.join(' '));
-        xml.writeAttribute("rgba", QString("%1 %2 %3 %4")
-            .arg(rf.color.r, 0, 'f', 3).arg(rf.color.g, 0, 'f', 3)
-            .arg(rf.color.b, 0, 'f', 3).arg(rf.color.a, 0, 'f', 3));
-        if (rf.style != FillStyle::Solid) xml.writeAttribute("style", QString::number(int(rf.style)));
-        xml.writeEndElement();
-    }
-
-    for (const auto& cv : graph.curves()) {
-        if (cv.anchors.empty()) continue;
-        xml.writeStartElement("xdc_curve");
-        QStringList pts;
-        for (const auto& pt : cv.anchors) {
-            pts << QString::number(pt.x, 'f', 2) << QString::number(pt.y, 'f', 2);
-        }
-        xml.writeAttribute("anchors", pts.join(' '));
-        xml.writeAttribute("smooth", cv.smoothSpline ? "1" : "0");
-        xml.writeAttribute("closed", cv.closed ? "1" : "0");
-        xml.writeAttribute("pattern", QString::number(int(cv.pattern)));
-        xml.writeAttribute("startTip", QString::number(int(cv.startTip)));
-        xml.writeAttribute("endTip", QString::number(int(cv.endTip)));
-        if (std::abs(cv.headScale - 1.0f) > 1e-3f) {
-            xml.writeAttribute("headScale", QString::number(cv.headScale, 'f', 3));
-        }
-        xml.writeAttribute("lw", QString::number(cv.lineWidthPt, 'f', 2));
-        xml.writeAttribute("rgba", QString("%1 %2 %3 %4")
-            .arg(cv.color.r, 0, 'f', 3).arg(cv.color.g, 0, 'f', 3)
-            .arg(cv.color.b, 0, 'f', 3).arg(cv.color.a, 0, 'f', 3));
-        if (cv.fill != FillStyle::None) {
-            xml.writeAttribute("fill", QString::number(int(cv.fill)));
-            if (cv.fillColor) {
-                xml.writeAttribute("fillRgba", QString("%1 %2 %3 %4")
-                    .arg(cv.fillColor->r, 0, 'f', 3).arg(cv.fillColor->g, 0, 'f', 3)
-                    .arg(cv.fillColor->b, 0, 'f', 3).arg(cv.fillColor->a, 0, 'f', 3));
-            }
-            if (cv.hideOutline) xml.writeAttribute("noOutline", "1");
-        }
-        xml.writeEndElement();
-
-        // Emit a standard curve alongside the native record. Store each sampled point as an
-        // (incoming handle, anchor, outgoing handle) triplet and encode the fill in FillType.
-        PenCurve cdCv = cv;
-        if (cv.fill != FillStyle::None) cdCv.closed = true;
-        auto cdPoly = samplePenCurvePolyline(cdCv, 8);
-        if (cdCv.closed && cdPoly.size() > 3) cdPoly.pop_back();
-        if (cdPoly.size() >= 2) {
-            xml.writeStartElement("curve");
-            xml.writeAttribute("id", QString::number(800000 + cv.id));
-            QStringList cps;
-            for (const Vec2& p : cdPoly) {
-                const QString xy = QString("%1 %2").arg(p.x, 0, 'f', 2).arg(p.y, 0, 'f', 2);
-                cps << xy << xy << xy;
-            }
-            xml.writeAttribute("color", QString::number(registerColor(cv.color)));
-            if (cv.fillColor) xml.writeAttribute("bgcolor", QString::number(registerColor(*cv.fillColor)));
-            int ct = cdCv.closed ? 1 : 0;
-            if (cv.pattern == StrokePattern::Dashed) ct |= 2;
-            if (!cdCv.closed && cv.endTip != ArrowTipStyle::None) ct |= 8;
-            if (!cdCv.closed && cv.startTip != ArrowTipStyle::None) ct |= 16;
-            if (cv.fill == FillStyle::Solid) ct |= 128;
-            if (cv.fill == FillStyle::Shaded) ct |= 256;
-            xml.writeAttribute("CurveType", QString::number(ct));
-            if (cv.fill == FillStyle::Shaded) xml.writeAttribute("FillType", "Shaded");
-            else if (cv.fill == FillStyle::Faded) xml.writeAttribute("FillType", "Faded");
-            else if (cv.fill == FillStyle::Solid) xml.writeAttribute("FillType", "Solid");
-            if (cv.pattern == StrokePattern::Dashed) xml.writeAttribute("LineType", "Dashed");
-            if (!cdCv.closed && cv.endTip != ArrowTipStyle::None) xml.writeAttribute("ArrowheadHead", "Full");
-            if (!cdCv.closed && cv.startTip != ArrowTipStyle::None) xml.writeAttribute("ArrowheadTail", "Full");
-            xml.writeAttribute("ArrowheadType", "Solid");
-            xml.writeAttribute("CurvePoints", cps.join(' '));
-            xml.writeEndElement();
-        }
-    }
-
-    for (const auto& br : graph.brackets()) {
-        xml.writeStartElement("graphic");
-        xml.writeAttribute("id", QString::number(500000 + br.id));
-        xml.writeAttribute("BoundingBox", QString("%1 %2 %3 %4")
-            .arg(br.rect.minX, 0, 'f', 2).arg(br.rect.minY, 0, 'f', 2)
-            .arg(br.rect.maxX, 0, 'f', 2).arg(br.rect.maxY, 0, 'f', 2));
-        xml.writeAttribute("GraphicType", "Bracket");
-        QString bType = "SquarePair";
-        if (br.style == BracketStyle::Curly) bType = "CurlyPair";
-        else if (br.style == BracketStyle::Round) bType = "RoundPair";
-        xml.writeAttribute("BracketType", bType);
-        xml.writeAttribute("color", QString::number(registerColor(br.color)));
-        xml.writeAttribute("XdcStyle", QString::number(int(br.style)));
-        if (!br.topRightSuperscript.empty()) xml.writeAttribute("XdcSup", QString::fromStdString(br.topRightSuperscript));
-        if (!br.bottomRightSubscript.empty()) xml.writeAttribute("XdcSub", QString::fromStdString(br.bottomRightSubscript));
-        xml.writeAttribute("XdcLW", QString::number(br.lineWidthPt, 'f', 2));
-        xml.writeAttribute("XdcRgba", QString("%1 %2 %3 %4")
-            .arg(br.color.r, 0, 'f', 3).arg(br.color.g, 0, 'f', 3)
-            .arg(br.color.b, 0, 'f', 3).arg(br.color.a, 0, 'f', 3));
-        xml.writeEndElement();
-    }
-
-    for (const auto& sym : graph.symbols()) {
-        xml.writeStartElement("xdc_symbol");
-        xml.writeAttribute("kind", QString::number(int(sym.kind)));
-        xml.writeAttribute("p", QString("%1 %2").arg(sym.pos.x, 0, 'f', 2).arg(sym.pos.y, 0, 'f', 2));
-        if (sym.attachedAtomId != 0) {
-            xml.writeAttribute("atom", QString::number(sym.attachedAtomId));
-            xml.writeAttribute("off", QString("%1 %2").arg(sym.offsetFromAtom.x, 0, 'f', 2).arg(sym.offsetFromAtom.y, 0, 'f', 2));
-        }
-        xml.writeAttribute("ang", QString::number(sym.angleRad, 'f', 4));
-        xml.writeAttribute("size", QString::number(sym.sizePt, 'f', 2));
-        xml.writeAttribute("lw", QString::number(sym.lineWidthPt, 'f', 2));
-        xml.writeAttribute("rgba", QString("%1 %2 %3 %4")
-            .arg(sym.color.r, 0, 'f', 3).arg(sym.color.g, 0, 'f', 3)
-            .arg(sym.color.b, 0, 'f', 3).arg(sym.color.a, 0, 'f', 3));
-        xml.writeEndElement();
-    }
-
-    for (const auto& cap : graph.captions()) {
-        xml.writeStartElement("xdc_caption");
-        xml.writeAttribute("p", QString("%1 %2").arg(cap.pos.x, 0, 'f', 2).arg(cap.pos.y, 0, 'f', 2));
-        xml.writeAttribute("size", QString::number(cap.fontSizePt, 'f', 1));
-        if (std::abs(cap.angleRad) > 1e-4f) {
-            xml.writeAttribute("ang", QString::number(cap.angleRad, 'f', 5));
-        }
-        if (!cap.fontFamily.empty()) xml.writeAttribute("font", QString::fromStdString(cap.fontFamily));
-        if (cap.bold) xml.writeAttribute("bold", "1");
-        if (cap.italic) xml.writeAttribute("italic", "1");
-        if (cap.scriptMode != TextScriptMode::Normal) xml.writeAttribute("script", QString::number(int(cap.scriptMode)));
-        xml.writeAttribute("autoSub", cap.autoFormulaSubscript ? "1" : "0");
-        if (cap.ownerKind != CaptionOwnerKind::None && cap.ownerId != 0) {
-            xml.writeAttribute("ownerKind", QString::number(int(cap.ownerKind)));
-            uint32_t serializedOwnerId = cap.ownerId;
-            if (cap.ownerKind == CaptionOwnerKind::StereoBond) serializedOwnerId = 200000 + cap.ownerId;
-            else if (cap.ownerKind == CaptionOwnerKind::ArrowAbove || cap.ownerKind == CaptionOwnerKind::ArrowBelow) serializedOwnerId = 300000 + cap.ownerId;
-            xml.writeAttribute("ownerId", QString::number(serializedOwnerId));
-            xml.writeAttribute("off", QString("%1 %2").arg(cap.localOffsetPt.x, 0, 'f', 2).arg(cap.localOffsetPt.y, 0, 'f', 2));
-            xml.writeAttribute("autoTxt", cap.isAutoText ? "1" : "0");
-            xml.writeAttribute("custOff", cap.hasCustomOffset ? "1" : "0");
-        }
-        xml.writeAttribute("rgba", QString("%1 %2 %3 %4")
-            .arg(cap.color.r, 0, 'f', 3).arg(cap.color.g, 0, 'f', 3)
-            .arg(cap.color.b, 0, 'f', 3).arg(cap.color.a, 0, 'f', 3));
-        xml.writeAttribute("text", QString::fromStdString(cap.text));
-        xml.writeEndElement();
-
-        // Emit standard CDXML <t> alongside <xdc_caption> for ChemDraw and extension-stripped CDXML readers.
-        xml.writeStartElement("t");
-        xml.writeAttribute("id", QString::number(600000 + cap.id));
-        xml.writeAttribute("p", QString("%1 %2").arg(cap.pos.x, 0, 'f', 2).arg(cap.pos.y, 0, 'f', 2));
-        const int capColorIdx = registerColor(cap.color);
-        const QStringList capLines = QString::fromStdString(cap.text).split('\n');
-        for (int li = 0; li < capLines.size(); ++li) {
-            auto runs = parseChemRichTextLine(capLines[li].toStdString(), cap.bold, cap.italic, cap.scriptMode, cap.autoFormulaSubscript);
-            if (runs.empty() && li + 1 < capLines.size()) {
-                xml.writeStartElement("s");
-                xml.writeAttribute("font", "3");
-                xml.writeAttribute("size", QString::number(cap.fontSizePt, 'f', 1));
-                xml.writeCharacters("\n");
-                xml.writeEndElement();
-                continue;
-            }
-            for (size_t ri = 0; ri < runs.size(); ++ri) {
-                const auto& r = runs[ri];
-                int face = 0;
-                if (r.bold) face |= 1;
-                if (r.italic) face |= 2;
-                if (r.script == TextScriptMode::Subscript) face |= 32;
-                else if (r.script == TextScriptMode::Superscript) face |= 64;
-                xml.writeStartElement("s");
-                xml.writeAttribute("font", "3");
-                xml.writeAttribute("size", QString::number(cap.fontSizePt, 'f', 1));
-                if (face != 0) xml.writeAttribute("face", QString::number(face));
-                if (capColorIdx > 3) xml.writeAttribute("color", QString::number(capColorIdx));
-                QString txt = QString::fromStdString(r.utf8Text);
-                if (ri + 1 == runs.size() && li + 1 < capLines.size()) txt += QLatin1Char('\n');
-                xml.writeCharacters(txt);
-                xml.writeEndElement(); // s
-            }
-        }
-        xml.writeEndElement(); // t
-    }
-
-    for (const auto& ob : graph.orbitals()) {
-        xml.writeStartElement("xdc_orbital");
-        xml.writeAttribute("kind", QString::number(int(ob.kind)));
-        xml.writeAttribute("p", QString("%1 %2").arg(ob.center.x, 0, 'f', 2).arg(ob.center.y, 0, 'f', 2));
-        xml.writeAttribute("ang", QString::number(ob.angleRad, 'f', 4));
-        xml.writeAttribute("len", QString::number(ob.lengthPt, 'f', 2));
-        xml.writeAttribute("shaded", ob.shaded ? "1" : "0");
-        xml.writeAttribute("phaseMask", QString::number(ob.phaseMask));
-        xml.writeAttribute("posRgba", QString("%1 %2 %3 %4")
-            .arg(ob.posColor.r, 0, 'f', 3).arg(ob.posColor.g, 0, 'f', 3)
-            .arg(ob.posColor.b, 0, 'f', 3).arg(ob.posColor.a, 0, 'f', 3));
-        xml.writeAttribute("negRgba", QString("%1 %2 %3 %4")
-            .arg(ob.negColor.r, 0, 'f', 3).arg(ob.negColor.g, 0, 'f', 3)
-            .arg(ob.negColor.b, 0, 'f', 3).arg(ob.negColor.a, 0, 'f', 3));
-        xml.writeEndElement();
-    }
-
-    uint32_t nextTlcXmlId = 950000;
-    for (const auto& tp : graph.tlcPlates()) {
-        xml.writeStartElement("xdc_tlc");
-        xml.writeAttribute("bb", QString("%1 %2 %3 %4")
-            .arg(tp.rect.minX, 0, 'f', 2).arg(tp.rect.minY, 0, 'f', 2)
-            .arg(tp.rect.maxX, 0, 'f', 2).arg(tp.rect.maxY, 0, 'f', 2));
-        xml.writeAttribute("lanes", QString::number(std::max(1, tp.numLanes)));
-        xml.writeAttribute("base", QString::number(tp.baselineRatio, 'f', 6));
-        xml.writeAttribute("front", QString::number(tp.solventFrontRatio, 'f', 6));
-        xml.writeAttribute("showRf", tp.showRfLabels ? "1" : "0");
-        xml.writeAttribute("eluent", QString::fromStdString(tp.eluentText));
-        for (int li = 0; li < std::max(1, tp.numLanes); ++li) {
-            xml.writeStartElement("lane");
-            QString ltxt = (li < int(tp.laneCaptions.size())) ? QString::fromStdString(tp.laneCaptions[size_t(li)]) : QString();
-            xml.writeAttribute("text", ltxt);
-            xml.writeEndElement();
-        }
-        for (const auto& sp : tp.spots) {
-            xml.writeStartElement("spot");
-            xml.writeAttribute("lane", QString::number(sp.laneIndex));
-            xml.writeAttribute("rf", QString::number(sp.rf, 'f', 6));
-            xml.writeAttribute("rfDec", QString::number(sp.rfDecimals));
-            xml.writeAttribute("r", QString::number(sp.radiusPt, 'f', 4));
-            xml.writeAttribute("tail", QString::number(sp.tailing, 'f', 4));
-            xml.writeAttribute("uv", sp.hollowUv ? "1" : "0");
-            xml.writeAttribute("showRf", sp.showRf ? "1" : "0");
-            xml.writeAttribute("rgba", QString("%1 %2 %3 %4")
-                .arg(sp.color.r, 0, 'f', 3).arg(sp.color.g, 0, 'f', 3)
-                .arg(sp.color.b, 0, 'f', 3).arg(sp.color.a, 0, 'f', 3));
-            xml.writeEndElement();
-        }
-        xml.writeEndElement(); // xdc_tlc
-
-        // Emit standard ChemDraw <tlcplate> / <tlclane> / <tlcspot> alongside <xdc_tlc>.
-        const int nLanes = std::max(1, tp.numLanes);
-        xml.writeStartElement("tlcplate");
-        xml.writeAttribute("id", QString::number(nextTlcXmlId++));
-        xml.writeAttribute("BoundingBox", QString("%1 %2 %3 %4")
-            .arg(tp.rect.minX, 0, 'f', 2).arg(tp.rect.minY, 0, 'f', 2)
-            .arg(tp.rect.maxX, 0, 'f', 2).arg(tp.rect.maxY, 0, 'f', 2));
-        xml.writeAttribute("OriginFraction", QString::number(std::clamp(1.0f - tp.baselineRatio, 0.01f, 0.99f), 'f', 6));
-        xml.writeAttribute("SolventFrontFraction", QString::number(std::clamp(tp.solventFrontRatio, 0.01f, 0.99f), 'f', 6));
-        xml.writeAttribute("ShowBorders", "yes");
-        xml.writeAttribute("ShowOrigin", "yes");
-        xml.writeAttribute("ShowSolventFront", "yes");
-        for (int li = 0; li < nLanes; ++li) {
-            xml.writeStartElement("tlclane");
-            xml.writeAttribute("id", QString::number(nextTlcXmlId++));
-            for (const auto& sp : tp.spots) {
-                if (sp.laneIndex != li) continue;
-                xml.writeStartElement("tlcspot");
-                xml.writeAttribute("id", QString::number(nextTlcXmlId++));
-                xml.writeAttribute("Rf", QString::number(sp.rf, 'f', 6));
-                xml.writeAttribute("Width", QString::number(sp.radiusPt * 2.0f, 'f', 2));
-                xml.writeAttribute("Height", QString::number(sp.radiusPt * 2.0f, 'f', 2));
-                xml.writeAttribute("Tail", QString::number(sp.tailing, 'f', 2));
-                xml.writeAttribute("ShowRf", (tp.showRfLabels && sp.showRf) ? "yes" : "no");
-                xml.writeAttribute("CurveType", sp.hollowUv ? "0" : "128");
-                int spColIdx = registerColor(sp.color);
-                if (spColIdx > 3) xml.writeAttribute("color", QString::number(spColIdx));
-                xml.writeEndElement(); // tlcspot
-            }
-            xml.writeEndElement(); // tlclane
-        }
-        xml.writeEndElement(); // tlcplate
-    }
-
-    xml.writeEndElement(); // page
-    xml.writeEndElement(); // CDXML
-    xml.writeEndDocument();
-    return buf.toStdString();
+    return writeStrictCdxmlString(graph, style, pages);
 }
+
 
 bool IoChemBridge::saveCdxml(const ChemGraph& graph, const StyleSheet& style, const PageGrid& pages, const std::string& filePath) {
     QSaveFile f(QString::fromStdString(filePath));
@@ -4321,10 +3743,12 @@ struct CdxRun {
 };
 
 struct CdxText {
+    uint32_t xmlId = 0;
     Vec2 p{};
     bool hasP = false;
     Rect2D bb{};
     bool hasBB = false;
+    float rotationAngleRad = 0.0f;
     QString justification; // Left / Center / Right / Full (Justification | CaptionJustification | LabelJustification)
     QString lineStarts;
     std::vector<CdxRun> runs;
@@ -4355,8 +3779,13 @@ bool cdxRect(const QXmlStreamAttributes& attrs, const char* key, Rect2D& out, Ve
 CdxText cdxReadTextElement(QXmlStreamReader& xml) {
     CdxText t;
     const auto attrs = xml.attributes();
+    t.xmlId = attrs.value("id").toUInt();
     t.hasP = cdxPoint(attrs, "p", t.p);
     t.hasBB = cdxRect(attrs, "BoundingBox", t.bb);
+    if (attrs.hasAttribute("RotationAngle")) {
+        double deg = attrs.value("RotationAngle").toDouble() / 65536.0;
+        if (std::isfinite(deg)) t.rotationAngleRad = float(deg * double(kDegToRad));
+    }
     if (attrs.hasAttribute("Justification")) t.justification = attrs.value("Justification").toString();
     else if (attrs.hasAttribute("CaptionJustification")) t.justification = attrs.value("CaptionJustification").toString();
     else if (attrs.hasAttribute("LabelJustification")) t.justification = attrs.value("LabelJustification").toString();
@@ -4619,6 +4048,29 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
     std::unordered_map<uint32_t, uint32_t> cdxmlNodeToAtom;
     std::unordered_map<uint32_t, uint32_t> cdxmlBondToBond;
     std::unordered_map<uint32_t, uint32_t> cdxmlArrowToArrow;
+    CdxmlReadIdMaps idMaps;
+    std::vector<QString> extensionPayloadsV1;
+
+    struct GroupFrame {
+        bool hasStoichTable = false;
+        bool hasGroupBox = false;
+        Rect2D groupBox{};
+        DecodedStoichTableEntry stoichEntry;
+        std::vector<size_t> directCaptionIndices;
+        std::vector<std::pair<uint32_t, uint32_t>> directCurves; // {xmlId, graphCurveId}
+    };
+    std::vector<GroupFrame> groupStack;
+    std::vector<DecodedStoichTableEntry> decodedStoichTables;
+
+    // External standard <stoichiometrygrid> import state
+    bool inForeignStoichGrid = false;
+    StoichiometryTableAnnotation foreignStoich;
+    std::vector<bool> foreignReactHasEq;
+    std::vector<bool> foreignProdHasEq;
+    bool foreignStoichCompIsHeader = false;
+    bool foreignStoichCompIsReactant = true;
+    int foreignStoichCompIdx = -1;
+
     uint32_t activeNodeAtomId = 0;
     TlcPlateAnnotation* activeTlc = nullptr;
     TlcPlateAnnotation* activeForeignTlc = nullptr;
@@ -4661,6 +4113,7 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
         int fragSerial = 0;
         int charge = 0;
         bool hasLabel = false;
+        bool hasChildFragment = false;
         CdxText label;
         std::vector<CdxText> objectTags;
         ShowFlags show;
@@ -4686,7 +4139,9 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
 
     struct DeferredCaption {
         TextCaption cap;
+        uint32_t xmlId = 0;
         uint32_t rawOwnerXmlId = 0;
+        bool removed = false;
     };
     std::vector<DeferredCaption> deferredCaptions;
 
@@ -4715,6 +4170,10 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
     std::vector<DeferredColoredArea> coloredAreas;
     // Legacy <graphic SupersededBy="arrowId" ArrowType="..."> twins of <arrow> elements: exact arrow kind hint
     std::unordered_map<uint32_t, QString> supersededArrowType;
+    // Track <arrow> XML IDs that are curved arcs or legacy XdcBezier so SupersededBy never overrides them
+    std::unordered_set<uint32_t> nonLinearArrowXmlIds;
+    // Track whether each modern <arrow> has parallel shafts (ArrowShaftSpacing > 0) so stale legacy SupersededBy never reverts single-shaft edits!
+    std::unordered_set<uint32_t> parallelShaftArrowXmlIds;
 
     auto lookupColor = [&](int idx) -> std::optional<ColorRGBA> {
         int tableIdx = idx - 2;
@@ -4775,6 +4234,7 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
 
         TextCaption base;
         base.fontSizePt = sizePt;
+        base.angleRad = t.rotationAngleRad;
         base.bold = allBold;
         base.italic = allItalic;
         base.autoFormulaSubscript = anyFormula;
@@ -4790,23 +4250,28 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
         if (!centered && !rightJ) {
             DeferredCaption dc;
             dc.cap = base;
+            dc.xmlId = t.xmlId;
             dc.cap.pos = p;
             dc.cap.text = markup.toStdString();
             deferredCaptions.push_back(std::move(dc));
+            if (!groupStack.empty()) groupStack.back().directCaptionIndices.push_back(deferredCaptions.size() - 1);
             return;
         }
         // Centered / right-justified text: JChemDraft lines are left-aligned, so emit one caption per line
         const QStringList lines = markup.split('\n');
         float y = p.y;
+        bool assignedId = false;
         for (const QString& ln : lines) {
             QString plainLn = QString::fromStdString(stripChemMarkup(ln.toStdString()));
             if (!plainLn.trimmed().isEmpty()) {
                 float w = cdxMeasureLineWidthPt(plainLn, measureFam, sizePt, allBold, allItalic);
                 DeferredCaption dc;
                 dc.cap = base;
+                if (!assignedId) { dc.xmlId = t.xmlId; assignedId = true; }
                 dc.cap.pos = {centered ? (p.x - w * 0.5f) : (p.x - w), y};
                 dc.cap.text = ln.toStdString();
                 deferredCaptions.push_back(std::move(dc));
+                if (!groupStack.empty()) groupStack.back().directCaptionIndices.push_back(deferredCaptions.size() - 1);
             }
             y += sizePt * 1.32f;
         }
@@ -4826,6 +4291,166 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
             } else if (endTag == "tlcplate") {
                 activeForeignTlc = nullptr;
                 activeForeignTlcLane = -1;
+            } else if (endTag == "group") {
+                if (!groupStack.empty()) {
+                    GroupFrame gf = std::move(groupStack.back());
+                    groupStack.pop_back();
+                    if (gf.hasStoichTable) {
+                        // Respect external translation of the table <group> when its dimensions match the exported table group
+                        if (gf.hasGroupBox && gf.stoichEntry.hasEncodedGroupBox &&
+                            std::abs(gf.groupBox.width() - gf.stoichEntry.encodedGroupBox.width()) <= 4.0f &&
+                            std::abs(gf.groupBox.height() - gf.stoichEntry.encodedGroupBox.height()) <= 4.0f) {
+                            float dx = gf.groupBox.minX - gf.stoichEntry.encodedGroupBox.minX;
+                            float dy = gf.groupBox.minY - gf.stoichEntry.encodedGroupBox.minY;
+                            if (std::abs(dx) > 0.5f || std::abs(dy) > 0.5f) {
+                                gf.stoichEntry.table.rect.minX += dx;
+                                gf.stoichEntry.table.rect.maxX += dx;
+                                gf.stoichEntry.table.rect.minY += dy;
+                                gf.stoichEntry.table.rect.maxY += dy;
+                            }
+                        }
+                        const bool hasExactFallbackIds =
+                            !gf.stoichEntry.fallbackLineXmlIds.empty() || !gf.stoichEntry.fallbackTextXmlIds.empty();
+                        if (hasExactFallbackIds) {
+                            // Consume ONLY the exact fallback captions & lines generated by the exporter (immune to moves & preserves user artwork!)
+                            for (size_t capIdx : gf.directCaptionIndices) {
+                                if (capIdx < deferredCaptions.size() &&
+                                    gf.stoichEntry.fallbackTextXmlIds.count(deferredCaptions[capIdx].xmlId)) {
+                                    deferredCaptions[capIdx].removed = true;
+                                }
+                            }
+                            for (const auto& [xmlCid, cid] : gf.directCurves) {
+                                if (gf.stoichEntry.fallbackLineXmlIds.count(xmlCid)) {
+                                    tmpGraph.removeCurve(cid);
+                                }
+                            }
+                        } else {
+                            const std::string tFam = gf.stoichEntry.table.fontFamily.empty()
+                                ? tmpStyle.fontFamily : gf.stoichEntry.table.fontFamily;
+                            StoichiometryTableLayout tLay = computeStoichiometryTableLayout(gf.stoichEntry.table, tFam);
+                            Rect2D matchBox = tLay.totalBoundsWithHeaders;
+                            matchBox.minX -= 10.0f;
+                            matchBox.minY -= 14.0f;
+                            matchBox.maxX += 10.0f;
+                            matchBox.maxY += 10.0f;
+                            for (size_t capIdx : gf.directCaptionIndices) {
+                                if (capIdx < deferredCaptions.size() && matchBox.contains(deferredCaptions[capIdx].cap.pos)) {
+                                    deferredCaptions[capIdx].removed = true;
+                                }
+                            }
+                            for (const auto& [xmlCid, cid] : gf.directCurves) {
+                                (void)xmlCid;
+                                if (const PenCurve* cv = tmpGraph.findCurve(cid)) {
+                                    if (cv->anchors.size() == 2) {
+                                        const Vec2& p0 = cv->anchors[0];
+                                        const Vec2& p1 = cv->anchors[1];
+                                        const bool axisAligned = (std::abs(p0.x - p1.x) <= 1.0f || std::abs(p0.y - p1.y) <= 1.0f);
+                                        if (axisAligned && matchBox.contains(p0) && matchBox.contains(p1)) {
+                                            tmpGraph.removeCurve(cid);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        decodedStoichTables.push_back(std::move(gf.stoichEntry));
+                    }
+                }
+            } else if (endTag == "stoichiometrygrid") {
+                if (inForeignStoichGrid) {
+                    if (!foreignStoich.reactants.empty() || !foreignStoich.products.empty()) {
+                        // Derive limitingBasisMoles from whichever anchor quantity the external grid supplied
+                        // Prefer exact active reactantMoles first over gross sampleMassG!
+                        int limIdx = -1;
+                        for (size_t ri = 0; ri < foreignStoich.reactants.size(); ++ri) {
+                            if (foreignStoich.reactants[ri].isLimiting) { limIdx = int(ri); break; }
+                        }
+                        if (limIdx < 0 && !foreignStoich.reactants.empty()) {
+                            foreignStoich.reactants[0].isLimiting = true;
+                            limIdx = 0;
+                        }
+                        // Snapshot imported non-limiting reactant moles and product theoretical quantities BEFORE recalculation!
+                        std::vector<std::optional<double>> origReactMoles(foreignStoich.reactants.size());
+                        for (size_t ri = 0; ri < foreignStoich.reactants.size(); ++ri) {
+                            origReactMoles[ri] = foreignStoich.reactants[ri].reactantMoles;
+                        }
+                        std::vector<std::optional<double>> origProdExpMoles(foreignStoich.products.size());
+                        std::vector<std::optional<double>> origProdExpMass(foreignStoich.products.size());
+                        for (size_t pi = 0; pi < foreignStoich.products.size(); ++pi) {
+                            origProdExpMoles[pi] = foreignStoich.products[pi].expectedMoles;
+                            origProdExpMass[pi] = foreignStoich.products[pi].expectedMassG;
+                        }
+                        // Normalize imported product measurements before recalculation
+                        for (auto& p : foreignStoich.products) {
+                            if (p.measuredMassG && *p.measuredMassG >= 0.0) {
+                                p.yieldSource = ProductYieldSource::MeasuredMass;
+                            } else if (p.productMassG && *p.productMassG > 0.0) {
+                                double purFrac = p.purityPercent.value_or(100.0) / 100.0;
+                                if (purFrac > 1e-6) {
+                                    p.measuredMassG = *p.productMassG / purFrac;
+                                    p.yieldSource = ProductYieldSource::MeasuredMass;
+                                }
+                            } else if (p.productMoles && *p.productMoles > 0.0 && p.mw > 0.0) {
+                                double purFrac = p.purityPercent.value_or(100.0) / 100.0;
+                                if (purFrac > 1e-6) {
+                                    p.measuredMassG = (*p.productMoles * p.mw) / purFrac;
+                                    p.yieldSource = ProductYieldSource::MeasuredMass;
+                                }
+                            } else if (p.yieldPercent && *p.yieldPercent >= 0.0) {
+                                p.yieldSource = ProductYieldSource::TargetYield;
+                            }
+                        }
+                        if (limIdx >= 0) {
+                            const auto limCopy = foreignStoich.reactants[size_t(limIdx)];
+                            if (limCopy.reactantMoles && *limCopy.reactantMoles > 0.0) {
+                                editReactantMoles(foreignStoich, size_t(limIdx), limCopy.reactantMoles);
+                            } else if (limCopy.sampleMassG && *limCopy.sampleMassG > 0.0) {
+                                editReactantSampleMass(foreignStoich, size_t(limIdx), limCopy.sampleMassG);
+                            } else if (limCopy.reactantMassG && *limCopy.reactantMassG > 0.0) {
+                                editReactantMass(foreignStoich, size_t(limIdx), limCopy.reactantMassG);
+                            } else if (limCopy.volumeMl && *limCopy.volumeMl > 0.0) {
+                                editReactantVolume(foreignStoich, size_t(limIdx), limCopy.volumeMl);
+                            }
+                            if (foreignStoich.limitingBasisMoles > 0.0) {
+                                // Derive missing Equivalents for non-limiting reactants using explicit presence flags!
+                                for (size_t ri = 0; ri < foreignStoich.reactants.size(); ++ri) {
+                                    auto& rr = foreignStoich.reactants[ri];
+                                    const bool hasEq = (ri < foreignReactHasEq.size()) && foreignReactHasEq[ri];
+                                    if (!rr.isLimiting && !hasEq && origReactMoles[ri] && *origReactMoles[ri] > 0.0) {
+                                        rr.equivalents = *origReactMoles[ri] / foreignStoich.limitingBasisMoles;
+                                        rr.showEquivalents = true;
+                                    }
+                                }
+                                // Derive missing Equivalents for products from explicit theoretical moles/mass!
+                                for (size_t pi = 0; pi < foreignStoich.products.size(); ++pi) {
+                                    auto& pp = foreignStoich.products[pi];
+                                    const bool hasEq = (pi < foreignProdHasEq.size()) && foreignProdHasEq[pi];
+                                    if (!hasEq) {
+                                        double compFrac = pp.completionPercent.value_or(100.0) / 100.0;
+                                        double denom = foreignStoich.limitingBasisMoles * std::max(1e-6, compFrac);
+                                        if (origProdExpMoles[pi] && *origProdExpMoles[pi] > 0.0) {
+                                            pp.equivalents = *origProdExpMoles[pi] / denom;
+                                            pp.showEquivalents = (std::abs(pp.equivalents - 1.0) > 1e-4);
+                                        } else if (origProdExpMass[pi] && *origProdExpMass[pi] > 0.0 && pp.mw > 0.0) {
+                                            pp.equivalents = (*origProdExpMass[pi] / pp.mw) / denom;
+                                            pp.showEquivalents = (std::abs(pp.equivalents - 1.0) > 1e-4);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        recalculateStoichiometryTable(foreignStoich);
+                        autoSizeStoichiometryTableRect(foreignStoich, {foreignStoich.rect.minX, foreignStoich.rect.minY}, "Arial");
+                        tmpGraph.addStoichiometryTable(foreignStoich);
+                    }
+                    inForeignStoichGrid = false;
+                    foreignStoich = StoichiometryTableAnnotation{};
+                    foreignReactHasEq.clear();
+                    foreignProdHasEq.clear();
+                    foreignStoichCompIdx = -1;
+                }
+            } else if (endTag == "sgcomponent") {
+                foreignStoichCompIdx = -1;
+                foreignStoichCompIsHeader = false;
             }
             continue;
         }
@@ -4835,6 +4460,8 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
 
         if (tag == "CDXML") {
             sawCdxmlRoot = true;
+            // `ownFile` is true ONLY for legacy pre-0.9 files using Creator="JChemDraft" + <xdc_*>.
+            // Strict DTD files (CreationProgram="JChemDraft") use the unified standard CDXML reader + per-ID <objecttag> reconciliation!
             ownFile = (attrs.value("Creator") == QLatin1String("JChemDraft"));
             rootShow = readShowFlags(attrs);
             if (attrs.hasAttribute("BondLength")) tmpStyle.fixedBondLengthPt = attrs.value("BondLength").toFloat();
@@ -4866,7 +4493,10 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
         } else if (tag == "fragment") {
             if (activeNodeAtomId != 0) {
                 // A nickname node may carry an expanded fragment behind its label (Boc, OTs, CF3, etc.).
-                // Skip its hidden child atoms so only the displayed label is added to the drawing.
+                // Mark that this node is chemically defined by a nested fragment so it stays an Atom!
+                if (activeNodeRecord >= 0 && activeNodeRecord < int(nodeRecords.size())) {
+                    nodeRecords[size_t(activeNodeRecord)].hasChildFragment = true;
+                }
                 xml.skipCurrentElement();
                 continue;
             }
@@ -4876,12 +4506,147 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
                 fragShow[serial] = mergeShow(readShowFlags(attrs), outer);
                 fragmentStack.push_back(serial);
             }
+        } else if (tag == "group") {
+            GroupFrame gf;
+            gf.hasGroupBox = cdxRect(attrs, "BoundingBox", gf.groupBox);
+            groupStack.push_back(std::move(gf));
+        } else if (tag == "stoichiometrygrid") {
+            inForeignStoichGrid = true;
+            foreignStoich = StoichiometryTableAnnotation{};
+            foreignReactHasEq.clear();
+            foreignProdHasEq.clear();
+            foreignStoich.fontFamily = tmpStyle.fontFamily;
+            foreignStoich.fontSizePt = std::clamp(tmpStyle.fontSizePt * 0.85f, 7.5f, 11.0f);
+            Vec2 pt{40.0f, 180.0f};
+            cdxPoint(attrs, "p", pt);
+            foreignStoich.rect = {pt.x, pt.y, pt.x + 260.0f, pt.y + 150.0f};
+            foreignStoichCompIdx = -1;
+            foreignStoichCompIsHeader = false;
+        } else if (tag == "sgcomponent" && inForeignStoichGrid) {
+            foreignStoichCompIsHeader = (attrs.value("ComponentIsHeader") == QLatin1String("yes"));
+            foreignStoichCompIsReactant = (attrs.value("ComponentIsReactant") != QLatin1String("no"));
+            if (!foreignStoichCompIsHeader) {
+                if (foreignStoichCompIsReactant) {
+                    foreignStoich.reactants.emplace_back();
+                    foreignReactHasEq.push_back(false);
+                    foreignStoichCompIdx = int(foreignStoich.reactants.size()) - 1;
+                } else {
+                    foreignStoich.products.emplace_back();
+                    foreignProdHasEq.push_back(false);
+                    foreignStoichCompIdx = int(foreignStoich.products.size()) - 1;
+                }
+            } else {
+                foreignStoichCompIdx = -1;
+            }
+        } else if (tag == "sgdatum" && inForeignStoichGrid) {
+            const QString propType = attrs.value("SGPropertyType").toString();
+            const QString dataValText = attrs.value("SGDataValue").toString().trimmed();
+            QString textFallback;
+            // Read inner <t> as display fallback only (preserve machine-precision SGDataValue first!)
+            while (!xml.atEnd()) {
+                xml.readNext();
+                if (xml.isEndElement() && xml.name() == QLatin1String("sgdatum")) break;
+                if (xml.isStartElement() && xml.name() == QLatin1String("t")) {
+                    CdxText ct = cdxReadTextElement(xml);
+                    QString pl = cdxPlainText(ct.runs).trimmed();
+                    if (!pl.isEmpty()) textFallback = pl;
+                } else if (xml.isStartElement()) {
+                    xml.skipCurrentElement();
+                }
+            }
+            const QString primaryText = !dataValText.isEmpty() ? dataValText : textFallback;
+            auto parseWithFallback = [&](auto parserFn) -> std::optional<double> {
+                if (!dataValText.isEmpty()) {
+                    if (auto v = parserFn(dataValText.toStdString())) return v;
+                }
+                if (!textFallback.isEmpty()) {
+                    if (auto v = parserFn(textFallback.toStdString())) return v;
+                }
+                return std::nullopt;
+            };
+            if (!foreignStoichCompIsHeader && foreignStoichCompIdx >= 0 && !primaryText.isEmpty()) {
+                std::string sv = primaryText.toStdString();
+                if (foreignStoichCompIsReactant && foreignStoichCompIdx < int(foreignStoich.reactants.size())) {
+                    auto& r = foreignStoich.reactants[size_t(foreignStoichCompIdx)];
+                    if (propType.compare("Formula", Qt::CaseInsensitive) == 0) {
+                        // Prefer machine SGDataValue first; fall back to display <t> only when SGDataValue is absent!
+                        std::string fsrc = !dataValText.isEmpty() ? dataValText.toStdString() : textFallback.toStdString();
+                        auto fp = parseChemicalFormula(fsrc);
+                        r.formula = fp.valid ? fp.hillFormula : fsrc;
+                        if (fp.valid && r.mw <= 0.0) r.mw = fp.mw;
+                    } else if (propType.compare("MolecularWeight", Qt::CaseInsensitive) == 0) {
+                        if (auto v = parseWithFallback([](const std::string& s) { return parsePositiveDouble(s); })) r.mw = *v;
+                    } else if (propType.compare("Limiting", Qt::CaseInsensitive) == 0) {
+                        QString limStr = primaryText;
+                        r.isLimiting = (limStr.compare("Yes", Qt::CaseInsensitive) == 0 || limStr == "1" || limStr.compare("true", Qt::CaseInsensitive) == 0);
+                    } else if (propType.compare("Equivalents", Qt::CaseInsensitive) == 0) {
+                        if (auto v = parseWithFallback([](const std::string& s) { return parsePositiveDouble(s); })) {
+                            r.equivalents = *v;
+                            r.showEquivalents = true;
+                            if (size_t(foreignStoichCompIdx) < foreignReactHasEq.size()) foreignReactHasEq[size_t(foreignStoichCompIdx)] = true;
+                        }
+                    } else if (propType.compare("SampleMass", Qt::CaseInsensitive) == 0) {
+                        if (auto v = parseWithFallback([](const std::string& s) { return parseMassToGrams(s); })) r.sampleMassG = *v;
+                    } else if (propType.compare("PercentWeight", Qt::CaseInsensitive) == 0) {
+                        if (auto v = parseWithFallback([](const std::string& s) { return parsePercentValue(s, false, false); })) r.weightPercent = *v;
+                    } else if (propType.compare("Molarity", Qt::CaseInsensitive) == 0) {
+                        if (auto v = parseWithFallback([](const std::string& s) { return parseMolarityToM(s); })) r.molarityM = *v;
+                    } else if (propType.compare("Density", Qt::CaseInsensitive) == 0) {
+                        if (auto v = parseWithFallback([](const std::string& s) { return parseDensityToGPerMl(s); })) r.densityGPerMl = *v;
+                    } else if (propType.compare("Volume", Qt::CaseInsensitive) == 0) {
+                        if (auto v = parseWithFallback([](const std::string& s) { return parseVolumeToMl(s); })) r.volumeMl = *v;
+                    } else if (propType.compare("ReactantMoles", Qt::CaseInsensitive) == 0) {
+                        if (auto v = parseWithFallback([](const std::string& s) { return parseMolesToMol(s); })) r.reactantMoles = *v;
+                    } else if (propType.compare("ReactantMass", Qt::CaseInsensitive) == 0) {
+                        if (auto v = parseWithFallback([](const std::string& s) { return parseMassToGrams(s); })) r.reactantMassG = *v;
+                    }
+                } else if (!foreignStoichCompIsReactant && foreignStoichCompIdx < int(foreignStoich.products.size())) {
+                    auto& p = foreignStoich.products[size_t(foreignStoichCompIdx)];
+                    if (propType.compare("Formula", Qt::CaseInsensitive) == 0) {
+                        std::string fsrc = !dataValText.isEmpty() ? dataValText.toStdString() : textFallback.toStdString();
+                        auto fp = parseChemicalFormula(fsrc);
+                        p.formula = fp.valid ? fp.hillFormula : fsrc;
+                        if (fp.valid && p.mw <= 0.0) p.mw = fp.mw;
+                    } else if (propType.compare("MolecularWeight", Qt::CaseInsensitive) == 0) {
+                        if (auto v = parseWithFallback([](const std::string& s) { return parsePositiveDouble(s); })) p.mw = *v;
+                    } else if (propType.compare("Equivalents", Qt::CaseInsensitive) == 0) {
+                        if (auto v = parseWithFallback([](const std::string& s) { return parsePositiveDouble(s); })) {
+                            p.equivalents = *v;
+                            p.showEquivalents = true;
+                            if (size_t(foreignStoichCompIdx) < foreignProdHasEq.size()) foreignProdHasEq[size_t(foreignStoichCompIdx)] = true;
+                        }
+                    } else if (propType.compare("PercentCompletion", Qt::CaseInsensitive) == 0 ||
+                               propType.compare("Completion", Qt::CaseInsensitive) == 0) {
+                        if (auto v = parseWithFallback([](const std::string& s) { return parsePercentValue(s, false, false); })) p.completionPercent = *v;
+                    } else if (propType.compare("ExpectedMass", Qt::CaseInsensitive) == 0 ||
+                               propType.compare("TheoreticalMass", Qt::CaseInsensitive) == 0) {
+                        if (auto v = parseWithFallback([](const std::string& s) { return parseMassToGrams(s); })) p.expectedMassG = *v;
+                    } else if (propType.compare("ExpectedMoles", Qt::CaseInsensitive) == 0 ||
+                               propType.compare("TheoreticalMoles", Qt::CaseInsensitive) == 0) {
+                        if (auto v = parseWithFallback([](const std::string& s) { return parseMolesToMol(s); })) p.expectedMoles = *v;
+                    } else if (propType.compare("MeasuredMass", Qt::CaseInsensitive) == 0 ||
+                               propType.compare("ActualMass", Qt::CaseInsensitive) == 0) {
+                        if (auto v = parseWithFallback([](const std::string& s) { return parseMassToGrams(s); })) p.measuredMassG = *v;
+                    } else if (propType.compare("Purity", Qt::CaseInsensitive) == 0 ||
+                               propType.compare("PercentPurity", Qt::CaseInsensitive) == 0) {
+                        if (auto v = parseWithFallback([](const std::string& s) { return parsePercentValue(s, false, false); })) p.purityPercent = *v;
+                    } else if (propType.compare("ProductMass", Qt::CaseInsensitive) == 0) {
+                        if (auto v = parseWithFallback([](const std::string& s) { return parseMassToGrams(s); })) p.productMassG = *v;
+                    } else if (propType.compare("ProductMoles", Qt::CaseInsensitive) == 0) {
+                        if (auto v = parseWithFallback([](const std::string& s) { return parseMolesToMol(s); })) p.productMoles = *v;
+                    } else if (propType.compare("Yield", Qt::CaseInsensitive) == 0 ||
+                               propType.compare("PercentYield", Qt::CaseInsensitive) == 0) {
+                        if (auto v = parseWithFallback([](const std::string& s) { return parsePercentValue(s, true, true); })) p.yieldPercent = *v;
+                    }
+                }
+            }
+            continue;
         } else if (tag == "objecttag") {
+            const QString tagName = attrs.value("Name").toString();
             if (activeNodeRecord >= 0) {
                 // Import visible per-atom descriptors such as (R), (S) and atom numbers.
                 // Hidden object tags can still be present in the file. Apply the effective visibility flags
                 // before generating a caption to avoid duplicating user-placed labels.
-                const QString tagName = attrs.value("Name").toString();
                 const ShowFlags& sf = nodeRecords[size_t(activeNodeRecord)].show;
                 bool tagVisible = (attrs.value("Visible") != QLatin1String("no"));
                 if (tagName == QLatin1String("number")) tagVisible = tagVisible && sf.number.value_or(true);
@@ -4903,6 +4668,15 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
                     }
                 }
             } else {
+                if (!groupStack.empty() && tagName == QLatin1String("JChemDraftStoichiometryTableV1") && attrs.hasAttribute("Value")) {
+                    DecodedStoichTableEntry entry;
+                    if (decodeStoichiometryTablePayloadV1(attrs.value("Value").toString(), entry)) {
+                        groupStack.back().hasStoichTable = true;
+                        groupStack.back().stoichEntry = std::move(entry);
+                    }
+                } else if (tagName == QLatin1String("JChemDraftExtensionV1") && attrs.hasAttribute("Value")) {
+                    extensionPayloadsV1.push_back(attrs.value("Value").toString());
+                }
                 xml.skipCurrentElement();
             }
             continue;
@@ -4963,8 +4737,7 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
                 }
                 if (attrs.hasAttribute("Charge")) ma->charge = static_cast<int8_t>(attrs.value("Charge").toInt());
                 if (attrs.hasAttribute("color")) {
-                    auto col = lookupColor(attrs.value("color").toInt());
-                    if (col && attrs.value("color").toInt() > 3) ma->customColor = *col;
+                    if (auto col = lookupInkColor(attrs.value("color").toInt())) ma->customColor = *col;
                 }
                 if (attrs.hasAttribute("highlightColor")) {
                     // Read the highlight color drawn behind the atom.
@@ -5006,8 +4779,14 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
 
             QString ordStr = attrs.value("Order").toString();
             int ordVal = attrs.hasAttribute("Order") ? ordStr.toInt() : 1;
-            if (ordVal == 2) db.ord = BondOrder::Double;
-            else if (ordVal >= 3) db.ord = BondOrder::Triple;
+            if (ordStr.compare("dative", Qt::CaseInsensitive) == 0) {
+                db.ord = BondOrder::Single;
+                db.st = BondStereo::Dative;
+            } else if (ordVal == 2) db.ord = BondOrder::Double;
+            else if (ordVal == 3) db.ord = BondOrder::Triple;
+            else if (ordVal == 4) db.ord = BondOrder::Quadruple;
+            else if (ordVal == 5) db.ord = BondOrder::Quintuple;
+            else if (ordVal >= 6) db.ord = BondOrder::Sextuple;
 
             QString disp = attrs.value("Display").toString();
             if (ordStr == "1.5") {
@@ -5021,7 +4800,7 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
             else if (disp == "WedgedHashBegin") db.st = BondStereo::HashedWedge;
             else if (disp == "WedgedHashEnd") db.st = BondStereo::HashedWedgeRev;
             else if (disp == "Hash") db.st = BondStereo::HashedParallel;
-            else if (disp == "Wavy") db.st = BondStereo::Wavy;
+            else if (disp == "Wavy") db.st = (db.ord == BondOrder::Double) ? BondStereo::CrossedDouble : BondStereo::Wavy;
             else if (disp == "Dash") db.st = BondStereo::Dashed;
             else if (disp == "Bold") {
                 // Order="2" and Display="Bold" denote a thick main line and a thin companion line,
@@ -5029,8 +4808,13 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
                 db.st = (db.ord == BondOrder::Double) ? BondStereo::BoldAndThinDouble : BondStereo::Bold;
             }
 
-            if (attrs.value("DoubleBondPosition") == QLatin1String("Center")) db.align = DoubleBondAlign::Centered;
-            else if (attrs.value("DoubleBondPosition") == QLatin1String("Crossing") ||
+            const QString dblPos = attrs.hasAttribute("DoublePosition")
+                ? attrs.value("DoublePosition").toString()
+                : attrs.value("DoubleBondPosition").toString();
+            if (dblPos == QLatin1String("Center")) db.align = DoubleBondAlign::Centered;
+            else if (dblPos == QLatin1String("Left")) db.align = DoubleBondAlign::Left;
+            else if (dblPos == QLatin1String("Right")) db.align = DoubleBondAlign::Right;
+            else if (dblPos == QLatin1String("Crossing") ||
                      attrs.value("BondPosition") == QLatin1String("Crossing")) {
                 db.st = BondStereo::CrossedDouble;
             }
@@ -5044,8 +4828,8 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
                 std::swap(db.bNode, db.eNode);
             if (attrs.hasAttribute("XdcAlign")) db.align = static_cast<DoubleBondAlign>(attrs.value("XdcAlign").toInt());
             if (attrs.hasAttribute("LineWidth")) db.lw = attrs.value("LineWidth").toFloat();
-            if (attrs.hasAttribute("color") && attrs.value("color").toInt() > 3) {
-                db.col = lookupColor(attrs.value("color").toInt());
+            if (attrs.hasAttribute("color")) {
+                db.col = lookupInkColor(attrs.value("color").toInt());
             }
             if (attrs.hasAttribute("highlightColor")) {
                 if (auto hc = lookupColor(attrs.value("highlightColor").toInt())) db.hl = ColorRGBA{hc->r, hc->g, hc->b, 1.0f};
@@ -5066,6 +4850,7 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
             const QString tailStr = attrs.value("ArrowheadTail").toString();
             const QString headType = attrs.value("ArrowheadType").toString();
             if (attrs.hasAttribute("XdcBezier")) {
+                if (xmlArId != 0) nonLinearArrowXmlIds.insert(xmlArId);
                 QStringList pts = attrs.value("XdcBezier").toString().split(' ', Qt::SkipEmptyParts);
                 if (pts.size() >= 8) {
                     ar.p0 = {pts[0].toFloat(), pts[1].toFloat()};
@@ -5087,25 +4872,25 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
                 const bool hasCenter = cdxPoint(attrs, "Center3D", c);
                 const bool hasAxes = hasCenter && cdxPoint(attrs, "MajorAxisEnd3D", maj) && cdxPoint(attrs, "MinorAxisEnd3D", mnr);
                 const float shaftSpacing = attrs.value("ArrowShaftSpacing").toFloat();
-                QString legacyType;
-                if (auto it = supersededArrowType.find(xmlArId); it != supersededArrowType.end()) legacyType = it->second;
+                if (shaftSpacing > 0.0f && xmlArId != 0) parallelShaftArrowXmlIds.insert(xmlArId);
                 if (std::abs(angDeg) > 0.5f && hasCenter) {
                     // Use the arc geometry for curved reaction or electron-pushing arrows.
+                    if (xmlArId != 0) nonLinearArrowXmlIds.insert(xmlArId);
                     ar = cdxMakeArcArrow(s, e, c, maj, mnr, angDeg, hasAxes);
-                } else if (legacyType == QLatin1String("RetroSynthetic")
-                           || (shaftSpacing > 0.0f && headType == QLatin1String("Angle") && tailStr.isEmpty())) {
+                } else if (shaftSpacing > 0.0f && headType == QLatin1String("Angle") && tailStr.isEmpty()) {
                     ar = ReactionArrow::makeStraight(0, s, e, ArrowKind::Retrosynthetic);
-                } else if (legacyType == QLatin1String("Hollow")
-                           || (shaftSpacing > 0.0f && headType == QLatin1String("Hollow") && tailStr.isEmpty())) {
+                } else if (shaftSpacing > 0.0f && headType == QLatin1String("Hollow") && tailStr.isEmpty()) {
                     // A hollow head with shaft spacing and no tail head denotes a hollow block arrow.
                     // Handle this before testing for opposed equilibrium arrowheads.
                     ar = ReactionArrow::makeStraight(0, s, e, ArrowKind::HollowBlock);
-                } else if (legacyType == QLatin1String("Equilibrium")
-                           || (shaftSpacing > 0.0f && !headStr.isEmpty() && !tailStr.isEmpty())) {
+                } else if (shaftSpacing > 0.0f && !headStr.isEmpty() && !tailStr.isEmpty()) {
                     ar = ReactionArrow::makeStraight(0, s, e, ArrowKind::Equilibrium);
                 } else if (shaftSpacing > 0.0f) {
                     ar = ReactionArrow::makeStraight(0, s, e, headType == QLatin1String("Angle") ? ArrowKind::Retrosynthetic
                                                                                                  : ArrowKind::HollowBlock);
+                } else if (headStr == QLatin1String("Full") && tailStr == QLatin1String("Full")) {
+                    // Single-shaft arrow with Full arrowheads at BOTH ends is a resonance arrow ↔
+                    ar = ReactionArrow::makeStraight(0, s, e, ArrowKind::Resonance);
                 } else {
                     ar = ReactionArrow::makeStraight(0, s, e, ArrowKind::Straight);
                 }
@@ -5136,11 +4921,7 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
             }
             if (attrs.hasAttribute("XdcLW")) ar.customLineWidthPt = attrs.value("XdcLW").toFloat();
             if (attrs.hasAttribute("color")) {
-                if (ownFile) {
-                    if (attrs.value("color").toInt() > 3) ar.customColor = lookupColor(attrs.value("color").toInt());
-                } else {
-                    ar.customColor = lookupInkColor(attrs.value("color").toInt());
-                }
+                ar.customColor = lookupInkColor(attrs.value("color").toInt());
             }
             uint32_t narid = tmpGraph.addArrow(ar);
             if (xmlArId != 0) cdxmlArrowToArrow[xmlArId] = narid;
@@ -5202,7 +4983,9 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
                 if (attrs.hasAttribute("color")) {
                     if (auto col = lookupColor(attrs.value("color").toInt())) bx.borderColor = *col;
                 }
-                tmpGraph.addBox(bx);
+                uint32_t xmlBxId = attrs.value("id").toUInt();
+                uint32_t nbxid = tmpGraph.addBox(bx);
+                if (xmlBxId != 0) idMaps.boxToBox[xmlBxId] = nbxid;
             }
         } else if (tag == "graphic" && attrs.value("GraphicType") == QLatin1String("Bracket")) {
             Rect2D rr{};
@@ -5243,7 +5026,9 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
                         QStringList rgba = attrs.value("XdcRgba").toString().split(' ', Qt::SkipEmptyParts);
                         if (rgba.size() >= 4) br.color = {rgba[0].toFloat(), rgba[1].toFloat(), rgba[2].toFloat(), rgba[3].toFloat()};
                     }
-                    tmpGraph.addBracket(br);
+                    uint32_t xmlBrId = attrs.value("id").toUInt();
+                    uint32_t nbrid = tmpGraph.addBracket(br);
+                    if (xmlBrId != 0) idMaps.bracketToBracket[xmlBrId] = nbrid;
                 }
             }
         } else if (tag == "graphic" && !ownFile &&
@@ -5254,31 +5039,50 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
             Vec2 b1{}, b2{};
             if (cdxRect(attrs, "BoundingBox", rr, &b1, &b2)) {
                 const QString at = attrs.value("ArrowType").toString();
-                ReactionArrow ar;
-                if (attrs.value("GraphicType") == QLatin1String("Arc")) {
-                    const float angDeg = attrs.value("AngularSize").toFloat();
-                    const float a = angDeg * kPi / 180.0f;
-                    Vec2 d = b1 - b2;
-                    Vec2 tailPt = b2 + Vec2{d.x * std::cos(a) - d.y * std::sin(a), d.x * std::sin(a) + d.y * std::cos(a)};
-                    ar = cdxMakeArcArrow(tailPt, b1, b2, {}, {}, angDeg, false);
-                } else {
-                    ArrowKind k = ArrowKind::Straight;
-                    if (at == QLatin1String("Equilibrium")) k = ArrowKind::Equilibrium;
-                    else if (at == QLatin1String("RetroSynthetic")) k = ArrowKind::Retrosynthetic;
-                    else if (at == QLatin1String("Resonance")) k = ArrowKind::Resonance;
-                    ar = ReactionArrow::makeStraight(0, b2, b1, k);
-                }
-                if (at == QLatin1String("NoHead") || at.isEmpty()) { ar.startTip = ArrowTipStyle::None; ar.endTip = ArrowTipStyle::None; }
-                else if (at == QLatin1String("HalfHead")) ar.endTip = ArrowTipStyle::FishhookLeft;
-                else if (at == QLatin1String("Hollow")) ar.endTip = ArrowTipStyle::HollowOpen;
-                if (attrs.hasAttribute("HeadSize")) {
-                    float hs = attrs.value("HeadSize").toFloat() / 1000.0f;
-                    if (hs > 0.1f) ar.headScale = std::clamp(hs, 0.35f, 4.5f);
-                }
                 const QString lineType = attrs.value("LineType").toString();
-                if (lineType.contains(QLatin1String("Dashed"))) ar.pattern = StrokePattern::Dashed;
-                if (attrs.hasAttribute("color")) ar.customColor = lookupInkColor(attrs.value("color").toInt());
-                tmpGraph.addArrow(ar);
+                if (attrs.value("GraphicType") == QLatin1String("Line") &&
+                    (at == QLatin1String("NoHead") || at.isEmpty())) {
+                    // Plain headless line segment (e.g. table borders, dividers, graphic rules) -> straight PenCurve
+                    PenCurve cv;
+                    cv.smoothSpline = false;
+                    cv.anchors = {b2, b1};
+                    cv.startTip = ArrowTipStyle::None;
+                    cv.endTip = ArrowTipStyle::None;
+                    cv.lineWidthPt = attrs.hasAttribute("LineWidth") ? attrs.value("LineWidth").toFloat() : tmpStyle.lineWidthPt;
+                    if (lineType.contains(QLatin1String("Dashed"))) cv.pattern = StrokePattern::Dashed;
+                    if (attrs.hasAttribute("color")) {
+                        if (auto col = lookupInkColor(attrs.value("color").toInt())) cv.color = *col;
+                    }
+                    uint32_t xmlLineId = attrs.value("id").toUInt();
+                    uint32_t addedCv = tmpGraph.addCurve(cv);
+                    if (!groupStack.empty()) groupStack.back().directCurves.emplace_back(xmlLineId, addedCv);
+                } else {
+                    ReactionArrow ar;
+                    if (attrs.value("GraphicType") == QLatin1String("Arc")) {
+                        const float angDeg = attrs.value("AngularSize").toFloat();
+                        const float a = angDeg * kPi / 180.0f;
+                        Vec2 d = b1 - b2;
+                        Vec2 tailPt = b2 + Vec2{d.x * std::cos(a) - d.y * std::sin(a), d.x * std::sin(a) + d.y * std::cos(a)};
+                        ar = cdxMakeArcArrow(tailPt, b1, b2, {}, {}, angDeg, false);
+                    } else {
+                        ArrowKind k = ArrowKind::Straight;
+                        if (at == QLatin1String("Equilibrium")) k = ArrowKind::Equilibrium;
+                        else if (at == QLatin1String("RetroSynthetic")) k = ArrowKind::Retrosynthetic;
+                        else if (at == QLatin1String("Resonance")) k = ArrowKind::Resonance;
+                        ar = ReactionArrow::makeStraight(0, b2, b1, k);
+                    }
+                    if (at == QLatin1String("NoHead") || at.isEmpty()) { ar.startTip = ArrowTipStyle::None; ar.endTip = ArrowTipStyle::None; }
+                    else if (at == QLatin1String("HalfHead")) ar.endTip = ArrowTipStyle::FishhookLeft;
+                    else if (at == QLatin1String("Hollow")) ar.endTip = ArrowTipStyle::HollowOpen;
+                    if (attrs.hasAttribute("HeadSize")) {
+                        float hs = attrs.value("HeadSize").toFloat() / 1000.0f;
+                        if (hs > 0.1f) ar.headScale = std::clamp(hs, 0.35f, 4.5f);
+                    }
+                    if (attrs.hasAttribute("LineWidth")) ar.customLineWidthPt = attrs.value("LineWidth").toFloat();
+                    if (lineType.contains(QLatin1String("Dashed"))) ar.pattern = StrokePattern::Dashed;
+                    if (attrs.hasAttribute("color")) ar.customColor = lookupInkColor(attrs.value("color").toInt());
+                    tmpGraph.addArrow(ar);
+                }
             }
         } else if (tag == "curve" && !ownFile) {
             // CurvePoints may encode cubic Bézier segments as P0 C C P1 C C P2 ... (3n+1 points) or
@@ -5346,9 +5150,13 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
                     if (auto bg = lookupColor(attrs.value("bgcolor").toInt())) cv.fillColor = *bg;
                 }
                 if (cv.closed) { cv.startTip = ArrowTipStyle::None; cv.endTip = ArrowTipStyle::None; }
-                if (cv.anchors.size() >= 2) tmpGraph.addCurve(cv);
+                if (cv.anchors.size() >= 2) {
+                    uint32_t xmlCvId = attrs.value("id").toUInt();
+                    uint32_t ncvid = tmpGraph.addCurve(cv);
+                    if (xmlCvId != 0) idMaps.curveToCurve[xmlCvId] = ncvid;
+                }
             }
-        } else if (tag == "ColoredMolecularArea") {
+        } else if (tag == "ColoredMolecularArea" || tag == "coloredmoleculararea") {
             // Read the fill color and basis bonds for a CDXML molecular area.
             DeferredColoredArea ca;
             for (const QString& sId : attrs.value("BasisObjects").toString().split(' ', Qt::SkipEmptyParts)) ca.bondXmlIds.push_back(sId.toUInt());
@@ -5516,7 +5324,9 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
                 tp.showRfLabels = true;
                 tp.laneCaptions.clear();
                 tp.spots.clear();
+                uint32_t xmlTlcId = attrs.value("id").toUInt();
                 uint32_t tid = tmpGraph.addTlcPlate(tp);
+                if (xmlTlcId != 0) idMaps.tlcToTlc[xmlTlcId] = tid;
                 activeForeignTlc = tmpGraph.findTlcPlateMutable(tid);
                 activeForeignTlcLane = -1;
             }
@@ -5548,13 +5358,30 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
         return false; // Leave existing document 100% untouched on invalid/corrupt input!
     }
 
+    // Collect atom XML IDs with explicit custom labels from validated v==1 JChemDraftExtensionV1 payloads
+    // so isolated custom-labeled atoms stay atoms on round-trip without bypassing highlight-only or invalid tags!
+    std::unordered_set<uint32_t> extAtomXmlIds;
+    for (const QString& payload : extensionPayloadsV1) {
+        QJsonParseError perr;
+        QJsonDocument extDoc = QJsonDocument::fromJson(payload.toUtf8(), &perr);
+        if (perr.error != QJsonParseError::NoError || !extDoc.isObject()) continue;
+        QJsonObject root = extDoc.object();
+        if (root.value("v").toInt(0) != 1) continue;
+        QJsonObject ao = root.value("atoms").toObject();
+        for (auto it = ao.begin(); it != ao.end(); ++it) {
+            if (it.value().isObject() && it.value().toObject().contains("lbl")) {
+                extAtomXmlIds.insert(it.key().toUInt());
+            }
+        }
+    }
+
     // Read native node labels verbatim and interpret rich text runs for external CDXML labels.
     for (NodeRecord& rec : nodeRecords) {
         Atom* ma = tmpGraph.findAtomMutable(rec.atomId);
         if (!ma) continue;
         if (!rec.hasLabel) continue;
         const QString plain = cdxPlainText(rec.label.runs).trimmed();
-        if (ownFile) {
+        if (ownFile || extAtomXmlIds.count(rec.xmlId)) {
             if (!plain.isEmpty()) ma->customLabel = plain.toStdString();
             continue;
         }
@@ -5567,9 +5394,9 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
             chargeSuffix = QStringLiteral("<sup>") + (mag > 1 ? QString::number(mag) : QString()) +
                            (rec.charge > 0 ? QStringLiteral("+") : QString(QChar(0x2212))) + QStringLiteral("</sup>");
         }
-        if (isolated && labelOnly) {
-            // An isolated label-only node can carry reagent or condition text (e.g. BTI or CH3CN:H2O).
-            // Create a caption at its recorded text coordinates.
+        if (isolated && labelOnly && !(rec.hasChildFragment && rec.nodeType == QLatin1String("Nickname"))) {
+            // An isolated label-only node (e.g. NodeType="Fragment" reagent text such as K2CO3 or BTI)
+            // becomes a caption, whereas a fragment-backed Nickname preserves its chemical Atom identity!
             emitCaptionsFromText(rec.label, chargeSuffix, labelFontId, tmpStyle.fontSizePt);
             tmpGraph.removeAtom(rec.atomId);
             cdxmlNodeToAtom.erase(rec.xmlId);
@@ -5740,6 +5567,7 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
     }
 
     for (auto& dc : deferredCaptions) {
+        if (dc.removed) continue;
         if (dc.cap.ownerKind == CaptionOwnerKind::StereoAtom) {
             if (cdxmlNodeToAtom.count(dc.rawOwnerXmlId)) dc.cap.ownerId = cdxmlNodeToAtom[dc.rawOwnerXmlId];
             else { dc.cap.ownerKind = CaptionOwnerKind::None; dc.cap.ownerId = 0; }
@@ -5750,7 +5578,45 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
             if (cdxmlArrowToArrow.count(dc.rawOwnerXmlId)) dc.cap.ownerId = cdxmlArrowToArrow[dc.rawOwnerXmlId];
             else { dc.cap.ownerKind = CaptionOwnerKind::None; dc.cap.ownerId = 0; }
         }
-        tmpGraph.addCaption(dc.cap);
+        uint32_t ncid = tmpGraph.addCaption(dc.cap);
+        if (dc.xmlId != 0) idMaps.captionToCaption[dc.xmlId] = ncid;
+    }
+
+    // Reconcile SupersededBy arrow hints in ONE unified post-parse pass (100% element-order independent!),
+    // while NEVER letting a stale parallel-shaft legacy graphic revert an edited single-shaft modern <arrow>!
+    for (const auto& [targetXmlId, legacyType] : supersededArrowType) {
+        if (nonLinearArrowXmlIds.count(targetXmlId)) continue;
+        auto it = cdxmlArrowToArrow.find(targetXmlId);
+        if (it == cdxmlArrowToArrow.end()) continue;
+        const bool modernHasParallelShafts = parallelShaftArrowXmlIds.count(targetXmlId) > 0;
+        if (ReactionArrow* ar = tmpGraph.findArrowMutable(it->second)) {
+            if (legacyType == QLatin1String("RetroSynthetic") && modernHasParallelShafts) {
+                ar->kind = ArrowKind::Retrosynthetic;
+                ReactionArrow::syncTipsFromKind(*ar);
+            } else if (legacyType == QLatin1String("Hollow") && modernHasParallelShafts) {
+                ar->kind = ArrowKind::HollowBlock;
+                ReactionArrow::syncTipsFromKind(*ar);
+            } else if (legacyType == QLatin1String("Equilibrium") && modernHasParallelShafts) {
+                ar->kind = ArrowKind::Equilibrium;
+                ReactionArrow::syncTipsFromKind(*ar);
+            } else if (legacyType == QLatin1String("Resonance") && !modernHasParallelShafts &&
+                       ar->startTip != ArrowTipStyle::None && ar->endTip != ArrowTipStyle::None) {
+                ar->kind = ArrowKind::Resonance;
+                ReactionArrow::syncTipsFromKind(*ar);
+            }
+        }
+    }
+
+    // Apply per-object lossless JChemDraftExtensionV1 metadata across all pages/root and decoded Stoichiometry Tables
+    idMaps.nodeToAtom = cdxmlNodeToAtom;
+    idMaps.bondToBond = cdxmlBondToBond;
+    idMaps.arrowToArrow = cdxmlArrowToArrow;
+    for (const QString& payload : extensionPayloadsV1) {
+        applyCdxmlExtensionPayloadV1(payload, tmpGraph, idMaps);
+    }
+    for (auto& stoichEntry : decodedStoichTables) {
+        resolveDecodedStoichiometryTableRefs(stoichEntry, idMaps);
+        tmpGraph.addStoichiometryTable(stoichEntry.table);
     }
 
     // Upgrade any legacy `XdcCIP` attributes on atoms/bonds into first-class linked stereo captions!
@@ -5838,12 +5704,26 @@ public:
         if (flags & DirtyBrush) brush_ = st.brush();
         if (flags & DirtyTransform) xf_ = st.transform();
         if (flags & DirtyOpacity) opacity_ = st.opacity();
+        if (flags & (DirtyClipEnabled | DirtyClipPath | DirtyClipRegion)) {
+            clipEnabled_ = st.isClipEnabled();
+            clipRectWorld_ = QRectF();
+            activeClipId_.clear();
+            if (clipEnabled_ && st.clipOperation() != Qt::NoClip) {
+                QPainterPath cp = st.clipPath();
+                if (cp.isEmpty() && !st.clipRegion().isEmpty()) cp.addRegion(st.clipRegion());
+                if (!cp.isEmpty()) {
+                    // Clip rect in SVG viewBox coordinates
+                    clipRectWorld_ = cp.boundingRect();
+                }
+            }
+        }
     }
 
     void drawPixmap(const QRectF&, const QPixmap&, const QRectF&) override {}
 
     void drawLines(const QLineF* lines, int lineCount) override {
         if (pen_.style() == Qt::NoPen || lineCount <= 0) return;
+        const QString clipId = ensureActiveClipDef();
         for (int i = 0; i < lineCount; ++i) {
             QPointF a = xf_.map(lines[i].p1());
             QPointF b = xf_.map(lines[i].p2());
@@ -5853,6 +5733,7 @@ public:
             xml_.writeAttribute("x2", QString::number(b.x(), 'f', 3));
             xml_.writeAttribute("y2", QString::number(b.y(), 'f', 3));
             xml_.writeAttribute("fill", "none");
+            if (!clipId.isEmpty()) xml_.writeAttribute("clip-path", QString("url(#%1)").arg(clipId));
             writeStrokeAttrs();
             xml_.writeEndElement();
         }
@@ -5902,9 +5783,42 @@ private:
         }
     }
 
+    QString ensureActiveClipDef() {
+        if (!clipEnabled_ || clipRectWorld_.isEmpty()) return {};
+        if (!activeClipId_.isEmpty()) return activeClipId_;
+        activeClipId_ = QString("cp%1").arg(++clipCounter_);
+        xml_.writeStartElement("defs");
+        xml_.writeStartElement("clipPath");
+        xml_.writeAttribute("id", activeClipId_);
+        xml_.writeStartElement("rect");
+        xml_.writeAttribute("x", QString::number(clipRectWorld_.left(), 'f', 3));
+        xml_.writeAttribute("y", QString::number(clipRectWorld_.top(), 'f', 3));
+        xml_.writeAttribute("width", QString::number(clipRectWorld_.width(), 'f', 3));
+        xml_.writeAttribute("height", QString::number(clipRectWorld_.height(), 'f', 3));
+        xml_.writeEndElement(); // rect
+        xml_.writeEndElement(); // clipPath
+        xml_.writeEndElement(); // defs
+        return activeClipId_;
+    }
+
     void emitPath(const QPainterPath& rawPath, bool allowFill) {
         if (rawPath.isEmpty()) return;
         QPainterPath p = xf_.map(rawPath);
+        QString clipId;
+        if (clipEnabled_ && !clipRectWorld_.isEmpty()) {
+            const QRectF br = p.boundingRect();
+            if (!br.intersects(clipRectWorld_)) return;
+            clipId = ensureActiveClipDef();
+            // Geometrically clip filled paths (e.g. outlined cell glyphs) so SVG path coordinates never overflow cell bounds!
+            if (allowFill && pen_.style() == Qt::NoPen &&
+                (br.left() < clipRectWorld_.left() || br.right() > clipRectWorld_.right() ||
+                 br.top() < clipRectWorld_.top() || br.bottom() > clipRectWorld_.bottom())) {
+                QPainterPath clipShape;
+                clipShape.addRect(clipRectWorld_);
+                p = p.intersected(clipShape);
+                if (p.isEmpty()) return;
+            }
+        }
         QString d;
         d.reserve(p.elementCount() * 20);
         QPointF subStart{};
@@ -5963,6 +5877,7 @@ private:
 
         xml_.writeStartElement("path");
         xml_.writeAttribute("d", d);
+        if (!clipId.isEmpty()) xml_.writeAttribute("clip-path", QString("url(#%1)").arg(clipId));
         if (!gradId.isEmpty()) {
             xml_.writeAttribute("fill", QString("url(#%1)").arg(gradId));
             xml_.writeAttribute("fill-rule", p.fillRule() == Qt::OddEvenFill ? "evenodd" : "nonzero");
@@ -5990,6 +5905,10 @@ private:
     QTransform xf_;
     double opacity_ = 1.0;
     int gradCounter_ = 0;
+    bool clipEnabled_ = false;
+    QRectF clipRectWorld_{};
+    QString activeClipId_;
+    int clipCounter_ = 0;
 };
 
 class Svg11PaintDevice final : public QPaintDevice {
@@ -6101,7 +6020,8 @@ bool IoChemBridge::exportSvg(const ChemGraph& graph, const StyleSheet& style, co
                              const std::string& filePath, bool cropToContent, bool autoFormulaSubscript) {
     bool hasAnyContent = !graph.atoms().empty() || !graph.arrows().empty() || !graph.curves().empty() ||
                          !graph.boxes().empty() || !graph.brackets().empty() || !graph.captions().empty() ||
-                         !graph.orbitals().empty() || !graph.tlcPlates().empty() || !graph.symbols().empty();
+                         !graph.orbitals().empty() || !graph.tlcPlates().empty() ||
+                         !graph.stoichiometryTables().empty() || !graph.symbols().empty();
     Rect2D bounds = (cropToContent && hasAnyContent)
         ? graph.computeBounds()
         : pages.totalDocumentRect();

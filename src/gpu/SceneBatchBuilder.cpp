@@ -3,6 +3,7 @@
 
 #include "SceneBatchBuilder.hpp"
 #include "../core/ParallelExecutor.hpp"
+#include "../core/Stoichiometry.hpp"
 #include <QList>
 #include <QString>
 #include <algorithm>
@@ -454,6 +455,109 @@ void emitTlcPlateAnnotation(const TlcPlateAnnotation& tp, const SdfGlyphAtlas& a
             std::string rfTxt = "<i>R</i><sub>f</sub>=" + oss.str();
             emitPlainTextLine(rfTxt, {x + sp.radiusPt + 2.2f, y + 2.2f}, 6.6f, sp.color, atlas, maxInstances, out, defaultFontFamily);
         }
+    }
+}
+
+void emitTrackedItalicHeader(std::string_view word, Vec2 leftBaselinePt, float fontSizePt, float trackingPt,
+                             ColorRGBA color, const SdfGlyphAtlas& atlas, const std::string& fontFamily,
+                             size_t maxInstances, std::vector<SdfInstance>& out) {
+    float penX = leftBaselinePt.x;
+    for (char ch : word) {
+        if (out.size() >= maxInstances) break;
+        GlyphMetric gm = atlas.ensureGlyph(static_cast<char32_t>(static_cast<unsigned char>(ch)), fontFamily, false, true);
+        if (gm.valid && ch != ' ') {
+            Vec2 qMin{penX + gm.bearingX * fontSizePt, leftBaselinePt.y + gm.bearingY * fontSizePt};
+            Vec2 qMax{qMin.x + gm.quadW * fontSizePt, qMin.y + gm.quadH * fontSizePt};
+            out.push_back(SdfInstance::makeGlyph(qMin, qMax, gm.uvMin, gm.uvMax, color));
+        }
+        penX += gm.advanceX * fontSizePt + trackingPt;
+    }
+}
+
+void emitStoichiometryTableAnnotation(const StoichiometryTableAnnotation& st,
+                                      const SdfGlyphAtlas& atlas,
+                                      const std::string& defaultFontFamily,
+                                      size_t maxInstances,
+                                      std::vector<SdfInstance>& out) {
+    if (out.size() + 16 > maxInstances) return;
+    const std::string fontFam = st.fontFamily.empty() ? defaultFontFamily : st.fontFamily;
+    StoichiometryTableLayout lay = computeStoichiometryTableLayout(st, fontFam);
+
+    const Rect2D& r = lay.outerRect;
+    const float halfW = std::max(0.25f, st.borderWidthPt * 0.5f);
+    const ColorRGBA whiteBg{1.0f, 1.0f, 1.0f, 1.0f};
+    const ColorRGBA bCol = st.borderColor;
+    const ColorRGBA tCol = st.textColor;
+
+    // 1. Opaque white background & crisp 90-degree outer frame (exact publication ELN look)
+    out.push_back(SdfInstance::makeRoundedBox({r.minX, r.minY}, {r.maxX, r.maxY}, 0.0f, -1.0f, 0.0f, whiteBg));
+    out.push_back(SdfInstance::makeSegment({r.minX, r.minY}, {r.maxX, r.minY}, halfW, bCol));
+    out.push_back(SdfInstance::makeSegment({r.minX, r.maxY}, {r.maxX, r.maxY}, halfW, bCol));
+    out.push_back(SdfInstance::makeSegment({r.minX, r.minY}, {r.minX, r.maxY}, halfW, bCol));
+    out.push_back(SdfInstance::makeSegment({r.maxX, r.minY}, {r.maxX, r.maxY}, halfW, bCol));
+
+    // 2. Vertical column dividers only (no inner horizontal grid lines, matching reference layout)
+    for (size_t ci = 1; ci + 1 < lay.colX.size() && out.size() < maxInstances; ++ci) {
+        float x = lay.colX[ci];
+        float divHalfW = (ci == lay.productsSplitColIdx) ? (halfW * 1.12f) : halfW;
+        out.push_back(SdfInstance::makeSegment({x, r.minY}, {x, r.maxY}, divHalfW, bCol));
+    }
+
+    // 3. Italic letter-spaced "Reactants" & "Products" section headers above top edge
+    const float trackPt = lay.headerFontSizePt * 0.16f;
+    emitTrackedItalicHeader("Reactants", {lay.reactantsHeaderX, lay.headerBaselineY},
+                            lay.headerFontSizePt, trackPt, tCol, atlas, fontFam, maxInstances, out);
+    emitTrackedItalicHeader("Products", {lay.productsHeaderX, lay.headerBaselineY},
+                            lay.headerFontSizePt, trackPt, tCol, atlas, fontFam, maxInstances, out);
+
+    // 4. Cell values rendered directly via GPU R16 SDF glyph atlas (clipped cleanly to each cell rect!)
+    const size_t numCols = (lay.colX.size() >= 2) ? (lay.colX.size() - 1) : 0;
+    for (size_t idx = 0; idx < lay.cells.size() && out.size() < maxInstances; ++idx) {
+        const auto& cell = lay.cells[idx];
+        if (cell.markupText.empty() || numCols == 0) continue;
+        size_t row = idx / numCols;
+        if (row >= lay.rowBaselineY.size()) continue;
+        Vec2 basePt{cell.cellRect.minX + lay.cellPadXPt, lay.rowBaselineY[row]};
+        const size_t beforeCount = out.size();
+        emitPlainTextLine(cell.markupText, basePt, lay.fontSizePt, tCol, atlas, maxInstances, out,
+                          fontFam, false, false, TextScriptMode::Normal, false);
+        // Exact geometric + UV clip of any overflowing glyph quads against cell boundaries (e.g. shrunk tables)
+        const float clipMinX = cell.cellRect.minX + 0.4f;
+        const float clipMaxX = cell.cellRect.maxX - 0.4f;
+        const float clipMinY = std::max(r.minY + 0.3f, cell.cellRect.minY - 0.5f);
+        const float clipMaxY = std::min(r.maxY - 0.3f, cell.cellRect.maxY + 0.5f);
+        size_t writePos = beforeCount;
+        for (size_t gi = beforeCount; gi < out.size(); ++gi) {
+            SdfInstance inst = out[gi];
+            if (inst.p0x >= clipMaxX || inst.p1x <= clipMinX ||
+                inst.p0y >= clipMaxY || inst.p1y <= clipMinY) {
+                continue;
+            }
+            if (int(std::lround(inst.kind)) == int(SdfKind::SdfGlyph) && std::abs(inst.extra0) < 1e-4f) {
+                float origW = inst.p1x - inst.p0x;
+                float origH = inst.p1y - inst.p0y;
+                if (origW > 1e-4f && origH > 1e-4f) {
+                    float nx0 = std::max(inst.p0x, clipMinX);
+                    float nx1 = std::min(inst.p1x, clipMaxX);
+                    float ny0 = std::max(inst.p0y, clipMinY);
+                    float ny1 = std::min(inst.p1y, clipMaxY);
+                    if (nx1 <= nx0 || ny1 <= ny0) continue;
+                    float tx0 = (nx0 - inst.p0x) / origW;
+                    float tx1 = (nx1 - inst.p0x) / origW;
+                    float ty0 = (ny0 - inst.p0y) / origH;
+                    float ty1 = (ny1 - inst.p0y) / origH;
+                    float u0 = inst.aux0, v0 = inst.aux1, u1 = inst.aux2, v1 = inst.aux3;
+                    inst.p0x = nx0; inst.p1x = nx1;
+                    inst.p0y = ny0; inst.p1y = ny1;
+                    inst.aux0 = u0 + (u1 - u0) * tx0;
+                    inst.aux2 = u0 + (u1 - u0) * tx1;
+                    inst.aux1 = v0 + (v1 - v0) * ty0;
+                    inst.aux3 = v0 + (v1 - v0) * ty1;
+                }
+            }
+            out[writePos++] = inst;
+        }
+        out.resize(writePos);
     }
 }
 
@@ -1281,6 +1385,22 @@ BatchBuildStats SceneBatchBuilder::buildInstances(const ChemGraph& graph,
                 ColorRGBA spotHot = overlay.eraserHoverActive ? ColorRGBA::fromHex(0xEF4444, 0.85f) : ColorRGBA::fromHex(0x0284C7, 0.85f);
                 outInstances.push_back(SdfInstance::makeCircle({sx, sy}, sp.radiusPt + 1.8f, 0.65f, spotHot));
             }
+        }
+    }
+
+    for (uint32_t stid : vis.stoichiometryTableIds) {
+        if (const StoichiometryTableAnnotation* st = graph.findStoichiometryTable(stid)) {
+            if (overlay.sel.stoichiometryTables.count(stid) && outInstances.size() < maxInstances) {
+                outInstances.push_back(SdfInstance::makeRoundedBox(
+                    {st->rect.minX - 2.2f, st->rect.minY - 2.2f},
+                    {st->rect.maxX + 2.2f, st->rect.maxY + 2.2f}, 2.0f, 1.2f, 0.0f, selHaloCol));
+            } else if (overlay.hoverHit.kind == HitKind::StoichiometryTable && overlay.hoverHit.id == stid &&
+                       outInstances.size() < maxInstances) {
+                outInstances.push_back(SdfInstance::makeRoundedBox(
+                    {st->rect.minX - 1.6f, st->rect.minY - 1.6f},
+                    {st->rect.maxX + 1.6f, st->rect.maxY + 1.6f}, 1.5f, 0.85f, 0.0f, hoverHaloCol));
+            }
+            emitStoichiometryTableAnnotation(*st, atlas, style.fontFamily, maxInstances, outInstances);
         }
     }
 

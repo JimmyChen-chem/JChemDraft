@@ -2,7 +2,8 @@
 
 **Native Cross-Platform C++20 and Fully Instanced Vulkan SDF Editor for drawing 2D Chemical Structures, Stereochemical Conformations, and Reaction Mechanisms**
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24877397.svg)](https://doi.org/10.5281/zenodo.24877397)
+[![ChemRxiv Preprint](https://img.shields.io/badge/ChemRxiv-10.26434%2Fchemrxiv.15013510%2Fv1-2b6cb0.svg)](https://doi.org/10.26434/chemrxiv.15013510/v1)
+[![Zenodo](https://zenodo.org/badge/DOI/10.5281/zenodo.24890029.svg)](https://zenodo.org/records/24890029)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-blue.svg)](LICENSE)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20MacOS%20arm64%20%7C%20Windows%20x64-brightgreen.svg)](#building-from-source-and-running-tests)
@@ -34,13 +35,13 @@ Implemented in modern **C++20** with **Qt 6**, the software combines a multi-cor
 ## What's New in v0.9.0
 
 ### New Features
-- **GPU-Accelerated Interactive Reaction Stoichiometry Table (TLC Lab Palette):** Marquee-select any reaction scheme (or trigger from an existing selection) under the TLC laboratory-recording flyout to automatically generate an editable, publication-formatted (`Arial` 8.5 pt, `Reactants` | `Products`) stoichiometry table rendered natively through the Vulkan SDF instanced GPU pipeline.
+- **Interactive Reaction Stoichiometry Table Tool (TLC Lab Palette):** Marquee-select any reaction scheme (or trigger from an existing selection) under the TLC laboratory-recording flyout to automatically generate an editable, publication-formatted (`Arial` 8.5 pt, `Reactants` | `Products`) stoichiometry table rendered natively through the Vulkan SDF instanced GPU pipeline.
 - **Direction- & Thickness-Agnostic Reaction Perception:** Recognizes reaction arrows of arbitrary stroke width, style, and orientation (straight, curved, start-tip-only, `PenCurve`, retrosynthetic reversed-flow, and rotated Unicode arrow captions) while excluding resonance arrows and electron-pushing pushers; groups above/below arrow conditions uniformly on the `Reactants` side, sorts species along reaction flow, and merges adjacent opposite-charge ion pairs.
 - **Built-in Chemical Reagent Abbreviation Library & Disambiguation Dialog:** Resolves ~200 common organic reagents, bases, catalysts, and solvents with explicit multi-candidate disambiguation (displaying full chemical name, Hill formula, MW, and opt-in reference density) alongside manual formula entry.
 - **Global Reactive Stoichiometry Calculator & Progressive Unit Ladders:** Dynamically links `Equivalents`, `Sample Mass`, `%Weight` assay purity compensation, `Molarity`, `Density`, `Volume`, `Reactant Moles`, `Reactant Mass`, `Limiting?`, `%Completion`, `Measured Mass`, `Purity`, `Product Mass/Moles`, and `%Yield`, with automatic bounded unit scaling (`kg–g–mg`, `mol–mmol`, `L–mL–μL` with Greek `μ`) and one-click Word / Excel / ELN clipboard export.
 
 ### Improvements & Changes
-- **Strict CDXML DTD Bidirectional Interoperability:** Eliminated all non-standard custom XML tags and attributes in favor of strict CDXML DTD compliance with monotonic XML IDs, visible `<group>` fallback geometry for stoichiometry tables, hidden persistent `<objecttag>` payloads, native `<stoichiometrygrid>` import, and strict preservation of external editor edits without compromising GPU rendering speed.
+- **CDXML DTD Bidirectional Interoperability Overhaul:** Eliminated all non-standard custom XML tags and attributes in favor of strict CDXML DTD compliance with monotonic XML IDs, visible `<group>` fallback geometry for stoichiometry tables, hidden persistent `<objecttag>` payloads, native `<stoichiometrygrid>` import, and strict preservation of external editor edits without compromising GPU rendering speed.
 - **Complete Z=1–92 Periodic Table & Chemical Formula Parser Upgrades:** Added full lanthanide and heavy-element support (Z=1–92, e.g., `PrCl3`), exact isotopic mass parsing (`<sup>13</sup>CH4`, `¹³CH4`, `D`, `T`), monatomic metal cation charge handling (`Fe3+`, `Cu2+`, `Al3+`), hyphenated alkyl groups (`i-PrOH`, `t-BuOK`, `n-BuLi`), and accurate charged-ion implicit hydrogen counting (`Na+ Cl-` → `ClNa`).
 - **SVG 1.1 Cell Clipping & Explicit White Ink Round-Trip:** Added `<clipPath>` and geometric glyph clipping to the native SVG 1.1 exporter for resized stoichiometry tables, preserved explicit white ink (`color="2"`) across CDXML round-trips, and refined `Escape`/`Enter` canvas interaction and manual table sizing stability.
 
@@ -120,7 +121,7 @@ JChemDraft builds upon or acknowledges the following open-source software projec
 1. **OPSIN (Systematic IUPAC Name-to-Structure Parsing):** Lowe, D. M.; Corbett, P. T.; Murray-Rust, P.; Glen, R. C. Chemical Name to Structure: OPSIN, an Open Source Solution. *J. Chem. Inf. Model.* **2011**, *51* (3), 739–753. https://doi.org/10.1021/ci100384d (`MIT` License, https://github.com/dan2097/opsin)
 2. **GraalVM Community Edition (Zero-JVM Ahead-of-Time Native Compilation):** Wimmer, C.; Stancu, C.; Hofer, P.; Jovanovic, V.; Wögerer, P.; Kessler, P. B.; Pliss, O.; Würthinger, T. Initialize Once, Start Fast: Application Initialization at Build Time. *Proc. ACM Program. Lang.* **2019**, *3* (OOPSLA), 184. https://doi.org/10.1145/3360610 (OpenJDK GraalVM Community Edition, https://github.com/graalvm/graalvm-ce-builds, `GPL-2.0-only WITH Classpath-exception-2.0`)
 3. **Open Babel (Process-Isolated External Format and Conformer Utility):** O'Boyle, N. M.; Banck, M.; James, C. A.; Morley, C.; Vandermeersch, T.; Hutchison, G. R. Open Babel: An Open Chemical Toolbox. *J. Cheminf.* **2011**, *3*, 33. https://doi.org/10.1186/1758-2946-3-33 (standalone external `obabel` subprocess, `GPL-2.0-only`)
-4. **Signed Distance Field (SDF) Anti-Aliased Vector and Glyph Rendering:** Green, C. Improved Alpha-Tested Magnification for Vector Textures and Special Effects. In *ACM SIGGRAPH 2007 Courses*; ACM, 2007; pp 9–18. https://doi.org/10.1145/1281500.1281665
+4. **SDF Anti-Aliased Vector and Glyph Rendering:** Green, C. Improved Alpha-Tested Magnification for Vector Textures and Special Effects. In *ACM SIGGRAPH 2007 Courses*; ACM, 2007; pp 9–18. https://doi.org/10.1145/1281500.1281665
 5. **IUPAC 2D Chemical Structure and Stereochemical Graphical Standards:**
    - Brecher, J. Graphical Representation of Stereochemical Configuration (IUPAC Recommendations 2006). *Pure Appl. Chem.* **2006**, *78* (10), 1897–1970. https://doi.org/10.1351/pac200678101897
    - Brecher, J. Graphical Representation Standards for Chemical Structure Diagrams (IUPAC Recommendations 2008). *Pure Appl. Chem.* **2008**, *80* (2), 277–410. https://doi.org/10.1351/pac200880020277
@@ -132,13 +133,28 @@ JChemDraft builds upon or acknowledges the following open-source software projec
 
 - **License:** **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**. Full license text is provided in [`LICENSE`](LICENSE); verbatim third-party license texts reside in [`LICENSES/`](LICENSES/); component attributions and the process-isolated `obabel` and `jchemdraft-opsin` boundaries are documented in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md); binary-release corresponding-source procedures are described in [`SOURCE-AVAILABILITY.md`](SOURCE-AVAILABILITY.md).
 - **Contributing & Security:** See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md).
-- **Author:** **Jimmy Chen** (Project Page: [www.hajimmy.top/jchemdraft](https://www.hajimmy.top/jchemdraft)); archival DOI: [10.5281/zenodo.24877397](https://doi.org/10.5281/zenodo.24877397); machine-readable citation metadata is provided in [`CITATION.cff`](CITATION.cff).
+- **Author:** **Jimmy Chen** (Project Page: [www.hajimmy.top/jchemdraft](https://www.hajimmy.top/jchemdraft)); Preprint DOI: [10.26434/chemrxiv.15013510/v1](https://doi.org/10.26434/chemrxiv.15013510/v1); Zenodo software archive: [10.5281/zenodo.24890029](https://zenodo.org/records/24890029) (Concept DOI: [10.5281/zenodo.24877397](https://doi.org/10.5281/zenodo.24877397)); machine-readable citation metadata is provided in [`CITATION.cff`](CITATION.cff).
 
 ---
 
 ## Cite
 
-If JChemDraft is helpful in your research, teaching, or publications, please cite this software:
+If JChemDraft is helpful in your research, teaching, or publications, **please cite the ChemRxiv preprint first**; you may also cite the Zenodo software archive for a specific release version:
+
+**Preferred Citation (ChemRxiv Preprint):**
+
+```bibtex
+@article{chen2026jchemdraft_preprint,
+  author       = {Chen, Jingming},
+  title        = {{JChemDraft: A Native Cross-Platform 2D Chemical Structure Editor with Instanced Vulkan SDF Rendering}},
+  year         = {2026},
+  journal      = {ChemRxiv},
+  doi          = {10.26434/chemrxiv.15013510/v1},
+  url          = {https://doi.org/10.26434/chemrxiv.15013510/v1}
+}
+```
+
+**Software Archive Citation (Zenodo v0.9.0):**
 
 ```bibtex
 @software{chen2026jchemdraft,
@@ -147,7 +163,7 @@ If JChemDraft is helpful in your research, teaching, or publications, please cit
   year         = {2026},
   publisher    = {Zenodo},
   version      = {0.9.0},
-  doi          = {10.5281/zenodo.24877397},
-  url          = {https://doi.org/10.5281/zenodo.24877397}
+  doi          = {10.5281/zenodo.24890029},
+  url          = {https://zenodo.org/records/24890029}
 }
 ```

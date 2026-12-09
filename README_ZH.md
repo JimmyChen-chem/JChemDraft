@@ -2,7 +2,8 @@
 
 **原生跨平台 C++20 与全实例化 Vulkan SDF 二维化学结构、立体构象及化学反应机理绘图软件**
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24877397.svg)](https://doi.org/10.5281/zenodo.24877397)
+[![ChemRxiv Preprint](https://img.shields.io/badge/ChemRxiv-10.26434%2Fchemrxiv.15013510%2Fv1-2b6cb0.svg)](https://doi.org/10.26434/chemrxiv.15013510/v1)
+[![Zenodo](https://zenodo.org/badge/DOI/10.5281/zenodo.24890029.svg)](https://zenodo.org/records/24890029)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-blue.svg)](LICENSE)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20MacOS%20arm64%20%7C%20Windows%20x64-brightgreen.svg)](#从源码编译与运行测试)
@@ -34,13 +35,13 @@
 ## v0.9.0 新增特性与改进变动
 
 ### 新增功能
-- **GPU 加速交互式反应投料表工具（TLC 实验记录板块）**：在左侧 TLC 实验工具折叠面板新增框选反应生成投料表功能，支持直接框选或基于选区自动生成可编辑的出版级英文投料表（`Arial` 8.5 pt，`Reactants` | `Products` 分栏），并通过 Vulkan GPU SDF 实例化管线实时渲染。
+- **交互式反应投料表工具（TLC 实验记录板块）**：在左侧 TLC 实验工具折叠面板新增框选反应生成投料表功能，支持直接框选或基于选区自动生成可编辑的出版级英文投料表（`Arial` 8.5 pt，`Reactants` | `Products` 分栏），并通过 Vulkan GPU SDF 实例化管线实时渲染。
 - **全形态与全朝向反应感知引擎**：无关线条粗细与箭头样式，精准识别任意朝向的直箭头、弯曲反应箭头、仅起点箭头、`PenCurve` 箭头、逆合成箭头（自动反转物料流向）及旋转 Unicode 箭头文本，自动排除共振双箭头与推电子弯箭头/鱼钩箭头；箭头上下反应条件统一归入 `Reactants` 栏，沿反应流向排序，并自动合并相邻异号离子对。
 - **内置化学试剂缩写库与多义歧义确认弹窗**：收录约 200 种常用有机试剂、碱、催化剂与溶剂；对未知缩写或多义缩写显式弹窗展示映射全称、Hill 分子式、分子量与可选参考密度，支持手动输入分子式与自由切换候选试剂。
 - **全局实时联动投料计算与递进单位阶梯**：`Equivalents`、`Sample Mass`、`%Weight`（纯度质量分数补偿）、`Molarity`、`Density`、`Volume`、`Reactant Moles`、`Reactant Mass`、`Limiting?`、`%Completion`、`Measured Mass`、`Purity`、`Product Mass/Moles`、`%Yield` 全表实时联动；支持 `kg–g–mg`、`mol–mmol`、`L–mL–μL`（希腊字母 `μ`）边界递进单位换算，以及一键复制 Word 富文本表格 / Excel 制表符格式 / 实验记录模板（ELN）。
 
 ### 改进与变动
-- **严格 CDXML DTD 双向互操作重构**：彻底清除非标准自定义 XML 标签与属性，采用严格递增 XML ID、投料表标准可见 `<group>` 回退图形与隐藏持久化 `<objecttag>` 载荷，并兼容导入原生 `<stoichiometrygrid>`；外部化学软件修改后的结构、键型、箭头、曲线、TLC 斑点与文字样式在重开时严格优先保留，且完全不影响 Vulkan GPU 渲染加速性能。
+- **CDXML DTD 双向互操作重构**：彻底清除非标准自定义 XML 标签与属性，采用严格递增 XML ID、投料表标准可见 `<group>` 回退图形与隐藏持久化 `<objecttag>` 载荷，并兼容导入原生 `<stoichiometrygrid>`；外部化学软件修改后的结构、键型、箭头、曲线、TLC 斑点与文字样式在重开时严格优先保留，且完全不影响 Vulkan GPU 渲染加速性能。
 - **完整 Z=1–92 周期表与分子式解析增强**：补全 Z=1–92 全部元素及 IUPAC 标准原子量（完整覆盖 `PrCl3` 等镧系盐类），支持精确同位素质量解析（`<sup>13</sup>CH4`、`¹³CH4`、`D`、`T`）、单原子金属阳离子电荷语法（`Fe3+`、`Cu2+`、`Al3+`）、连字符烷基基团（`i-PrOH`、`t-BuOK`、`n-BuLi`）以及带电离子隐式氢精确计算（`Na+ Cl-` → `ClNa`）。
 - **SVG 1.1 单元格裁剪与显式白色墨水往返保真**：为原生 SVG 1.1 渲染引擎新增 `<clipPath>` 与字形几何裁剪以避免缩放表格文字溢出；修复显式白色（`color="2"`）在 CDXML 读写中的完整保留，并优化手动缩放尺寸稳定性与 `Esc`/`Enter` 交互体验。
 
@@ -83,7 +84,7 @@
 | **位图 PNG / JPG** | 否 | 支持（GUI 与 CLI，最高 1200 DPI） | 支持（4K 的透明底 PNG） | 否 | CLI `--export` 遇到不支持的扩展名（如 `.eps`）将报错并返回非零退出码。 |
 
 **其他细节说明**：
-- **精确质量（Exact Mass）**：对常见元素/同位素采用标准 IUPAC 单同位素质量，未收录的罕见同位素使用近似公式；
+- **精确质量**：对常见元素/同位素采用标准 IUPAC 单同位素质量，未收录的罕见同位素使用近似公式；
 - **CIP 构型感知**：配体比较树限制为 7 层以保证复杂环系交互响应；
 - **外部 `obabel` 的调用**：JChemDraft 的内核代码未引用 GPL-2.0-only 的 `obabel`。JChemDraft 原生支持 `.cdxml`/`.mol` 绘图、编辑与 SVG/PDF/PNG 导出，仅仅只有 SMILES/InChI 与 2D/3D 构象布局以及词典命中后的 2D 排布需要调用外部的 `obabel`。
 
@@ -120,7 +121,7 @@ JChemDraft 的开发参考或集成了以下开源软件、图形学算法与国
 1. **OPSIN（系统化学命名解析）**：Lowe, D. M.; Corbett, P. T.; Murray-Rust, P.; Glen, R. C. Chemical Name to Structure: OPSIN, an Open Source Solution. *J. Chem. Inf. Model.* **2011**, *51* (3), 739–753. https://doi.org/10.1021/ci100384d （`MIT` 协议，https://github.com/dan2097/opsin）
 2. **GraalVM Community Edition（免 JVM 原生二进制静态编译）**：Wimmer, C.; Stancu, C.; Hofer, P.; Jovanovic, V.; Wögerer, P.; Kessler, P. B.; Pliss, O.; Würthinger, T. Initialize Once, Start Fast: Application Initialization at Build Time. *Proc. ACM Program. Lang.* **2019**, *3* (OOPSLA), 184. https://doi.org/10.1145/3360610 （OpenJDK GraalVM Community Edition，https://github.com/graalvm/graalvm-ce-builds，`GPL-2.0-only WITH Classpath-exception-2.0`）
 3. **Open Babel（进程隔离外部化学格式与构象工具）**：O'Boyle, N. M.; Banck, M.; James, C. A.; Morley, C.; Vandermeersch, T.; Hutchison, G. R. Open Babel: An Open Chemical Toolbox. *J. Cheminf.* **2011**, *3*, 33. https://doi.org/10.1186/1758-2946-3-33 （独立外部 `obabel` 子进程，`GPL-2.0-only`）
-4. **有符号距离场（SDF）抗锯齿矢量字形渲染**：Green, C. Improved Alpha-Tested Magnification for Vector Textures and Special Effects. In *ACM SIGGRAPH 2007 Courses*; ACM, 2007; pp 9–18. https://doi.org/10.1145/1281500.1281665
+4. **SDF 抗锯齿矢量字形渲染**：Green, C. Improved Alpha-Tested Magnification for Vector Textures and Special Effects. In *ACM SIGGRAPH 2007 Courses*; ACM, 2007; pp 9–18. https://doi.org/10.1145/1281500.1281665
 5. **IUPAC 二维化学结构与立体化学图形表示规范**：
    - Brecher, J. Graphical Representation of Stereochemical Configuration (IUPAC Recommendations 2006). *Pure Appl. Chem.* **2006**, *78* (10), 1897–1970. https://doi.org/10.1351/pac200678101897
    - Brecher, J. Graphical Representation Standards for Chemical Structure Diagrams (IUPAC Recommendations 2008). *Pure Appl. Chem.* **2008**, *80* (2), 277–410. https://doi.org/10.1351/pac200880020277
@@ -132,13 +133,28 @@ JChemDraft 的开发参考或集成了以下开源软件、图形学算法与国
 
 - **开源协议**：**GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**，完整正文见 [`LICENSE`](LICENSE)，第三方完整许可正文见 [`LICENSES/`](LICENSES/)，组件与独立 `obabel` 及 `jchemdraft-opsin` 边界说明见 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)，二进制发版对应源码政策见 [`SOURCE-AVAILABILITY.md`](SOURCE-AVAILABILITY.md)。
 - **贡献与安全报告**：见 [`CONTRIBUTING.md`](CONTRIBUTING.md) 与 [`SECURITY.md`](SECURITY.md)。
-- **作者**：**Jimmy Chen**（项目介绍页：[www.hajimmy.top/jchemdraft](https://www.hajimmy.top/jchemdraft)），永久软件归档 DOI：[10.5281/zenodo.24877397](https://doi.org/10.5281/zenodo.24877397)，引用元数据见 [`CITATION.cff`](CITATION.cff)。
+- **作者**：**Jimmy Chen**（项目介绍页：[www.hajimmy.top/jchemdraft](https://www.hajimmy.top/jchemdraft)），预印本 DOI：[10.26434/chemrxiv.15013510/v1](https://doi.org/10.26434/chemrxiv.15013510/v1)，Zenodo 软件归档：[10.5281/zenodo.24890029](https://zenodo.org/records/24890029)（永久总 DOI：[10.5281/zenodo.24877397](https://doi.org/10.5281/zenodo.24877397)），引用元数据见 [`CITATION.cff`](CITATION.cff)。
 
 ---
 
 ## Cite
 
-如果 JChemDraft 对您的科研作图、课程教学或论文发表有所助益，欢迎引用本软件：
+如果 JChemDraft 对您的科研作图、课程教学或论文发表有所助益，**请优先引用 ChemRxiv 预印本论文**；如需引用特定软件发行版，亦可附注 Zenodo 软件归档记录：
+
+**推荐优先引用（ChemRxiv Preprint）：**
+
+```bibtex
+@article{chen2026jchemdraft_preprint,
+  author       = {Chen, Jingming},
+  title        = {{JChemDraft: A Native Cross-Platform 2D Chemical Structure Editor with Instanced Vulkan SDF Rendering}},
+  year         = {2026},
+  journal      = {ChemRxiv},
+  doi          = {10.26434/chemrxiv.15013510/v1},
+  url          = {https://doi.org/10.26434/chemrxiv.15013510/v1}
+}
+```
+
+**软件归档引用（Zenodo v0.9.0）：**
 
 ```bibtex
 @software{chen2026jchemdraft,
@@ -147,7 +163,7 @@ JChemDraft 的开发参考或集成了以下开源软件、图形学算法与国
   year         = {2026},
   publisher    = {Zenodo},
   version      = {0.9.0},
-  doi          = {10.5281/zenodo.24877397},
-  url          = {https://doi.org/10.5281/zenodo.24877397}
+  doi          = {10.5281/zenodo.24890029},
+  url          = {https://zenodo.org/records/24890029}
 }
 ```

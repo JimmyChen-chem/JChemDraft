@@ -19,7 +19,7 @@
 }
 \usepackage{xurl}
 \usepackage[colorlinks=true,linkcolor=accent,urlcolor=accent,bookmarksnumbered=true,
-            pdftitle={JChemDraft 0.8.0 用户手册},
+            pdftitle={JChemDraft 0.9.0 用户手册},
             pdfauthor={Jimmy Chen},
             pdfcreator={Jimmy Chen}]{hyperref}
 
@@ -57,7 +57,7 @@
 \vspace*{1.2cm}
 \includegraphics[width=3.4cm]{figures/jchemdraft_icon.png}\par\vspace{0.8cm}
 {\Huge\bfseries\color{accent} JChemDraft 用户手册\par}\vspace{0.4cm}
-{\large Version: 0.8.0\par}\vspace{0.4cm}
+{\large Version: 0.9.0\par}\vspace{0.4cm}
 {\large By Jimmy Chen\par}\vspace{0.4cm}
 {\large 适用于 Windows x86\_64、MacOS Apple Silicon、Linux x86\_64\par}\vspace{1.0cm}
 \includegraphics[width=\linewidth]{figures/main_window.png}\par\vspace{0.2cm}
@@ -76,7 +76,7 @@ JChemDraft 是一款开源免费（GNU GPL-3.0-or-later）、面向化学从业�
 \item \textbf{快捷键}：鼠标悬停在原子或键上直接按键，即可改元素、加官能团、换键型、并环，不必切换工具。
 \item \textbf{绘制反应条件与反应机理}：反应箭头、弯箭头推电子、单电子鱼钩、逆合成箭头、过渡态方括号、反应条件文字。
 \item \textbf{立体化学标识}：楔形键、\texttt{(R)/\allowbreak{}(S)} 与 \texttt{(E)/\allowbreak{}(Z)} 自动判定、椅式构象、纽曼投影、三维纸面透视旋转。
-\item \textbf{化学式计算}：分子式与精确质量、元素分析、化学计量表、方程式配平、\textsuperscript{1}H NMR 预览、TLC 板、质谱碎片。
+\item \textbf{化学式计算与实验记录}：分子式与精确质量（完整覆盖 Z=1–92 周期表与重同位素）、元素分析、GPU 加速交互式反应投料表（含试剂缩写库、质量分数/密度体积联动与 ELN 导出）、方程式配平、\textsuperscript{1}H NMR 预览、TLC 板、质谱碎片。
 \item \textbf{多文档}：可同时打开任意多个文档，每个文档一个独立窗口，各自拥有独立的撤销历史。窗口可以任意拖窄（最小约 560 × 420），工具栏随宽度自动换行，右侧快捷面板可折叠，适合 macOS 分屏浏览、Windows 贴靠半屏和多窗口并排工作。
 \item \textbf{中英双语支持}：在“设置 / 语言”中选择跟随系统、中文或 English；默认跟随系统语言，系统既非中文也非英文时则显示英文。
 \item \textbf{通用格式}：读写 \texttt{.cdxml}（兼容 ChemDraw 绘制的上下标、粗体、弯箭头、方框、缩写基团、粗体环双键、空心逆合成箭头、荧光高亮、环底色与钢笔阴影等均可原样载入）、\texttt{.mol}、\texttt{.sdf}、SMILES；导出 SVG、多页 PDF、PNG、JPG。
@@ -88,23 +88,30 @@ JChemDraft 是一款开源免费（GNU GPL-3.0-or-later）、面向化学从业�
 \rowcolor{headbg}\textbf{平台} & \textbf{安装包} & \textbf{最低要求} \\
 \midrule
 \endhead
-Windows & \texttt{JChemDraft-0.8.0-Windows-x86\_64-Setup.exe} & 64 位 Windows 10 / 11 \\
-macOS & \texttt{JChemDraft-0.8.0-macOS-arm64.dmg} & Apple Silicon（M1 及以后），macOS 14 或更高版本 \\
-Linux & \texttt{JChemDraft-0.8.0-Linux-x86\_64.tar.gz} & x86\_64，X11 或 Wayland，glibc 版本见包内说明 \\
+Windows & \texttt{JChemDraft-0.9.0-Windows-x86\_64-Setup.exe} & 64 位 Windows 10 / 11 \\
+macOS & \texttt{JChemDraft-0.9.0-macOS-arm64.dmg} & Apple Silicon（M1 及以后），macOS 14 或更高版本 \\
+Linux & \texttt{JChemDraft-0.9.0-Linux-x86\_64.tar.gz} & x86\_64，X11 或 Wayland，glibc 版本见包内说明 \\
 \bottomrule
 \end{longtable}
 }
 Linux 的最低 glibc 版本见 README.txt。注意：后续不一定支持 Windows 版本更新，仅维护 Linux 和 macOS 版本。
+
+\subsection{v0.9.0 新增特性与改进变动}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{GPU 加速交互式反应投料表工具（TLC 实验记录板块）}：在左侧 TLC 实验工具折叠面板新增框选反应生成投料表功能，支持识别任意线宽与朝向的反应箭头（自动排除共振双箭头与推电子弯箭头），内置约 200 种有机试剂缩写库与多义歧义确认弹窗，支持质量分数（\texttt{\%Weight}）、密度（\texttt{Density}）、浓度（\texttt{Molarity}）与体积（\texttt{Volume}）全局实时联动计算、递进单位自动换算（\texttt{kg–g–mg}、\texttt{mol–mmol}、\texttt{L–mL–μL}），以英文 \texttt{Arial} 8.5 pt 出版级排版通过 Vulkan SDF 硬件加速渲染，并可一键复制至 Word / Excel / ELN 模板。
+\item \textbf{严格 CDXML DTD 双向互操作重构}：彻底移除非标准自定义 XML 标签与属性，采用严格递增 XML ID、投料表标准可见 \texttt{\textless{}group\textgreater{}} 回退图形与隐藏持久化 \texttt{\textless{}objecttag\textgreater{}} 载荷，支持导入外部原生 \texttt{\textless{}stoichiometrygrid\textgreater{}}；外部编辑器对键型、箭头、曲线、TLC 斑点、环填充及文字的修改在重开时严格优先保留，同时丝毫不影响 GPU 渲染加速性能。
+\item \textbf{完整 Z=1–92 周期表、分子式解析与矢量导出增强}：补全 Z=1–92 全部元素及标准原子量（支持 \texttt{PrCl\textsubscript{3}} 等镧系盐类）、精确同位素质量（\texttt{\textsuperscript{13}CH\textsubscript{4}}、\texttt{D}、\texttt{T}）、金属阳离子电荷（\texttt{Fe\textsuperscript{3+}}）及带电离子隐式氢精确计算；SVG 1.1 导出新增单元格 \texttt{\textless{}clipPath\textgreater{}} 与字形几何裁剪，CDXML 往返完整保留显式白色（\texttt{color="2"}）。
+\end{itemize}
 \section{安装与启动}
 \subsection{Windows}
 \begin{enumerate}\setlength{\itemsep}{0.2ex}
-\item 双击 \texttt{JChemDraft-0.8.0-Windows-x86\_64-Setup.exe}，按向导完成安装。不需要管理员权限，默认装在当前用户目录下。
+\item 双击 \texttt{JChemDraft-0.9.0-Windows-x86\_64-Setup.exe}，按向导完成安装。不需要管理员权限，默认装在当前用户目录下。
 \item 安装程序会创建开始菜单项和桌面快捷方式，并把 \texttt{.cdxml} 文件关联到 JChemDraft。
 \item 卸载：在“设置 $\rightarrow$ 应用”中找到 JChemDraft 卸载，或运行安装目录下的 \texttt{Uninstall.exe}。
 \end{enumerate}
 \subsection{macOS}
 \begin{enumerate}\setlength{\itemsep}{0.2ex}
-\item 双击 \texttt{JChemDraft-0.8.0-macOS-arm64.dmg}，把 JChemDraft 拖到旁边的“Applications”文件夹。如果之前装过旧版本，请先退出 JChemDraft，在提示时选择“替换”。
+\item 双击 \texttt{JChemDraft-0.9.0-macOS-arm64.dmg}，把 JChemDraft 拖到旁边的“Applications”文件夹。如果之前装过旧版本，请先退出 JChemDraft，在提示时选择“替换”。
 \item 第一次打开时，由于程序使用的是 ad-hoc 签名而不是 Apple 开发者签名，系统会提示“无法验证开发者”。处理方法为：
 \begin{itemize}\setlength{\itemsep}{0.1ex}
 \item macOS 15 及以后：先双击一次 JChemDraft（会被拦截），然后打开“系统设置 $\rightarrow$ 隐私与安全性”，在页面下方点 \textbf{“仍要打开”}，输入密码确认。
@@ -116,7 +123,7 @@ Linux 的最低 glibc 版本见 README.txt。注意：后续不一定支持 Wind
 \end{enumerate}
 \subsection{Linux}
 \begin{enumerate}\setlength{\itemsep}{0.2ex}
-\item 解压：\texttt{tar -xzf JChemDraft-0.8.0-Linux-x86\_64.tar.gz}
+\item 解压：\texttt{tar -xzf JChemDraft-0.9.0-Linux-x86\_64.tar.gz}
 \item \textbf{免安装运行}：进入 \texttt{JChemDraft} 文件夹，双击 \texttt{jchemdraft}（或 \texttt{JChemDraft.desktop}），或在终端运行 \texttt{./\allowbreak{}jchemdraft}。
 \item \textbf{安装到用户目录与系统菜单}（可选）：在解压后的 \texttt{JChemDraft} 文件夹中运行 \texttt{./\allowbreak{}install.sh}，会在应用菜单中添加带有小鸡图标的 JChemDraft，并自动关联 \texttt{.cdxml}、\texttt{.mol}、\texttt{.sdf} 文件。
 \item 卸载：运行 \texttt{./\allowbreak{}uninstall.sh}（见下文，同样支持自定义位置）。
@@ -125,7 +132,7 @@ p.s. 安装位置可以自己指定，按需抉择即可：
 
 \begin{Verbatim}
 # 解压到任意位置（把 ~/Apps 换成您想放的文件夹；文件夹不存在时先执行 mkdir -p ~/Apps）
-tar -xzf JChemDraft-0.8.0-Linux-x86_64.tar.gz -C ~/Apps
+tar -xzf JChemDraft-0.9.0-Linux-x86_64.tar.gz -C ~/Apps
 
 cd JChemDraft                      # 进入解压得到的 JChemDraft 文件夹
 
@@ -202,7 +209,7 @@ A 与光标 & 文本 & 点击原子改标签，点击空白处插入文本框 \\
 箭头 & 箭头（面板四） & 反应箭头、圆弧箭头、推电子、原子映射 \\
 方框 & 线条、圆弧与边框（面板五） & 纯绘图直线、固定角度圆弧、椭圆和矩形边框 \\
 括号组 & 成对括号面板 & 过渡态 \texttt{[ ]\ddag{}}、聚合物 \texttt{[ ]n}、标准方括号 \texttt{[ ]}、对称花括号 \texttt{\{ \}}、圆括号 \texttt{( )} \\
-TLC 板 & 薄层色谱与实验组件 & 绘制 TLC 板（自动算 Rf）、质谱裂解切割、逆合成断键 \\
+TLC 板 & 薄层色谱与实验记录组件 & 绘制 TLC 板（自动算 Rf）、质谱裂解切割、逆合成断键、框选反应自动生成 GPU 加速投料表 \\
 \bottomrule
 \end{longtable}
 }
@@ -490,7 +497,7 @@ TLC 板 & 薄层色谱与实验组件 & 绘制 TLC 板（自动算 Rf）、质�
 \midrule
 \endhead
 分子式与精确质量 & 右侧面板 / 状态栏 & 实时显示分子式、精确质量、[M+H]\textsuperscript{+}、[M+Na]\textsuperscript{+}、分子量和元素分析，“复制数据”一键复制 \\
-化学计量表 & 结构与高阶化学菜单 & 自动识别底物和产物，计算当量、mmol 和理论产量，可插入画布或复制到 Excel \\
+反应投料表 & 左侧 TLC 实验面板 / 右键选区 / 结构与高阶化学菜单 & 框选或基于选区自动识别箭头、底物、反应条件与产物，内置试剂缩写库并实时联动计算当量、质量、摩尔、纯度与体积，支持 GPU 加速画布渲染与 Word / Excel / ELN 导出 \\
 方程式配平 & 结构与高阶化学菜单 & 对画布上的反应式自动求配平系数 \\
 元素周期表 & 结构与高阶化学菜单 & 选择任意元素和同位素（\textsuperscript{13}C、\textsuperscript{15}N、D、T 等），重同位素保持准确质量 \\
 多肽构建器 & 结构与高阶化学菜单 & 输入氨基酸序列，生成 L / D 构型多肽 \\
@@ -503,6 +510,17 @@ TLC 板 & 左侧 TLC 工具 & 绘制溶剂前沿、点样线、多泳道斑点�
 \bottomrule
 \end{longtable}
 }
+\subsection{交互式反应投料表（Reaction Stoichiometry Table）}
+在左侧 \textbf{TLC 实验记录折叠面板}中展开并选择\textbf{反应投料表工具}，可直接拖拽框选画布上的完整反应式，或先框选反应（乃至仅选中某条反应箭头）后右键选择“从选中反应自动生成投料表”，即可自动生成可编辑的出版级英文投料表：
+
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{全形态与全朝向箭头识别}：无关箭头线宽、粗细或角度，自动识别直线箭头、弯曲反应箭头、仅起点箭头、\texttt{PenCurve} 曲线箭头、逆合成箭头（自动反转物料流向）及旋转后的 Unicode 箭头文本，同时自动排除共振双箭头（\texttt{↔} 及双头直箭头）与推电子弯箭头/鱼钩箭头。识别后自动按反应流向对物种排序，左侧输出 \texttt{Reactants}，右侧输出 \texttt{Products}，箭头上下的反应条件统一归入 \texttt{Reactants} 栏，并将相邻异号离子对（如 \texttt{Na\textsuperscript{+}} 与 \texttt{Cl\textsuperscript{-}}）自动合并为单一盐类（\texttt{ClNa}）。
+\item \textbf{内置化学试剂缩写库与多义歧义确认}：优先从绘制结构或完整分子式直接计算分子量（MW，完整支持 Z=1–92 周期表、\texttt{PrCl\textsubscript{3}} 等镧系盐、\texttt{\textsuperscript{13}CH\textsubscript{4}}/\texttt{D}/\texttt{T} 精确同位素质量、\texttt{Fe\textsuperscript{3+}} 金属阳离子及 \texttt{i-PrOH}/\texttt{t-BuOK} 烷基简写）。若反应条件或底物仅给出试剂缩写（如 \texttt{DIPEA}、\texttt{HATU}、\texttt{TEA}、\texttt{TFA}、\texttt{10\% Pd/C (5 mol\%)}），自动检索本地约 200 种试剂库；遇到未知缩写、多义缩写或附带参考密度时弹窗明确展示映射全称、Hill 分子式、MW 与可选参考密度勾选框，用户可随时切换候选或手动输入分子式。
+\item \textbf{全局实时联动计量计算}：表格生成后可自由指定限量反应物（\texttt{Limiting?}）并修改任意一栏的当量（\texttt{Equivalents}）、称样量（\texttt{Sample Mass}）或纯摩尔数（\texttt{Reactant Moles}），全表投料量、理论产物（\texttt{Expected Mass / Expected Moles}）与产率（\texttt{\%Yield}）即时联动更新。填入质量分数（\texttt{\%Weight}）会自动按纯度比例补偿所需称样量；填入密度（\texttt{Density}）或溶液浓度（\texttt{Molarity}）可自动双向推算所需液体体积（\texttt{Volume}）；产物支持单独记录转化率（\texttt{\%Completion}）、粗品实测质量（\texttt{Measured Mass}）与纯度（\texttt{Purity}）。
+\item \textbf{递进单位自动换算}：默认单位为质量 \texttt{g}、摩尔 \texttt{mol}、密度 \texttt{g/mL}、体积 \texttt{mL}、浓度 \texttt{M}，输入或计算结果按实验室常用阶梯自动缩进显示：质量 \texttt{kg–g–mg}（如 \texttt{0.0001 g} 显示为 \texttt{0.10 mg}，\texttt{10000 g} 显示为 \texttt{10.00 kg}）、摩尔 \texttt{mol–mmol}（如 \texttt{0.0089 mol} 显示为 \texttt{8.90 mmol}，极小值亦保持 \texttt{mmol} 单位）、体积 \texttt{L–mL–μL}（使用希腊字母 \texttt{μ}）。
+\item \textbf{Vulkan GPU 加速排版、编辑与 ELN 导出}：画布上的投料表采用英文表头与 \texttt{Arial} 8.5 pt 出版级排版（细实线外框、纵向分栏线与顶栏斜体 \texttt{Reactants} / \texttt{Products} 标题），直接经由 Vulkan SDF 硬件管线实例化渲染并支持 SVG 1.1 单元格裁剪；可自由拖动与边角缩放，双击表格（或单选表格按 \texttt{Enter}）随时复编辑，右键可一键复制为 Word 富文本表格、Excel 制表符格式或 ELN 实验记录模板。
+\end{itemize}
+
 \subsection{双向 IUPAC 命名}
 JChemDraft 集成经开源 GraalVM Community Edition 预编译为免 Java 原生辅助进程（\texttt{jchemdraft-opsin}，Linux 与 macOS 发行包随包内置，Windows 端支持自动识别同目录 \texttt{tools/\allowbreak{}opsin/\allowbreak{}jchemdraft-opsin.exe}）的剑桥 OPSIN 2.9.0（MIT 协议）名称解析引擎，并辅以内置 C++20 双向命名引擎与近 8,000 条离线词库自动兜底，开箱即用：
 
@@ -564,7 +582,7 @@ ChemDraw 保存的 \texttt{.cdxml} 可以直接打开，以下内容会按 ChemD
 \item \textbf{图形}：直角 / 圆角 / 带阴影方框、椭圆、成对方括号、自由曲线（闭合曲线自动连回起点）。
 \item \textbf{立体标注与原子编号}：\texttt{(R)} / \texttt{(S)} 等构型标签与原子编号按 ChemDraw 的“显示 / 隐藏”设置载入，ChemDraw 中隐藏的编号不会被显式输出；用户自己添加的编号文本框保持原位。
 
-另存为 \texttt{.cdxml} 时，JChemDraft 同时写入 ChemDraw 能识别的高亮、环底色、粗细双键、箭头类型和钢笔填充。但 JChemDraft 的文件于 ChemDraw 中打开时，可能排版会错乱。
+另存为 \texttt{.cdxml} 时，0.9.0 起采用\textbf{严格 CDXML DTD 双向互操作规范}（彻底移除自定义非标准标签与属性，采用严格递增 XML ID，完整保留显式白色 \texttt{color="2"} 与全部标准几何/样式属性）；画布上的反应投料表会同时写出外部编辑器可见的标准 \texttt{\textless{}group\textgreater{}} 矢量框线与单元格文本，并在隐藏持久化 \texttt{\textless{}objecttag\textgreater{}} 中保存完整计量模型，导入时亦兼容外部原生 \texttt{\textless{}stoichiometrygrid\textgreater{}}。在其他 CDXML 编辑器中修改键级、箭头样式、曲线控制点、色块填充、TLC 斑点、标题文字或平移投料表分组后，重新在 JChemDraft 打开时会严格优先保留外部修改且不产生重复图形。
 \end{itemize}
 \subsection{Copy As}
 \texttt{Ctrl+C} 默认同时复制 1200 DPI 透明底 PNG、矢量 SVG 和 CDXML，粘贴到 PPT、Word、Illustrator 或 ChemDraw 时会自动选用最合适的格式。顶栏“复制为”或“编辑 $\rightarrow$ 复制为”还提供丰富的选项：
@@ -591,7 +609,7 @@ CDXML 源码 & ChemDraw XML 文本 \\
 }
 \section{性能与显卡支持}
 \begin{itemize}\setlength{\itemsep}{0.2ex}
-\item \textbf{显卡渲染}：化学键、文字、箭头、轨道等全部以“有符号距离场”方式在显卡上一次绘制，缩放到任何倍数都保持锐利。
+\item \textbf{显卡渲染}：化学键、文字、箭头、轨道与反应投料表全部以“有符号距离场”方式在显卡上一次实例化绘制，缩放到任何倍数都保持锐利；SVG 1.1 导出同步启用单元格 \texttt{\textless{}clipPath\textgreater{}} 与字形几何裁剪。
 \item \textbf{独立显卡}（Windows / Linux 的 NVIDIA、AMD 等）：图形数据放在显卡专用显存中；双显卡笔记本会自动请求高性能独显。
 \item \textbf{核显与 Apple Silicon}：使用统一内存零拷贝，CPU 写入的数据显卡直接读取。macOS 上通过 MoltenVK 把 Vulkan 转换为 Metal。
 \item \textbf{多核 CPU}：大型文档的几何计算自动分配到所有 CPU 核心；在 Apple Silicon 上优先调度到性能核。
@@ -658,7 +676,7 @@ macOS 版的全部功能与快捷键都和上表一致，只是修饰键的略�
 
 \textbf{macOS 提示“无法打开，因为无法验证开发者”。} macOS 15 及以后：双击一次后到“系统设置 $\rightarrow$ 隐私与安全性”点“仍要打开”；macOS 14：右键 JChemDraft 选择“打开”。也可执行 \texttt{xattr -dr com.apple.quarantine /\allowbreak{}Applications/\allowbreak{}JChemDraft.app}。
 
-\textbf{macOS 上画布不显示画线预览、选框，或程序卡住不响应。} 0.4.0 起的 Dev 中的 macOS 安装包已修复此问题，请用最新的 \texttt{JChemDraft-0.8.0-macOS-arm64.dmg} 覆盖安装。若仍有异常，可在终端运行 \texttt{/\allowbreak{}Applications/\allowbreak{}JChemDraft.app/\allowbreak{}Contents/\allowbreak{}MacOS/\allowbreak{}JChemDraft --probe-gpu} 查看显卡识别情况，或用 \texttt{open -a JChemDraft --args --software-canvas} 以软件画布启动，并把结果反馈给我们。
+\textbf{macOS 上画布不显示画线预览、选框，或程序卡住不响应。} 0.4.0 起的 Dev 中的 macOS 安装包已修复此问题，请用最新的 \texttt{JChemDraft-0.9.0-macOS-arm64.dmg} 覆盖安装。若仍有异常，可在终端运行 \texttt{/\allowbreak{}Applications/\allowbreak{}JChemDraft.app/\allowbreak{}Contents/\allowbreak{}MacOS/\allowbreak{}JChemDraft --probe-gpu} 查看显卡识别情况，或用 \texttt{open -a JChemDraft --args --software-canvas} 以软件画布启动，并把结果反馈给我们。
 
 \textbf{Mac 上按 \texttt{{\keysym ⌘}H} 程序窗口不见了。} 这是旧版本的问题（\texttt{{\keysym ⌘}H} 被系统当作“隐藏程序”）。新版本中画布获得焦点时 \texttt{{\keysym ⌘}H} 即虚楔键；点程序坞中的 JChemDraft 图标即可让隐藏的窗口重新出现。
 
@@ -677,7 +695,7 @@ macOS 版的全部功能与快捷键都和上表一致，只是修饰键的略�
 \midrule
 \endhead
 \texttt{CMakeLists.txt} & 顶层 CMake 构建配置（默认开启 C++20 与自动化测试目标） \\
-\texttt{src/\allowbreak{}core/\allowbreak{}} & 化学分子图内核、双向 IUPAC 命名引擎、OpenBabel 桥接与 SVG/PDF/CDXML 导出器 \\
+\texttt{src/\allowbreak{}core/\allowbreak{}} & 化学分子图内核、反应投料表与试剂缩写引擎（\texttt{Stoichiometry}）、严格 CDXML 双向互操作模块（\texttt{CdxmlCompat}）、双向 IUPAC 命名引擎、OpenBabel 桥接与 SVG/PDF 导出器 \\
 \texttt{src/\allowbreak{}gpu/\allowbreak{}} & Vulkan 1.2+ 有符号距离场（SDF）硬件渲染器与内嵌字形图集 \\
 \texttt{src/\allowbreak{}ui/\allowbreak{}} & Qt 6 主界面、五大工具扩展面板与交互控制器 \\
 \texttt{shaders/\allowbreak{}} & Vulkan 顶点与片段着色器源码（构建时由 \texttt{qsb} 自动编译嵌入） \\
@@ -695,7 +713,7 @@ macOS 版的全部功能与快捷键都和上表一致，只是修饰键的略�
 \item \textbf{编译器与构建工具}：支持 C++20 的编译器（GCC $\geq$ 12、Clang $\geq$ 15 或 MSVC 2022）、CMake $\geq$ 3.22、Ninja 或 Make、Python $\geq$ 3.9（可选，用于运行打包、资源生成与文档脚本）。
 \item \textbf{Qt 6（建议 $\geq$ 6.5）}：需包含 \texttt{Core}、\texttt{Gui}、\texttt{Widgets}、\texttt{Svg}、\texttt{PrintSupport}、\texttt{Test} 组件，以及提供 \texttt{qsb} 着色器编译工具的 \texttt{Qt6ShaderTools}。
 \item \textbf{图形与基础压缩库}：Vulkan Headers、Vulkan Loader（macOS 平台需额外安装 \texttt{MoltenVK}）及 \texttt{zlib}。
-\item \textbf{化学信息学工具（可选运行时 CLI）}：外部 Open Babel（\texttt{obabel}）$\geq$ 3.1 命令行工具（加入 \texttt{PATH} 或设置 \texttt{JCHEMDRAFT\_OBABEL\_BIN}）。编译 JChemDraft 无需 Open Babel 开发头文件，也不链接 \texttt{libopenbabel}；运行 SMILES/InChI 转换、2D/3D 构象排布及完整 13 组回归测试时需要 \texttt{obabel}。
+\item \textbf{化学信息学工具（可选运行时 CLI）}：外部 Open Babel（\texttt{obabel}）$\geq$ 3.1 命令行工具（加入 \texttt{PATH} 或设置 \texttt{JCHEMDRAFT\_OBABEL\_BIN}）。编译 JChemDraft 无需 Open Babel 开发头文件，也不链接 \texttt{libopenbabel}；运行 SMILES/InChI 转换、2D/3D 构象排布及完整 14 组回归测试时需要 \texttt{obabel}。
 \end{itemize}
 常见系统的一键安装编译依赖参考（\textbf{我们后续将不支持 Windows 开发}）：
 
@@ -766,7 +784,7 @@ cp build/jchemdraft ~/Apps/JChemDraft-dev/
 ~/Apps/JChemDraft-dev/jchemdraft
 \end{Verbatim}
 \begin{tipbox}想得到带图标和菜单项，且能与 \texttt{.cdxml} 文件关联的完整安装，请使用下面的 \texttt{packaging/\allowbreak{}build\_linux.py} 生成发行包，再按前文“Linux 安装”一节用 \texttt{./\allowbreak{}install.sh --prefix \textless{}目录\textgreater{}} 装到您指定的位置。\end{tipbox}
-以下命令均在仓库根目录下执行。更新手册时，在 TeXstudio 中同步编辑中文和英文 TeX 正本。文件名包含语言和项目版本，例如 \texttt{JChemDraft\_CN\_Manual\_0.8.0.tex}。新版本请同步更新两份正本的文件名和封面版本号，使其与 \texttt{CMakeLists.txt} 一致。Markdown 与 PDF 沿用各自正本的文件名。
+以下命令均在仓库根目录下执行。更新手册时，在 TeXstudio 中同步编辑中文和英文 TeX 正本。文件名包含语言和项目版本，例如 \texttt{JChemDraft\_CN\_Manual\_0.9.0.tex}。新版本请同步更新两份正本的文件名和封面版本号，使其与 \texttt{CMakeLists.txt} 一致。Markdown 与 PDF 沿用各自正本的文件名。
 
 {\small
 \begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.478\linewidth}>{\raggedright\arraybackslash}p{0.478\linewidth}@{}}

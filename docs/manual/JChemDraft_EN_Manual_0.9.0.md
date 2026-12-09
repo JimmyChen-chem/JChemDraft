@@ -2,7 +2,7 @@
 
 # JChemDraft User Manual
 
-Version: 0.8.0
+Version: 0.9.0
 
 By Jimmy Chen
 
@@ -23,7 +23,7 @@ JChemDraft is a free, open-source application (GNU GPL-3.0-or-later) for drawing
 - **Keyboard shortcuts.** Hover over an atom or bond to change an element, add a functional group, change a bond type or fuse a ring without switching tools.
 - **Reactions and mechanisms.** Draw reaction arrows, curved electron-pushing arrows, single-electron fishhook arrows, retrosynthetic arrows and transition-state brackets. Add text for reaction conditions.
 - **Stereochemistry.** Draw wedge bonds, chair conformations and Newman projections, assign `(R)/(S)` and `(E)/(Z)` descriptors automatically, and rotate a structure in 3D on the page.
-- **Chemical calculations.** Calculate molecular formulas, exact masses and elemental composition, prepare stoichiometry tables and balance equations. Other tools include ¹H NMR previews, TLC plates and mass-spectral fragmentation.
+- **Chemical calculations and laboratory recording.** Calculate molecular formulas, exact masses (full Z=1–92 periodic table and exact isotopes) and elemental composition, generate GPU-accelerated interactive reaction stoichiometry tables (with a built-in reagent abbreviation library, purity/density/volume coupling and ELN export) and balance equations. Other tools include ¹H NMR previews, TLC plates and mass-spectral fragmentation.
 - **Multiple documents.** Open as many documents as needed. Each has its own window and undo history. Windows can be narrowed to about 560 × 420 pixels. Toolbars wrap and the right panel collapses for macOS Split View, Windows Snap or side-by-side work.
 - **Language.** Under Settings, open Language and choose Follow system, Chinese or English. Follow system is the default. A system language other than Chinese or English uses the English interface.
 - **File formats.** Read and write `.cdxml`, `.mol`, `.sdf` and SMILES. CDXML import preserves ChemDraw subscripts, superscripts, bold text, curved arrows, frames, abbreviated groups, bold ring double bonds, hollow retrosynthetic arrows, highlights, ring colors and shaded pen shapes. Export to SVG, multipage PDF, PNG or JPEG.
@@ -31,23 +31,29 @@ JChemDraft is a free, open-source application (GNU GPL-3.0-or-later) for drawing
 
 | **Platform** | **Package** | **Minimum requirements** |
 | --- | --- | --- |
-| Windows | `JChemDraft-0.8.0-Windows-x86_64-Setup.exe` | 64-bit Windows 10 or 11 |
-| macOS | `JChemDraft-0.8.0-macOS-arm64.dmg` | Apple Silicon (M1 or later), macOS 14 or later |
-| Linux | `JChemDraft-0.8.0-Linux-x86_64.tar.gz` | x86_64, X11 or Wayland. See the package notes for the glibc version. |
+| Windows | `JChemDraft-0.9.0-Windows-x86_64-Setup.exe` | 64-bit Windows 10 or 11 |
+| macOS | `JChemDraft-0.9.0-macOS-arm64.dmg` | Apple Silicon (M1 or later), macOS 14 or later |
+| Linux | `JChemDraft-0.9.0-Linux-x86_64.tar.gz` | x86_64, X11 or Wayland. See the package notes for the glibc version. |
 
 The Linux package lists its minimum glibc version in README.txt. Ongoing maintenance focuses on Linux and macOS. Future Windows updates are not guaranteed.
+
+### What's New in v0.9.0
+
+- **GPU-Accelerated Interactive Reaction Stoichiometry Table Tool (TLC Lab Palette).** Added a marquee-selection and selection-based stoichiometry table generator under the left TLC laboratory-recording flyout. It recognizes reaction arrows of arbitrary stroke width and orientation (excluding resonance and electron-pushing arrows), includes a built-in library of about 200 organic reagent abbreviations with an explicit disambiguation dialog, links equivalents, sample mass, `%Weight` assay purity compensation, molarity, density, volume, moles and yields globally with bounded progressive lab units (`kg–g–mg`, `mol–mmol`, `L–mL–μL`), renders publication-formatted English `Arial` 8.5 pt tables on the Vulkan SDF GPU pipeline, and exports directly to Word, Excel and ELN templates.
+- **Strict CDXML DTD Bidirectional Interoperability.** Replaced legacy custom XML tags and attributes with strict CDXML DTD output using monotonically increasing XML IDs, visible `<group>` fallback geometry and hidden persistent `<objecttag>` payloads for stoichiometry tables, native `<stoichiometrygrid>` import, and strict preservation of external editor modifications on reload—without affecting GPU rendering speed.
+- **Complete Z=1–92 Periodic Table, Formula Parser, and Vector Refinements.** Added full lanthanide and heavy-element support (Z=1–92, such as `PrCl₃`), exact isotopic mass parsing (`¹³CH₄`, `D`, `T`), monatomic metal cation charge handling (`Fe³⁺`) and accurate charged-ion implicit hydrogen counting; added SVG 1.1 cell `<clipPath>` and geometric glyph clipping, and preserved explicit white ink (`color="2"`) across CDXML round-trips.
 
 ## Installation and startup
 
 ### Windows
 
-1. Double-click `JChemDraft-0.8.0-Windows-x86_64-Setup.exe` and follow the installer. The default installation is under the current user's directory and requires no administrator privileges.
+1. Double-click `JChemDraft-0.9.0-Windows-x86_64-Setup.exe` and follow the installer. The default installation is under the current user's directory and requires no administrator privileges.
 2. The installer creates a Start menu entry and a desktop shortcut, and associates `.cdxml` files with JChemDraft.
 3. To uninstall, find JChemDraft under Settings → Apps, or run `Uninstall.exe` in the installation directory.
 
 ### macOS
 
-1. Double-click `JChemDraft-0.8.0-macOS-arm64.dmg` and drag JChemDraft onto the Applications folder beside it. If you have an older version, quit it first and choose Replace when prompted.
+1. Double-click `JChemDraft-0.9.0-macOS-arm64.dmg` and drag JChemDraft onto the Applications folder beside it. If you have an older version, quit it first and choose Replace when prompted.
 2. The application carries an ad-hoc signature. On first launch macOS may report that the developer cannot be verified.
     - On macOS 15 or later, double-click JChemDraft once. If macOS blocks it, open System Settings → Privacy & Security, click **Open Anyway** near the bottom of the page and enter your password to confirm.
     - On macOS 14, right-click JChemDraft in Applications, choose **Open**, and click Open in the dialog.
@@ -57,7 +63,7 @@ The Linux package lists its minimum glibc version in README.txt. Ongoing mainten
 
 ### Linux
 
-1. Extract the package with `tar -xzf JChemDraft-0.8.0-Linux-x86_64.tar.gz`.
+1. Extract the package with `tar -xzf JChemDraft-0.9.0-Linux-x86_64.tar.gz`.
 2. **Run without installation.** Open the extracted `JChemDraft` folder and double-click `jchemdraft` or `JChemDraft.desktop`. You can also run `./jchemdraft` from a terminal in that folder.
 3. **Install for your account (optional).** Run `./install.sh` from the extracted folder. This adds JChemDraft and its chick icon to the applications menu and associates `.cdxml`, `.mol` and `.sdf` files with the program.
 4. To uninstall, run `./uninstall.sh`. The uninstaller also supports custom locations, as shown below.
@@ -66,7 +72,7 @@ Choose an installation directory and shortcut options to suit your setup.
 
 ```bash
 # Extract anywhere. To use ~/Apps, create it first with mkdir -p ~/Apps.
-tar -xzf JChemDraft-0.8.0-Linux-x86_64.tar.gz -C ~/Apps
+tar -xzf JChemDraft-0.9.0-Linux-x86_64.tar.gz -C ~/Apps
 
 # From the extraction directory (~/Apps above), enter the program folder.
 cd JChemDraft
@@ -139,7 +145,7 @@ The left tool palette contains these tools, from top to bottom.
 | Arrow | Arrows (panel 4) | Reaction arrows, arc arrows, electron-pushing arrows and atom mapping. |
 | Box | Lines, arcs and shapes (panel 5) | Graphic lines, fixed-angle arcs, ovals and rectangular frames. |
 | Brackets | Paired brackets | Transition states `[ ]‡`, polymers `[ ]n`, square brackets `[ ]`, curly braces `{ }` and parentheses `( )`. |
-| TLC plate | TLC and experimental tools | TLC plates with automatic Rf values, mass-spectral fragmentation and retrosynthetic disconnections. |
+| TLC plate | TLC and laboratory recording tools | TLC plates with automatic Rf values, mass-spectral fragmentation, retrosynthetic disconnections, and the GPU-accelerated Reaction Stoichiometry Table marquee tool. |
 
 ## Drawing basics
 
@@ -385,7 +391,7 @@ Press `Ctrl+Shift+E` to expand abbreviations into full structures. You can also 
 | **Tool** | **Where to find it** | **What it does** |
 | --- | --- | --- |
 | Formula and exact mass | Right sidebar / status bar | Displays the molecular formula, exact mass, [M+H]⁺, [M+Na]⁺, molecular weight, and elemental analysis as you draw. Use “Copy data” to copy the results. |
-| Reaction stoichiometry | Structure menu | Identifies substrates and products and calculates equivalents, amounts in mmol, and theoretical yields. Insert the table into the canvas or copy it to Excel. |
+| Reaction stoichiometry table | TLC lab palette / selection context menu / Structure menu | Marquee-select a reaction (or use the current selection) to perceive arrows, reactants, conditions, and products, resolve reagent abbreviations, calculate linked equivalents, masses, moles, purity, and volumes, render on the GPU canvas, and copy to Word, Excel, or ELN templates. |
 | Equation balancing | Structure menu | Calculates balancing coefficients for a reaction on the canvas. |
 | Periodic table | Structure menu | Select an element or isotope, including ¹³C, ¹⁵N, D, and T. Mass calculations use the selected isotope. |
 | Peptide builder | Structure menu | Builds a peptide with L or D stereochemistry from an amino acid sequence. |
@@ -395,6 +401,16 @@ Press `Ctrl+Shift+E` to expand abbreviations into full structures. You can also 
 | Name or SMILES to structure | “Name / SMILES to structure” in the right sidebar | Enter a SMILES string, an English systematic IUPAC name, or a common compound or reagent name to generate a 2D structure with stereochemistry. |
 | 2D molecular templates | Template library in the right sidebar | Choose from 372 structures in 25 categories, including amino acids, sugars, nucleotides, alkaloids, steroids, terpenes, and fullerenes. Choose an attachment atom or a bond for ring fusion and stamp the template onto the drawing. Local `.cdt` templates can also be loaded. |
 | Journal styles | Structure → Load Journal Style | Choose from 14 built-in presets, including ACS 1996, Nature, Science of Synthesis, RSC, Wiley, and SYNTHESIS/SYNLETT, or import a local `.cds` style file. |
+
+### Interactive Reaction Stoichiometry Table
+
+Expand the **TLC laboratory-recording flyout** on the left toolbar and choose the **Reaction Stoichiometry Table** tool to drag a selection marquee around any drawn reaction, or select a reaction (or even a single reaction arrow) and right-click “Generate Stoichiometry Table from Selection” to build an editable, publication-formatted stoichiometry table:
+
+- **Direction- and thickness-agnostic arrow perception.** Recognizes reaction arrows regardless of stroke thickness, style, or angle—including straight arrows, curved reaction arrows, start-tip-only arrows, `PenCurve` arrows, retrosynthetic arrows (automatically reversing material flow), and rotated Unicode arrow captions—while excluding resonance arrows (`↔` and double-headed straight arrows) and electron-pushing/fishhook pushers. Species are ordered along the reaction arrow, with `Reactants` on the left, `Products` on the right, all above/below arrow conditions grouped on the `Reactants` side, and adjacent opposite-charge ion pairs (such as `Na⁺` and `Cl⁻`) merged automatically into a single salt (`ClNa`).
+- **Built-in reagent abbreviation library and disambiguation dialog.** Molecular weights (MW) are calculated directly from drawn structures or explicit formulas across the complete Z=1–92 periodic table (including lanthanide salts such as `PrCl₃`, exact isotopic masses such as `¹³CH₄`/`D`/`T`, bare metal cations such as `Fe³⁺`, and hyphenated alkyl groups such as `i-PrOH`/`t-BuOK`). Abbreviations (such as `DIPEA`, `HATU`, `TEA`, `TFA`, or `10% Pd/C (5 mol%)`) are looked up against a local library of about 200 organic reagents and solvents. When an abbreviation is unknown, matches multiple reagents, or offers a reference density, a confirmation dialog explicitly displays the mapped full name, Hill formula, MW, and an opt-in reference density checkbox, while allowing manual formula entry.
+- **Global reactive stoichiometry calculator.** Designate any reactant as limiting (`Limiting?`) and edit any `Equivalents`, `Sample Mass`, or `Reactant Moles` cell to recalculate the entire table in real time, including theoretical product quantities (`Expected Mass`, `Expected Moles`) and `%Yield`. Entering `%Weight` compensates gross sample mass for reagent assay purity; entering `Density` or `Molarity` computes liquid/solution `Volume` bidirectionally; product columns also track `%Completion`, `Measured Mass`, and `Purity`.
+- **Bounded progressive unit ladders.** Default input units are `g` (mass), `mol` (moles), `g/mL` (density), `mL` (volume), and `M` (molarity). Displayed values automatically scale along familiar laboratory ladders: mass `kg–g–mg` (e.g., `0.0001 g` displays as `0.10 mg` and `10000 g` as `10.00 kg`), moles `mol–mmol` (e.g., `0.0089 mol` displays as `8.90 mmol`, keeping `mmol` even for very small amounts), and volume `L–mL–μL` (using Greek `μ`).
+- **Vulkan GPU rendering, canvas editing, and ELN export.** Inserted canvas tables use English headers and `Arial` 8.5 pt typography (thin outer border, vertical column dividers, and tracked italic `Reactants` / `Products` headers above the top rule) rendered natively through the single-draw-call Vulkan SDF pipeline with SVG 1.1 cell clipping. Drag to reposition, resize via corner handles, double-click (or press `Enter` when a single table is selected) to reopen the editor, or right-click to copy as a formatted Word table, Excel tab-separated values, or an ELN experimental template.
 
 ### Converting between IUPAC names and structures
 
@@ -453,7 +469,7 @@ Open a ChemDraw `.cdxml` file directly to display the following features.
 - **Graphics.** Supported objects include square-cornered, rounded, and shadowed boxes, ellipses, paired brackets, and freehand curves. A closed curve reconnects to its starting point.
 - **Stereo labels and atom numbers.** Configurational labels such as `(R)` and `(S)`, and atom numbers, follow the ChemDraw visibility settings. Hidden numbers stay hidden. Numbering text boxes added by the user keep their positions.
 
-    When saving as `.cdxml`, JChemDraft writes highlights, ring background colors, bold-and-thin double bonds, arrow types, and pen fills in forms that ChemDraw recognizes. The layout can shift when a JChemDraft file is opened in ChemDraw.
+    Beginning with 0.9.0, saving to `.cdxml` uses **strict CDXML DTD bidirectional serialization** with no custom non-standard tags or attributes, monotonically increasing XML IDs, explicit white ink (`color="2"`) preservation, and standard geometry and styling attributes. Canvas stoichiometry tables are exported as visible standard `<group>` borders and cell text alongside a hidden persistent `<objecttag>` payload, and external native `<stoichiometrygrid>` tables are imported automatically. Edits made in external CDXML editors—to bond orders, arrowhead styles, interior curve points, ring fills, TLC spots, captions, or translated stoichiometry table groups—take strict precedence when reopened in JChemDraft without producing duplicate graphics.
 
 ### Copy As
 
@@ -475,7 +491,7 @@ Open a ChemDraw `.cdxml` file directly to display the following features.
 
 ## Performance and GPU support
 
-- **GPU rendering.** The GPU draws bonds, text, arrows, and orbitals in a single pass using signed distance fields. These elements stay sharp as you zoom.
+- **GPU rendering.** The GPU draws bonds, text, arrows, orbitals, and reaction stoichiometry tables in a single instanced pass using signed distance fields so every element stays sharp at any zoom level. SVG 1.1 export applies matching cell `<clipPath>` and geometric glyph clipping.
 - **Discrete GPUs.** On Windows and Linux, a discrete NVIDIA or AMD GPU stores graphics data in dedicated video memory. The program requests the high-performance GPU on dual-GPU laptops.
 - **Integrated GPUs and Apple Silicon.** With zero-copy unified memory, the GPU reads data written by the CPU directly. On macOS, MoltenVK translates Vulkan to Metal.
 - **Multicore CPUs.** Geometry calculations for large documents are distributed across CPU cores, with preference for performance cores on Apple Silicon.
@@ -528,7 +544,7 @@ The same actions are available on macOS. Use these Mac keyboard equivalents for 
 
 **macOS says that the app cannot be opened because the developer cannot be verified.** On macOS 15 or later, double-click the app once, then open System Settings → Privacy & Security and choose “Open Anyway.” On macOS 14, right-click JChemDraft and choose “Open.” The Terminal alternative is `xattr -dr com.apple.quarantine /Applications/JChemDraft.app`.
 
-**On macOS, the bond preview or selection frame is missing, or the app stops responding.** The fix is included in macOS development builds from 0.4.0 onward. Replace the installed app with the version in `JChemDraft-0.8.0-macOS-arm64.dmg`. If the problem persists, run `/Applications/JChemDraft.app/Contents/MacOS/JChemDraft --probe-gpu` in Terminal to check GPU detection. You can also start the software canvas using `open -a JChemDraft --args --software-canvas`. Send us the results.
+**On macOS, the bond preview or selection frame is missing, or the app stops responding.** The fix is included in macOS development builds from 0.4.0 onward. Replace the installed app with the version in `JChemDraft-0.9.0-macOS-arm64.dmg`. If the problem persists, run `/Applications/JChemDraft.app/Contents/MacOS/JChemDraft --probe-gpu` in Terminal to check GPU detection. You can also start the software canvas using `open -a JChemDraft --args --software-canvas`. Send us the results.
 
 **Pressing `⌘H` on a Mac hides the window.** Earlier versions let macOS interpret `⌘H` as Hide. In the current version, the shortcut selects a hashed wedge when the canvas has focus. Click the JChemDraft icon in the Dock to show hidden windows.
 
@@ -545,7 +561,7 @@ The paths below are relative to the **root of the source tree (`./`)**, whether 
 | **Relative path** | **Contents** |
 | --- | --- |
 | `CMakeLists.txt` | Top-level CMake configuration. C++20 and automated tests are enabled by default. |
-| `src/core/` | Molecular graph, two-way IUPAC naming, Open Babel integration and SVG, PDF and CDXML export. |
+| `src/core/` | Molecular graph, reaction stoichiometry and reagent abbreviation engine (`Stoichiometry`), strict CDXML bidirectional module (`CdxmlCompat`), two-way IUPAC naming, Open Babel integration, and SVG/PDF export. |
 | `src/gpu/` | Vulkan 1.2+ signed distance field (SDF) renderer and embedded glyph atlas. |
 | `src/ui/` | Qt 6 main window, five expandable tool palettes and interaction controller. |
 | `shaders/` | Vulkan vertex and fragment shaders, compiled with `qsb` and embedded at build time. |
@@ -561,7 +577,7 @@ You can build JChemDraft with the following tools and libraries.
 - **Compiler and build tools.** A C++20 compiler (GCC ≥ 12, Clang ≥ 15 or MSVC 2022), CMake ≥ 3.22, and Ninja or Make. Python ≥ 3.9 is optional for building the application and is used by the packaging, resource generation and documentation scripts.
 - **Qt 6 (6.5 or later recommended).** Install Core, Gui, Widgets, Svg, PrintSupport and Test, plus Qt6ShaderTools for the `qsb` shader baker.
 - **Graphics and compression.** Vulkan Headers, the Vulkan Loader and zlib. On macOS, also install MoltenVK.
-- **Cheminformatics (optional runtime CLI).** External Open Babel (`obabel`) ≥ 3.1 on `PATH` (or set `JCHEMDRAFT_OBABEL_BIN`). Building JChemDraft does not require Open Babel development headers or `libopenbabel` linkage; however, `obabel` is required at runtime for SMILES/InChI conversion, 2D/3D coordinate layout and the full 13-suite regression test.
+- **Cheminformatics (optional runtime CLI).** External Open Babel (`obabel`) ≥ 3.1 on `PATH` (or set `JCHEMDRAFT_OBABEL_BIN`). Building JChemDraft does not require Open Babel development headers or `libopenbabel` linkage; however, `obabel` is required at runtime for SMILES/InChI conversion, 2D/3D coordinate layout and the full 14-suite regression test.
 
 The commands below install the build dependencies on common platforms. **We will no longer support development on Windows.**
 
@@ -637,7 +653,7 @@ cp build/jchemdraft ~/Apps/JChemDraft-dev/
 
 > For a desktop icon, a menu entry and `.cdxml` file associations, create the Linux distribution with `packaging/build_linux.py`. Then run `./install.sh --prefix <directory>` as described under Linux installation.
 
-Run the following commands from the repository root. When updating the manuals, edit both TeX masters in TeXstudio. Each uses the language and project version in its filename, as in `JChemDraft_EN_Manual_0.8.0.tex`. For a new release, update the version in both filenames and on both covers to match `CMakeLists.txt`. Each generated Markdown or PDF file takes its name from the corresponding master.
+Run the following commands from the repository root. When updating the manuals, edit both TeX masters in TeXstudio. Each uses the language and project version in its filename, as in `JChemDraft_EN_Manual_0.9.0.tex`. For a new release, update the version in both filenames and on both covers to match `CMakeLists.txt`. Each generated Markdown or PDF file takes its name from the corresponding master.
 
 | **Command** | **Result** |
 | --- | --- |

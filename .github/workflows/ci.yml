@@ -46,7 +46,7 @@ jobs:
             exit 1
           fi
 
-      - name: Run 14-suite CTest verification (with obabel)
+      - name: Run 15-suite CTest verification (with obabel)
         env:
           QT_QPA_PLATFORM: offscreen
         run: ctest --test-dir build --output-on-failure -V

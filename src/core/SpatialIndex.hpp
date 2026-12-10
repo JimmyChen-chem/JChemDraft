@@ -27,7 +27,11 @@ enum class HitKind : uint8_t {
     Orbital = 12,
     TlcPlate = 13,
     ArrowHeadSizeHandle = 14,
-    StoichiometryTable = 15
+    StoichiometryTable = 15,
+    ImageBody = 16,
+    ImageCorner = 17,
+    ImageEdge = 18,
+    ImageRotateHandle = 19
 };
 
 struct HitResult {
@@ -58,6 +62,7 @@ struct ViewportQueryResult {
     std::vector<uint32_t> orbitalIds;
     std::vector<uint32_t> tlcPlateIds;
     std::vector<uint32_t> stoichiometryTableIds;
+    std::vector<uint32_t> imageIds;
 };
 
 namespace TlcHitSub {
@@ -75,6 +80,15 @@ Rect2D estimateArrowBounds(const ReactionArrow& ar);
 Rect2D estimateAtomLabelRect(const ChemGraph& graph, const Atom& atom, float defaultFontSizePt = 10.0f);
 void computeArrowHeadBarbHandles(const ReactionArrow& ar, float defaultLwPt, Vec2 outPts[4], Vec2 outBaseV0[4], Vec2 outTips[4], bool outValid[4]);
 void computeCurveHeadBarbHandles(const PenCurve& cv, Vec2 outPts[4], Vec2 outBaseV0[4], Vec2 outTips[4], bool outValid[4]);
+void computeImageHandlesWorld(const CanvasImageAnnotation& im,
+                              float rotHandleStemPt,
+                              Vec2 outCorners[4],
+                              Vec2 outEdges[4],
+                              Vec2& outRotateHandle);
+void computeImageCropHandlesWorld(const CanvasImageAnnotation& im,
+                                  const Rect2D& cropUv,
+                                  Vec2 outCorners[4],
+                                  Vec2 outEdges[4]);
 
 class SpatialIndex {
 public:
@@ -90,7 +104,9 @@ public:
                       uint32_t activeBoxForHandles = 0,
                       uint32_t activeCurveForHandles = 0,
                       bool preferTextAndAnnotations = false,
-                      float defaultLineWidthPt = 0.60f) const;
+                      float defaultLineWidthPt = 0.60f,
+                      uint32_t activeImageForHandles = 0,
+                      float imageRotateStemPt = 14.0f) const;
 
     // Fallback used ONLY on double-click when no border/atom/caption was directly hit:
     // selects the smallest enclosing FrameBox or BracketAnnotation containing `posPt`!

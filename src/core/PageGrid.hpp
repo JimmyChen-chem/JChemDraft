@@ -25,17 +25,24 @@ class PageGrid {
 public:
     PageGrid() = default;
 
+    static constexpr uint32_t kMaxTotalPages = 100u;
+
     uint32_t rows() const { return rows_; }
     uint32_t cols() const { return cols_; }
+    uint32_t totalPages() const { return rows_ * cols_; }
+    bool canAddColumnRight() const { return rows_ * (cols_ + 1u) <= kMaxTotalPages; }
+    bool canRemoveColumnRight() const { return cols_ > 1u; }
+    bool canAddRowBottom() const { return (rows_ + 1u) * cols_ <= kMaxTotalPages; }
+    bool canRemoveRowBottom() const { return rows_ > 1u; }
     PaperSize paperSize() const { return paperSize_; }
     PageOrientation orientation() const { return orientation_; }
     float marginPt() const { return marginPt_; }
 
     void setGrid(uint32_t rows, uint32_t cols);
-    void addColumnRight();   // Horizontal page expansion
-    void removeColumnRight();
-    void addRowBottom();     // Vertical page expansion
-    void removeRowBottom();
+    bool addColumnRight();   // Horizontal page expansion
+    bool removeColumnRight();
+    bool addRowBottom();     // Vertical page expansion
+    bool removeRowBottom();
 
     void setPaperSize(PaperSize size) { paperSize_ = size; }
     void setOrientation(PageOrientation orient) { orientation_ = orient; }

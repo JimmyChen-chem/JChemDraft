@@ -69,7 +69,8 @@ public:
     static bool runObabelCli(const std::vector<std::string>& args,
                              const std::string& stdinData,
                              std::string& outStdout,
-                             std::string* outError = nullptr);
+                             std::string* outError = nullptr,
+                             int timeoutMs = 15000);
 
     // SMILES & Molfile I/O bridge
     static bool importSmiles(ChemGraph& graph,
@@ -83,6 +84,10 @@ public:
     static std::string exportChemTextFormat(const ChemGraph& graph, const std::string& formatId, float bondLengthPt = 14.4f);
     static bool saveMolfile(const ChemGraph& graph, const std::string& path, float bondLengthPt);
     static bool loadMolfile(ChemGraph& graph, const std::string& path, Vec2 targetCenterPt, float targetBondLengthPt);
+    static bool importMolString(ChemGraph& graph, const std::string& molText, Vec2 targetCenterPt, float targetBondLengthPt);
+    static bool importCdxBytes(const QByteArray& cdxBytes, ChemGraph& outGraph,
+                               StyleSheet* inoutStyle = nullptr, PageGrid* inoutPages = nullptr,
+                               std::string* outError = nullptr, int timeoutMs = 6000);
 
     // #39 Cahn-Ingold-Prelog (CIP) Stereochemistry Perception: "(R)", "(S)", "(E)", "(Z)"
     static std::string perceiveAtomCIP(const ChemGraph& graph, uint32_t atomId);
@@ -113,7 +118,8 @@ public:
 
     // Read and write CDXML structure documents.
     // Preserves coordinates, style sheet, colors, stereo wedges/hashes/waves, custom labels, arrows, and dashed boxes!
-    static std::string writeCdxmlString(const ChemGraph& graph, const StyleSheet& style, const PageGrid& pages);
+    static std::string writeCdxmlString(const ChemGraph& graph, const StyleSheet& style, const PageGrid& pages,
+                                        bool omitImages = false, bool* outOk = nullptr);
     static bool saveCdxml(const ChemGraph& graph, const StyleSheet& style, const PageGrid& pages, const std::string& filePath);
     static bool readCdxmlString(const std::string& xmlContent, ChemGraph& outGraph, StyleSheet* inoutStyle = nullptr, PageGrid* inoutPages = nullptr);
     static bool loadCdxml(const std::string& filePath, ChemGraph& outGraph, StyleSheet* inoutStyle = nullptr, PageGrid* inoutPages = nullptr);
@@ -122,21 +128,28 @@ public:
     static void paintSceneToPainter(QPainter& painter, const ChemGraph& graph, const StyleSheet& style,
                                     Vec2 originOffsetPt, bool transparentBackground = true,
                                     bool outlineTextAsPaths = false, bool globalAutoSubscript = true,
-                                    const VectorSceneSkipFilter& skip = {});
+                                    const VectorSceneSkipFilter& skip = {},
+                                    int maxImageDecodeDimPx = 0);
     static QByteArray renderToSvgBytes(const ChemGraph& graph, const StyleSheet& style, const Rect2D& boundsPt,
-                                       bool autoFormulaSubscript = true, float physicalScale = 1.0f);
+                                       bool autoFormulaSubscript = true, float physicalScale = 1.0f,
+                                       const std::string& embeddedCdxml = {}, int maxImageDecodeDimPx = 0);
+    static QSize computeHiDpiImageSize(const Rect2D& boundsPt, int dpi = 300,
+                                       int minLongEdgePx = 0, int maxLongEdgePx = 6000);
     static QImage renderToHiDpiImage(const ChemGraph& graph, const StyleSheet& style, const Rect2D& boundsPt,
                                      int dpi = 300, bool transparentBackground = true,
-                                     bool autoFormulaSubscript = true, int minLongEdgePx = 0);
+                                     bool autoFormulaSubscript = true, int minLongEdgePx = 0,
+                                     int maxLongEdgePx = 6000, Rect2D* outRenderBoundsPt = nullptr,
+                                     int maxImageDecodeDimPx = 0);
 
     static bool exportSvg(const ChemGraph& graph, const StyleSheet& style, const PageGrid& pages,
                           const std::string& filePath, bool cropToContent = true,
-                          bool autoFormulaSubscript = true);
+                          bool autoFormulaSubscript = true, bool* outMetadataOmitted = nullptr);
     static bool exportMultiPagePdf(const ChemGraph& graph, const StyleSheet& style, const PageGrid& pages,
                                    const std::string& filePath, bool autoFormulaSubscript = true);
     static bool exportRasterImage(const ChemGraph& graph, const StyleSheet& style, const std::string& filePath,
                                   const std::string& format /* "PNG" or "JPG" */, int dpi = 300,
-                                  bool transparentPng = false, bool autoFormulaSubscript = true);
+                                  bool transparentPng = false, bool autoFormulaSubscript = true,
+                                  const PageGrid* pages = nullptr);
 
     // Built-in 14 Journal Styles, 25-Category / 372-Structure Template Library & Bidirectional IUPAC Nomenclature
     static std::vector<BuiltinStylePreset> loadBuiltinJournalStyles();

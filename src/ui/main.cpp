@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "MainWindow.hpp"
+#include "../core/ClipboardCodec.hpp"
 #include "../core/ParallelExecutor.hpp"
+#include "../core/UpdateChecker.hpp"
 #include "../gpu/SdfGlyphAtlas.hpp"
 #include "../gpu/VulkanDeviceSelector.hpp"
 
@@ -233,6 +235,15 @@ int main(int argc, char* argv[]) {
     }
 
     QApplication app(argc, argv);
+    xdc::ClipboardCodec::ensureNativeClipboardConvertersRegistered();
+    struct AppTeardownGuard {
+        ~AppTeardownGuard() {
+            xdc::UpdateChecker::shutdown();
+            xdc::ClipboardCodec::flushNativeClipboardPromises();
+            xdc::ClipboardCodec::shutdownNativeClipboardConverters();
+            xdc::ParallelExecutor::instance().shutdown();
+        }
+    } appTeardownGuard;
     xdc::i18n::initialize();
     xdc::SdfGlyphAtlas::ensureBundledFontsRegistered();
     app.setApplicationName("jchemdraft");
@@ -272,7 +283,7 @@ int main(int argc, char* argv[]) {
                 const QString lo = outPath.toLower();
                 if (lo.endsWith(QStringLiteral(".svg"))) ok = xdc::IoChemBridge::exportSvg(g, st, pg, outPath.toStdString(), true);
                 else if (lo.endsWith(QStringLiteral(".pdf"))) ok = xdc::IoChemBridge::exportMultiPagePdf(g, st, pg, outPath.toStdString());
-                else if (lo.endsWith(QStringLiteral(".png"))) ok = xdc::IoChemBridge::exportRasterImage(g, st, outPath.toStdString(), "PNG", 300, false);
+                else if (lo.endsWith(QStringLiteral(".png"))) ok = xdc::IoChemBridge::exportRasterImage(g, st, outPath.toStdString(), "PNG", 300, false, true, &pg);
                 else if (lo.endsWith(QStringLiteral(".jpg")) || lo.endsWith(QStringLiteral(".jpeg")))
                     ok = xdc::IoChemBridge::exportRasterImage(g, st, outPath.toStdString(), "JPG", 300, false);
                 else {
@@ -287,8 +298,11 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    // Ensure multi-core worker pool drains & joins BEFORE CRT / Win32 loader exit teardown
+    // Ensure native update transports, clipboard converters, and multi-core worker pool drain BEFORE exit teardown
     QObject::connect(&app, &QCoreApplication::aboutToQuit, []() {
+        xdc::UpdateChecker::shutdown();
+        xdc::ClipboardCodec::flushNativeClipboardPromises();
+        xdc::ClipboardCodec::shutdownNativeClipboardConverters();
         xdc::ParallelExecutor::instance().shutdown();
     });
 
@@ -346,6 +360,8 @@ int main(int argc, char* argv[]) {
             if (xdc::MainWindow* w = xdc::MainWindow::activeDocumentWindow()) w->grab().save(shotPath);
             QCoreApplication::quit();
         });
+    } else {
+        firstWin->scheduleStartupUpdateCheck();
     }
 
     int rc = app.exec();

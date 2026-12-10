@@ -39,8 +39,13 @@ TOOL_PATHS = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/s
 QT_PLUGINS = {
     "platforms": ["libqcocoa.dylib", "libqoffscreen.dylib"],
     "styles": ["libqmacstyle.dylib"],
-    "imageformats": ["libqsvg.dylib", "libqjpeg.dylib", "libqico.dylib", "libqgif.dylib"],
+    "imageformats": ["libqsvg.dylib", "libqjpeg.dylib", "libqico.dylib", "libqgif.dylib", "libqwebp.dylib", "libqtiff.dylib"],
     "iconengines": ["libqsvgicon.dylib"],
+}
+REQUIRED_QT_PLUGINS = {
+    "platforms": {"libqcocoa.dylib", "libqoffscreen.dylib"},
+    "imageformats": {"libqsvg.dylib", "libqjpeg.dylib", "libqico.dylib", "libqgif.dylib"},
+    "iconengines": {"libqsvgicon.dylib"},
 }
 ESSENTIAL_SO = [
     "smilesformat.so", "mdlformat.so", "inchiformat.so", "pdbformat.so", "mol2format.so",
@@ -272,12 +277,13 @@ def assemble_app(version, opsin_src=None):
     for sub, names in QT_PLUGINS.items():
         d = os.path.join(fw, "qt6", "plugins", sub)
         os.makedirs(d)
+        req_set = REQUIRED_QT_PLUGINS.get(sub, set())
         for n in names:
             src = os.path.join(ENV, "lib", "qt6", "plugins", sub, n)
             if os.path.isfile(src):
                 roots.append(copy_lib(src, d, n))
-            elif sub == "platforms":
-                sys.exit(f"Required Qt platform plugin missing: {src}")
+            elif n in req_set:
+                sys.exit(f"Required Qt plugin missing: {src}")
 
     # Vulkan loader + MoltenVK ICD (manifest path is relative to the json file)
     for n in ("libMoltenVK.dylib", "libvulkan.1.dylib"):

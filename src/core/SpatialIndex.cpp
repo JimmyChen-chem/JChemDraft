@@ -5,6 +5,7 @@
 #include "Stoichiometry.hpp"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace xdc {
 
@@ -268,6 +269,72 @@ void SpatialIndex::syncWithGraph(const ChemGraph& graph) {
     }
 }
 
+void computeImageHandlesWorld(const CanvasImageAnnotation& im,
+                              float rotHandleStemPt,
+                              Vec2 outCorners[4],
+                              Vec2 outEdges[4],
+                              Vec2& outRotateHandle) {
+    const Rect2D& r = im.rect;
+    const Vec2 ctr = r.center();
+    const bool rotated = (std::abs(im.rotationDeg) >= 1e-3f);
+    const float rad = im.rotationDeg * (kPi / 180.0f);
+    const float cs = rotated ? std::cos(rad) : 1.0f;
+    const float sn = rotated ? std::sin(rad) : 0.0f;
+    auto toWorld = [&](Vec2 localPt) -> Vec2 {
+        if (!rotated) return localPt;
+        Vec2 d = localPt - ctr;
+        return {ctr.x + d.x * cs - d.y * sn, ctr.y + d.x * sn + d.y * cs};
+    };
+    outCorners[0] = toWorld({r.minX, r.minY}); // TL
+    outCorners[1] = toWorld({r.maxX, r.minY}); // TR
+    outCorners[2] = toWorld({r.maxX, r.maxY}); // BR
+    outCorners[3] = toWorld({r.minX, r.maxY}); // BL
+
+    outEdges[0] = toWorld({ctr.x, r.minY}); // Top
+    outEdges[1] = toWorld({r.maxX, ctr.y}); // Right
+    outEdges[2] = toWorld({ctr.x, r.maxY}); // Bottom
+    outEdges[3] = toWorld({r.minX, ctr.y}); // Left
+
+    outRotateHandle = toWorld({ctr.x, r.minY - std::max(4.0f, rotHandleStemPt)});
+}
+
+void computeImageCropHandlesWorld(const CanvasImageAnnotation& im,
+                                  const Rect2D& cropUv,
+                                  Vec2 outCorners[4],
+                                  Vec2 outEdges[4]) {
+    const Rect2D& r = im.rect;
+    const Vec2 ctr = r.center();
+    const bool rotated = (std::abs(im.rotationDeg) >= 1e-3f);
+    const float rad = im.rotationDeg * (kPi / 180.0f);
+    const float cs = rotated ? std::cos(rad) : 1.0f;
+    const float sn = rotated ? std::sin(rad) : 0.0f;
+    auto toWorld = [&](Vec2 localPt) -> Vec2 {
+        if (!rotated) return localPt;
+        Vec2 d = localPt - ctr;
+        return {ctr.x + d.x * cs - d.y * sn, ctr.y + d.x * sn + d.y * cs};
+    };
+    const float u0 = std::clamp(cropUv.minX, 0.0f, 1.0f);
+    const float v0 = std::clamp(cropUv.minY, 0.0f, 1.0f);
+    const float u1 = std::clamp(cropUv.maxX, u0, 1.0f);
+    const float v1 = std::clamp(cropUv.maxY, v0, 1.0f);
+    const float lx0 = r.minX + r.width() * u0;
+    const float ly0 = r.minY + r.height() * v0;
+    const float lx1 = r.minX + r.width() * u1;
+    const float ly1 = r.minY + r.height() * v1;
+    const float lxm = (lx0 + lx1) * 0.5f;
+    const float lym = (ly0 + ly1) * 0.5f;
+
+    outCorners[0] = toWorld({lx0, ly0});
+    outCorners[1] = toWorld({lx1, ly0});
+    outCorners[2] = toWorld({lx1, ly1});
+    outCorners[3] = toWorld({lx0, ly1});
+
+    outEdges[0] = toWorld({lxm, ly0});
+    outEdges[1] = toWorld({lx1, lym});
+    outEdges[2] = toWorld({lxm, ly1});
+    outEdges[3] = toWorld({lx0, lym});
+}
+
 HitResult SpatialIndex::hitTest(const ChemGraph& graph,
                                 Vec2 posPt,
                                 float tolerancePt,
@@ -275,7 +342,9 @@ HitResult SpatialIndex::hitTest(const ChemGraph& graph,
                                 uint32_t activeBoxForHandles,
                                 uint32_t activeCurveForHandles,
                                 bool preferTextAndAnnotations,
-                                float defaultLineWidthPt) const {
+                                float defaultLineWidthPt,
+                                uint32_t activeImageForHandles,
+                                float imageRotateStemPt) const {
     HitResult best;
 
     // 1. Control handles & Barb-Wing Arrowhead Size Handles on currently selected Curve / Arrow / Box
@@ -342,6 +411,54 @@ HitResult SpatialIndex::hitTest(const ChemGraph& graph,
                 }
             }
             if (best.kind == HitKind::BoxCorner) return best;
+        }
+    }
+
+    if (activeImageForHandles != 0) {
+        if (const CanvasImageAnnotation* im = graph.findImage(activeImageForHandles);
+            im && im->isVisuallyDrawable()) {
+            Vec2 corners[4], edges[4], rotHandle{};
+            computeImageHandlesWorld(*im, imageRotateStemPt, corners, edges, rotHandle);
+            // Compare distances across all 9 handles (rotate, corners, edges) so high-zoom clicks always pick
+            // the closest handle rather than letting a farther corner shadow a directly-clicked edge midpoint!
+            HitResult bestImgHandle{};
+            const float dRot = distance(posPt, rotHandle);
+            if (dRot <= tolerancePt * 1.35f) {
+                bestImgHandle = {HitKind::ImageRotateHandle, im->id, 0, dRot};
+            }
+            for (int i = 0; i < 4; ++i) {
+                const float d = distance(posPt, corners[i]);
+                if (d <= tolerancePt * 1.25f && d + 0.05f < bestImgHandle.distancePt) {
+                    bestImgHandle = {HitKind::ImageCorner, im->id, i, d};
+                }
+            }
+            for (int i = 0; i < 4; ++i) {
+                const float d = distance(posPt, edges[i]);
+                if (d <= tolerancePt * 1.15f && d + 0.05f < bestImgHandle.distancePt) {
+                    bestImgHandle = {HitKind::ImageEdge, im->id, i, d};
+                }
+            }
+            if (bestImgHandle.kind != HitKind::None) return bestImgHandle;
+        }
+    }
+
+    // 1b. Foreground Embedded Raster Images (zOrder > 0, painted on top of chemistry: hit-test in reverse paint order)
+    if (!graph.images().empty()) {
+        int bestFgIdx = -1;
+        int16_t bestFgZ = 0;
+        const auto& imgs = graph.images();
+        for (int i = int(imgs.size()) - 1; i >= 0; --i) {
+            const auto& im = imgs[size_t(i)];
+            if (im.zOrder <= 0 || !im.isVisuallyDrawable()) continue;
+            if (!im.containsWorldPoint(posPt, 1.5f)) continue;
+            if (bestFgIdx < 0 || im.zOrder > bestFgZ) {
+                bestFgIdx = i;
+                bestFgZ = im.zOrder;
+            }
+        }
+        if (bestFgIdx >= 0) {
+            const auto& im = imgs[size_t(bestFgIdx)];
+            return {HitKind::ImageBody, im.id, -1, distance(posPt, im.rect.center())};
         }
     }
 
@@ -670,6 +787,27 @@ HitResult SpatialIndex::hitTest(const ChemGraph& graph,
             }
         }
     }
+    if (best.kind == HitKind::BoxBorder) return best;
+
+    // 7. Background Embedded Raster Images (zOrder <= 0, reverse paint order: highest zOrder, then latest insertion)
+    if (!graph.images().empty()) {
+        int bestIdx = -1;
+        int16_t bestZ = std::numeric_limits<int16_t>::min();
+        const auto& imgs = graph.images();
+        for (int i = int(imgs.size()) - 1; i >= 0; --i) {
+            const auto& im = imgs[size_t(i)];
+            if (im.zOrder > 0 || !im.isVisuallyDrawable()) continue;
+            if (!im.containsWorldPoint(posPt, 1.5f)) continue;
+            if (bestIdx < 0 || im.zOrder > bestZ) {
+                bestIdx = i;
+                bestZ = im.zOrder;
+            }
+        }
+        if (bestIdx >= 0) {
+            const auto& im = imgs[size_t(bestIdx)];
+            return {HitKind::ImageBody, im.id, -1, distance(posPt, im.rect.center())};
+        }
+    }
     return best;
 }
 
@@ -738,6 +876,9 @@ ViewportQueryResult SpatialIndex::queryRect(const ChemGraph& graph, const Rect2D
             ? cbIt->second
             : computeStoichiometryTableLayout(st, "Arial").totalBoundsWithHeaders;
         if (rectPt.intersects(stBox.expanded(4.0f))) out.stoichiometryTableIds.push_back(st.id);
+    }
+    for (const auto& im : graph.images()) {
+        if (rectPt.intersects(im.rotatedWorldBounds())) out.imageIds.push_back(im.id);
     }
 
     CellCoord c0 = toCell({rectPt.minX, rectPt.minY});

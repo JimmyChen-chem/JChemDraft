@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 cmake_minimum_required(VERSION 3.22)
-project(jchemdraft VERSION 0.9.0 LANGUAGES CXX)
+project(jchemdraft VERSION 1.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -11,6 +11,9 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
 option(JCHEMDRAFT_BUILD_TESTS "Build JChemDraft CTest verification suite" ON)
+set(JCHEMDRAFT_DEFAULT_UPDATE_API_URL
+    "https://api.github.com/repos/JimmyChen-chem/JChemDraft/releases/latest"
+    CACHE STRING "Default release API endpoint for update checks")
 
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
@@ -56,10 +59,16 @@ else()
 
     set(VERT_SRC "${CMAKE_CURRENT_SOURCE_DIR}/shaders/sdf_primitive.vert")
     set(FRAG_SRC "${CMAKE_CURRENT_SOURCE_DIR}/shaders/sdf_primitive.frag")
+    set(IMG_VERT_SRC "${CMAKE_CURRENT_SOURCE_DIR}/shaders/image_quad.vert")
+    set(IMG_FRAG_SRC "${CMAKE_CURRENT_SOURCE_DIR}/shaders/image_quad.frag")
     set(VERT_QSB "${SHADER_GEN_DIR}/sdf_primitive.vert.qsb")
     set(FRAG_QSB "${SHADER_GEN_DIR}/sdf_primitive.frag.qsb")
+    set(IMG_VERT_QSB "${SHADER_GEN_DIR}/image_quad.vert.qsb")
+    set(IMG_FRAG_QSB "${SHADER_GEN_DIR}/image_quad.frag.qsb")
     set(VERT_SPV "${SHADER_GEN_DIR}/sdf_primitive.vert.spv")
     set(FRAG_SPV "${SHADER_GEN_DIR}/sdf_primitive.frag.spv")
+    set(IMG_VERT_SPV "${SHADER_GEN_DIR}/image_quad.vert.spv")
+    set(IMG_FRAG_SPV "${SHADER_GEN_DIR}/image_quad.frag.spv")
 
     add_custom_command(
         OUTPUT "${VERT_QSB}" "${VERT_SPV}"
@@ -78,13 +87,31 @@ else()
     )
 
     add_custom_command(
+        OUTPUT "${IMG_VERT_QSB}" "${IMG_VERT_SPV}"
+        COMMAND "${QT_QSB_EXECUTABLE}" -s --glsl "330,300 es" --hlsl 50 --msl 12 -o "${IMG_VERT_QSB}" "${IMG_VERT_SRC}"
+        COMMAND "${QT_QSB_EXECUTABLE}" -s -x spirv,100 -o "${IMG_VERT_SPV}" "${IMG_VERT_QSB}"
+        DEPENDS "${IMG_VERT_SRC}"
+        COMMENT "Compiling image_quad.vert -> SPIR-V / Metal MSL / HLSL / GLSL"
+    )
+
+    add_custom_command(
+        OUTPUT "${IMG_FRAG_QSB}" "${IMG_FRAG_SPV}"
+        COMMAND "${QT_QSB_EXECUTABLE}" -s --glsl "330,300 es" --hlsl 50 --msl 12 -o "${IMG_FRAG_QSB}" "${IMG_FRAG_SRC}"
+        COMMAND "${QT_QSB_EXECUTABLE}" -s -x spirv,100 -o "${IMG_FRAG_SPV}" "${IMG_FRAG_QSB}"
+        DEPENDS "${IMG_FRAG_SRC}"
+        COMMENT "Compiling image_quad.frag -> SPIR-V / Metal MSL / HLSL / GLSL"
+    )
+
+    add_custom_command(
         OUTPUT "${GENERATED_SHADER_HDR}"
         COMMAND "${CMAKE_COMMAND}"
                 "-DVERT_SPV=${VERT_SPV}"
                 "-DFRAG_SPV=${FRAG_SPV}"
+                "-DIMG_VERT_SPV=${IMG_VERT_SPV}"
+                "-DIMG_FRAG_SPV=${IMG_FRAG_SPV}"
                 "-DOUT_HEADER=${GENERATED_SHADER_HDR}"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedSpirv.cmake"
-        DEPENDS "${VERT_SPV}" "${FRAG_SPV}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedSpirv.cmake"
+        DEPENDS "${VERT_SPV}" "${FRAG_SPV}" "${IMG_VERT_SPV}" "${IMG_FRAG_SPV}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedSpirv.cmake"
         COMMENT "Embedding SPIR-V shaders into generated_shaders.hpp"
     )
 endif()
@@ -101,6 +128,8 @@ add_library(xdc_engine STATIC
     src/core/SpatialIndex.cpp
     src/core/IupacNomenclature.cpp
     src/core/IoOpenBabel.cpp
+    src/core/ClipboardCodec.cpp
+    src/core/UpdateChecker.cpp
     src/gpu/SdfGlyphAtlas.cpp
     src/gpu/SceneBatchBuilder.cpp
     src/gpu/VulkanDeviceSelector.cpp
@@ -110,7 +139,19 @@ add_library(xdc_engine STATIC
     src/ui/MainWindow.cpp
 )
 add_dependencies(xdc_engine xdc_shaders)
-target_compile_definitions(xdc_engine PUBLIC JCHEMDRAFT_VERSION_STRING="${PROJECT_VERSION}")
+target_compile_definitions(xdc_engine PUBLIC
+    JCHEMDRAFT_VERSION_STRING="${PROJECT_VERSION}"
+    JCHEMDRAFT_DEFAULT_UPDATE_API_URL="${JCHEMDRAFT_DEFAULT_UPDATE_API_URL}"
+)
+
+if(APPLE)
+    enable_language(OBJC)
+    target_sources(xdc_engine PRIVATE src/core/UpdateTransportMac.m)
+    set_source_files_properties(src/core/UpdateTransportMac.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(xdc_engine PUBLIC "-framework Foundation" "-framework AppKit")
+elseif(WIN32)
+    target_link_libraries(xdc_engine PRIVATE winhttp)
+endif()
 
 target_include_directories(xdc_engine PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
@@ -129,9 +170,15 @@ target_link_libraries(xdc_engine PUBLIC
 
 if(WIN32)
     enable_language(RC)
+    set(JCHEMDRAFT_WIN_RC "${CMAKE_CURRENT_BINARY_DIR}/jchemdraft_win.rc")
+    configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/jchemdraft_win.rc.in"
+        "${JCHEMDRAFT_WIN_RC}"
+        @ONLY
+    )
     add_executable(jchemdraft WIN32
         src/ui/main.cpp
-        resources/jchemdraft_win.rc
+        "${JCHEMDRAFT_WIN_RC}"
     )
 elseif(APPLE)
     set(MACOSX_ICON_FILE "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/JChemDraft.icns")

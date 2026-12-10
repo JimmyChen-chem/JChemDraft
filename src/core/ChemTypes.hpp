@@ -189,6 +189,11 @@ struct Rect2D {
     constexpr float width() const { return maxX - minX; }
     constexpr float height() const { return maxY - minY; }
     constexpr Vec2 center() const { return {(minX + maxX) * 0.5f, (minY + maxY) * 0.5f}; }
+    bool isValid() const noexcept {
+        return std::isfinite(minX) && std::isfinite(minY) &&
+               std::isfinite(maxX) && std::isfinite(maxY) &&
+               maxX > minX && maxY > minY;
+    }
 
     constexpr bool contains(Vec2 p) const {
         return p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY;

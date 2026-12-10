@@ -7,24 +7,33 @@
 namespace xdc {
 
 void PageGrid::setGrid(uint32_t rows, uint32_t cols) {
-    rows_ = std::clamp(rows, 1u, 100u);
-    cols_ = std::clamp(cols, 1u, 100u);
+    rows_ = std::clamp(rows, 1u, kMaxTotalPages);
+    const uint32_t maxCols = std::max(1u, kMaxTotalPages / rows_);
+    cols_ = std::clamp(cols, 1u, maxCols);
 }
 
-void PageGrid::addColumnRight() {
-    if (cols_ < 100u) ++cols_;
+bool PageGrid::addColumnRight() {
+    if (!canAddColumnRight()) return false;
+    ++cols_;
+    return true;
 }
 
-void PageGrid::removeColumnRight() {
-    if (cols_ > 1u) --cols_;
+bool PageGrid::removeColumnRight() {
+    if (!canRemoveColumnRight()) return false;
+    --cols_;
+    return true;
 }
 
-void PageGrid::addRowBottom() {
-    if (rows_ < 100u) ++rows_;
+bool PageGrid::addRowBottom() {
+    if (!canAddRowBottom()) return false;
+    ++rows_;
+    return true;
 }
 
-void PageGrid::removeRowBottom() {
-    if (rows_ > 1u) --rows_;
+bool PageGrid::removeRowBottom() {
+    if (!canRemoveRowBottom()) return false;
+    --rows_;
+    return true;
 }
 
 void PageGrid::toggleOrientation() {

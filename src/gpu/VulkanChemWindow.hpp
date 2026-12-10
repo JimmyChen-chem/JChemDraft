@@ -7,8 +7,11 @@
 #include "SdfGlyphAtlas.hpp"
 #include "VulkanDeviceSelector.hpp"
 
+#include <QImage>
 #include <QKeyEvent>
+#include <QList>
 #include <QMouseEvent>
+#include <QUrl>
 #include <QVulkanInstance>
 #include <QVulkanWindow>
 #include <QWheelEvent>
@@ -17,13 +20,16 @@
 
 namespace xdc {
 
-// Callback invoked each frame on the UI/render coordinator to supply visible SDF instances & camera UBO
+// Callback invoked each frame on the UI/render coordinator to supply visible SDF instances, image items & camera UBO
 using FrameBuildCallback = std::function<void(QSize viewportPx,
                                               float devicePixelRatio,
                                               uint64_t perFrameVramCapBytes,
                                               const SdfGlyphAtlas& atlas,
                                               CameraUBO& outUbo,
                                               std::vector<SdfInstance>& outInstances,
+                                              size_t& outBgCount,
+                                              size_t& outOverlayStart,
+                                              std::vector<GpuImageDrawItem>& outImages,
                                               uint32_t& outCulledCount)>;
 
 class VulkanChemRenderer;
@@ -61,6 +67,8 @@ signals:
     void canvasPinchZoomed(QPointF localPosPx, float scaleDelta);
     void canvasContextMenuRequested(QPointF localPosPx, QPoint globalPosPx);
     void canvasKeyPressed(int key, QString text, Qt::KeyboardModifiers mods);
+    void canvasUrlsDropped(const QList<QUrl>& urls, QPointF localPosPx);
+    void canvasImageDataDropped(const QByteArray& rawBytes, const QImage& image, QPointF localPosPx);
     void telemetryUpdated(const xdc::GpuTelemetry& info);
 
 protected:

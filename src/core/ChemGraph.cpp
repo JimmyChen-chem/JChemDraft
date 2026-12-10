@@ -5,6 +5,9 @@
 #include "Stoichiometry.hpp"
 #include "StyleSheet.hpp"
 #include "SpatialIndex.hpp"
+#include <QFont>
+#include <QFontMetricsF>
+#include <QGuiApplication>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -951,6 +954,7 @@ void ChemGraph::clear() {
     orbitals_.clear();
     tlcPlates_.clear();
     stoichiometryTables_.clear();
+    images_.clear();
     atomIndexById_.clear();
     bondIndexById_.clear();
     arrowIndexById_.clear();
@@ -963,6 +967,7 @@ void ChemGraph::clear() {
     orbitalIndexById_.clear();
     tlcPlateIndexById_.clear();
     stoichiometryTableIndexById_.clear();
+    imageIndexById_.clear();
     adjBonds_.clear();
     nextId_ = 1;
     bumpRevision();
@@ -1000,6 +1005,7 @@ XDC_DEFINE_FINDERS(RingFill, findRingFill, findRingFillMutable, ringFills_, ring
 XDC_DEFINE_FINDERS(OrbitalAnnotation, findOrbital, findOrbitalMutable, orbitals_, orbitalIndexById_)
 XDC_DEFINE_FINDERS(TlcPlateAnnotation, findTlcPlate, findTlcPlateMutable, tlcPlates_, tlcPlateIndexById_)
 XDC_DEFINE_FINDERS(StoichiometryTableAnnotation, findStoichiometryTable, findStoichiometryTableMutable, stoichiometryTables_, stoichiometryTableIndexById_)
+XDC_DEFINE_FINDERS(CanvasImageAnnotation, findImage, findImageMutable, images_, imageIndexById_)
 
 #undef XDC_DEFINE_FINDERS
 
@@ -1190,6 +1196,18 @@ uint32_t ChemGraph::addStoichiometryTable(const StoichiometryTableAnnotation& ta
     return stoichiometryTables_.back().id;
 }
 
+uint32_t ChemGraph::addImage(const CanvasImageAnnotation& imageTemplate) {
+    CanvasImageAnnotation im = imageTemplate;
+    im.id = nextId_++;
+    if (im.rect.minX > im.rect.maxX) std::swap(im.rect.minX, im.rect.maxX);
+    if (im.rect.minY > im.rect.maxY) std::swap(im.rect.minY, im.rect.maxY);
+    im.opacity = std::clamp(im.opacity, 0.0f, 1.0f);
+    imageIndexById_[im.id] = images_.size();
+    images_.push_back(std::move(im));
+    bumpRevision();
+    return images_.back().id;
+}
+
 void ChemGraph::rebuildLookupTables() {
     atomIndexById_.clear();
     bondIndexById_.clear();
@@ -1203,6 +1221,7 @@ void ChemGraph::rebuildLookupTables() {
     orbitalIndexById_.clear();
     tlcPlateIndexById_.clear();
     stoichiometryTableIndexById_.clear();
+    imageIndexById_.clear();
     adjBonds_.clear();
 
     for (size_t i = 0; i < atoms_.size(); ++i) {
@@ -1224,6 +1243,7 @@ void ChemGraph::rebuildLookupTables() {
     for (size_t i = 0; i < orbitals_.size(); ++i) orbitalIndexById_[orbitals_[i].id] = i;
     for (size_t i = 0; i < tlcPlates_.size(); ++i) tlcPlateIndexById_[tlcPlates_[i].id] = i;
     for (size_t i = 0; i < stoichiometryTables_.size(); ++i) stoichiometryTableIndexById_[stoichiometryTables_[i].id] = i;
+    for (size_t i = 0; i < images_.size(); ++i) imageIndexById_[images_[i].id] = i;
 }
 
 void ChemGraph::syncAttachedSymbols() {
@@ -1354,6 +1374,7 @@ XDC_DEFINE_REMOVE(removeRingFill, ringFills_, ringFillIndexById_)
 XDC_DEFINE_REMOVE(removeOrbital, orbitals_, orbitalIndexById_)
 XDC_DEFINE_REMOVE(removeTlcPlate, tlcPlates_, tlcPlateIndexById_)
 XDC_DEFINE_REMOVE(removeStoichiometryTable, stoichiometryTables_, stoichiometryTableIndexById_)
+XDC_DEFINE_REMOVE(removeImage, images_, imageIndexById_)
 
 #undef XDC_DEFINE_REMOVE
 
@@ -1419,6 +1440,9 @@ int ChemGraph::implicitHydrogens(uint32_t atomId) const {
         !a->customLabel.empty()) {
         return 0;
     }
+    if (a->explicitHydrogens.has_value()) {
+        return std::max(0, int(*a->explicitHydrogens));
+    }
     const uint8_t z = a->atomicNumber;
     const int q = int(a->charge);
     ElementInfo info = elementInfo(z);
@@ -1462,13 +1486,45 @@ bool ChemGraph::hasValenceWarning(uint32_t atomId) const {
     int maxVal = maxAllowedNeutralValence(a->atomicNumber);
     if (a->atomicNumber == 6 && a->charge != 0) maxVal = 3;
     if (a->atomicNumber == 8 && a->charge < 0) maxVal = 1;
-    return boSum > maxVal;
+    const int totalVal = boSum + (a->explicitHydrogens.has_value() ? std::max(0, int(*a->explicitHydrogens)) : 0);
+    return totalVal > maxVal;
 }
 
 std::string ChemGraph::editableAtomInitialMarkup(uint32_t atomId) const {
     const Atom* a = findAtom(atomId);
     if (!a) return {};
     if (!a->customLabel.empty()) return a->customLabel;
+
+    // Bonded neutral skeletal carbon displays no label unless explicit H override was set.
+    if (a->atomicNumber == 6 && a->isotope == 0 && a->charge == 0 &&
+        !a->explicitHydrogens.has_value() && !incidentBonds(atomId).empty()) {
+        return {};
+    }
+
+    // Open with the actual rendered atom text (including auto-added hydrogens such as BrH / OH / NH2 / CH4)
+    // so the user can directly edit or delete auto-added hydrogens in the inline text editor.
+    std::string shown;
+    AtomAnchorLayout anc;
+    if (formatAtomLabel(atomId, shown, nullptr, &anc)) {
+        if (a->charge != 0) {
+            std::string chargePart;
+            if (a->charge == 1) chargePart = "+";
+            else if (a->charge == -1) chargePart = "-";
+            else if (a->charge > 1) chargePart = std::to_string(a->charge) + "+";
+            else if (a->charge < -1) chargePart = std::to_string(-a->charge) + "-";
+            if (!chargePart.empty() && shown.size() > chargePart.size() && shown.ends_with(chargePart)) {
+                shown.erase(shown.size() - chargePart.size());
+            }
+        }
+        if (anc.stackedHydrogenSide != 0) {
+            const int nH = implicitHydrogens(atomId);
+            if (nH == 1) shown += "H";
+            else if (nH > 1) shown += "H" + std::to_string(nH);
+        }
+        if (a->italic) shown = "<i>" + shown + "</i>";
+        if (a->bold) shown = "<b>" + shown + "</b>";
+        return shown;
+    }
 
     std::string core;
     if (a->atomicNumber == 1 && a->isotope == 2) {
@@ -1723,7 +1779,7 @@ bool ChemGraph::formatAtomLabel(uint32_t atomId,
     }
 
     const auto inc = incidentBonds(atomId);
-    if (a->atomicNumber == 6 && a->isotope == 0 && a->charge == 0) {
+    if (a->atomicNumber == 6 && a->isotope == 0 && a->charge == 0 && !a->explicitHydrogens.has_value()) {
         if (inc.empty()) {
             outText = "CH4";
             return true;
@@ -2413,6 +2469,12 @@ void ChemGraph::translateSelection(const GraphSelectionSet& sel, Vec2 delta) {
             st->rect.minY += delta.y; st->rect.maxY += delta.y;
         }
     }
+    for (uint32_t imid : sel.images) {
+        if (CanvasImageAnnotation* im = findImageMutable(imid)) {
+            im->rect.minX += delta.x; im->rect.maxX += delta.x;
+            im->rect.minY += delta.y; im->rect.maxY += delta.y;
+        }
+    }
     syncOwnedCaptions(effAtoms, sel.arrows, sel.captions);
     bumpRevision();
 }
@@ -2499,6 +2561,11 @@ void ChemGraph::scaleSelection(const GraphSelectionSet& sel, Vec2 pivot, float s
             scaleRect(st->rect);
         }
     }
+    for (uint32_t imid : sel.images) {
+        if (CanvasImageAnnotation* im = findImageMutable(imid)) {
+            scaleRect(im->rect);
+        }
+    }
     for (auto& tc : captions_) {
         if (!sel.captions.count(tc.id) && tc.hasCustomOffset) {
             bool stereoBondScaled = false;
@@ -2540,6 +2607,12 @@ void ChemGraph::flipAtomsHorizontal(const std::vector<uint32_t>& atomIds, float 
             }
         }
     }
+    for (auto& b : bonds_) {
+        if (b.order == BondOrder::Double && fSet.count(b.atomA) && fSet.count(b.atomB)) {
+            if (b.doubleAlign == DoubleBondAlign::Left) b.doubleAlign = DoubleBondAlign::Right;
+            else if (b.doubleAlign == DoubleBondAlign::Right) b.doubleAlign = DoubleBondAlign::Left;
+        }
+    }
     syncAttachedSymbols();
     syncOwnedCaptions(fSet, {}, {});
     bumpRevision();
@@ -2567,9 +2640,38 @@ void ChemGraph::flipAtomsVertical(const std::vector<uint32_t>& atomIds, float mi
             }
         }
     }
+    for (auto& b : bonds_) {
+        if (b.order == BondOrder::Double && fSet.count(b.atomA) && fSet.count(b.atomB)) {
+            if (b.doubleAlign == DoubleBondAlign::Left) b.doubleAlign = DoubleBondAlign::Right;
+            else if (b.doubleAlign == DoubleBondAlign::Right) b.doubleAlign = DoubleBondAlign::Left;
+        }
+    }
     syncAttachedSymbols();
     syncOwnedCaptions(fSet, {}, {});
     bumpRevision();
+}
+
+static void copyAtomProperties(const Atom& src, Atom& dst) {
+    dst.posZ = src.posZ;
+    dst.isotope = src.isotope;
+    dst.charge = src.charge;
+    dst.explicitHydrogens = src.explicitHydrogens;
+    dst.nodeKind = src.nodeKind;
+    dst.customLabel = src.customLabel;
+    dst.stereoLabel = src.stereoLabel;
+    dst.customFontFamily = src.customFontFamily;
+    dst.customFontSizePt = src.customFontSizePt;
+    dst.bold = src.bold;
+    dst.italic = src.italic;
+    dst.scriptMode = src.scriptMode;
+    dst.autoSubscriptOverride = src.autoSubscriptOverride;
+    dst.customColor = src.customColor;
+    dst.highlightColor = src.highlightColor;
+    dst.newmanRingRadiusPt = src.newmanRingRadiusPt;
+    dst.atomMapNumber = src.atomMapNumber;
+    dst.depthShade3D = src.depthShade3D;
+    dst.ignoreValenceWarning = src.ignoreValenceWarning;
+    dst.hideAutoStereo = src.hideAutoStereo;
 }
 
 ChemGraph ChemGraph::extractSubgraph(const GraphSelectionSet& sel) const {
@@ -2603,23 +2705,7 @@ ChemGraph ChemGraph::extractSubgraph(const GraphSelectionSet& sel) const {
         if (const Atom* a = findAtom(oldId)) {
             uint32_t nid = sub.addAtom(a->pos, a->atomicNumber);
             if (Atom* ma = sub.findAtomMutable(nid)) {
-                ma->posZ = a->posZ;
-                ma->isotope = a->isotope;
-                ma->charge = a->charge;
-                ma->nodeKind = a->nodeKind;
-                ma->customLabel = a->customLabel;
-                ma->stereoLabel = a->stereoLabel;
-                ma->customFontFamily = a->customFontFamily;
-                ma->customFontSizePt = a->customFontSizePt;
-                ma->bold = a->bold;
-                ma->italic = a->italic;
-                ma->scriptMode = a->scriptMode;
-                ma->autoSubscriptOverride = a->autoSubscriptOverride;
-                ma->customColor = a->customColor;
-                ma->highlightColor = a->highlightColor;
-                ma->newmanRingRadiusPt = a->newmanRingRadiusPt;
-                ma->depthShade3D = a->depthShade3D;
-                ma->hideAutoStereo = a->hideAutoStereo;
+                copyAtomProperties(*a, *ma);
             }
             atomMap[oldId] = nid;
         }
@@ -2722,7 +2808,107 @@ ChemGraph ChemGraph::extractSubgraph(const GraphSelectionSet& sel) const {
             sub.addStoichiometryTable(std::move(cp));
         }
     }
+    // Preserve source insertion order so overlapping equal-Z images keep exact visual stacking.
+    for (const auto& im : images_) {
+        if (sel.images.count(im.id)) {
+            sub.addImage(im);
+        }
+    }
     return sub;
+}
+
+void ChemGraph::transformAllObjects(Vec2 srcCenter, float scaleX, float scaleY, float rotRad, Vec2 dstCenter) {
+    if (!std::isfinite(scaleX) || !std::isfinite(scaleY) || !std::isfinite(rotRad)) return;
+    if (std::abs(scaleX) < 1e-4f || std::abs(scaleY) < 1e-4f) return;
+
+    const float cs = std::cos(rotRad);
+    const float sn = std::sin(rotRad);
+    const float rotDeg = rotRad * (180.0f / kPi);
+    const float avgScale = std::sqrt(std::abs(scaleX) * std::abs(scaleY));
+
+    auto xformVec = [&](Vec2 v) -> Vec2 {
+        const float sx = v.x * scaleX;
+        const float sy = v.y * scaleY;
+        return {sx * cs - sy * sn, sx * sn + sy * cs};
+    };
+    auto xformPt = [&](Vec2 p) -> Vec2 {
+        return dstCenter + xformVec(p - srcCenter);
+    };
+    auto xformAxisAlignedRect = [&](const Rect2D& r) -> Rect2D {
+        const Vec2 corners[4] = {
+            xformPt({r.minX, r.minY}),
+            xformPt({r.maxX, r.minY}),
+            xformPt({r.maxX, r.maxY}),
+            xformPt({r.minX, r.maxY})
+        };
+        Rect2D out{corners[0].x, corners[0].y, corners[0].x, corners[0].y};
+        for (int i = 1; i < 4; ++i) out.include(corners[i]);
+        return out;
+    };
+
+    for (auto& a : atoms_) {
+        a.pos = xformPt(a.pos);
+        a.posZ *= avgScale;
+        if (a.customFontSizePt > 1.0f) a.customFontSizePt = std::max(2.0f, a.customFontSizePt * avgScale);
+        if (a.newmanRingRadiusPt > 0.0f) a.newmanRingRadiusPt *= avgScale;
+    }
+    for (auto& b : bonds_) {
+        if (b.customLineWidthPt) *b.customLineWidthPt = std::max(0.15f, *b.customLineWidthPt * avgScale);
+    }
+    for (auto& ar : arrows_) {
+        ar.p0 = xformPt(ar.p0);
+        ar.p1 = xformPt(ar.p1);
+        ar.p2 = xformPt(ar.p2);
+        ar.p3 = xformPt(ar.p3);
+        if (ar.customLineWidthPt) *ar.customLineWidthPt = std::max(0.15f, *ar.customLineWidthPt * avgScale);
+    }
+    for (auto& cv : curves_) {
+        for (auto& pt : cv.anchors) pt = xformPt(pt);
+        cv.lineWidthPt = std::max(0.15f, cv.lineWidthPt * avgScale);
+    }
+    for (auto& bx : boxes_) {
+        bx.rect = xformAxisAlignedRect(bx.rect);
+        bx.lineWidthPt = std::max(0.15f, bx.lineWidthPt * avgScale);
+    }
+    for (auto& br : brackets_) {
+        br.rect = xformAxisAlignedRect(br.rect);
+        br.lineWidthPt = std::max(0.15f, br.lineWidthPt * avgScale);
+    }
+    for (auto& tc : captions_) {
+        tc.pos = xformPt(tc.pos);
+        tc.localOffsetPt = xformVec(tc.localOffsetPt);
+        tc.fontSizePt = std::max(2.0f, tc.fontSizePt * avgScale);
+        tc.angleRad += rotRad;
+    }
+    for (auto& sym : symbols_) {
+        sym.pos = xformPt(sym.pos);
+        sym.offsetFromAtom = xformVec(sym.offsetFromAtom);
+        sym.angleRad += rotRad;
+        sym.sizePt = std::max(1.5f, sym.sizePt * avgScale);
+        sym.lineWidthPt = std::max(0.15f, sym.lineWidthPt * avgScale);
+    }
+    for (auto& ob : orbitals_) {
+        ob.center = xformPt(ob.center);
+        ob.angleRad += rotRad;
+        ob.lengthPt = std::max(2.0f, ob.lengthPt * avgScale);
+    }
+    for (auto& tp : tlcPlates_) {
+        tp.rect = xformAxisAlignedRect(tp.rect);
+        for (auto& sp : tp.spots) sp.radiusPt = std::max(0.8f, sp.radiusPt * avgScale);
+    }
+    for (auto& st : stoichiometryTables_) {
+        st.rect = xformAxisAlignedRect(st.rect);
+        st.fontSizePt = std::max(2.0f, st.fontSizePt * avgScale);
+        st.borderWidthPt = std::max(0.15f, st.borderWidthPt * avgScale);
+    }
+    for (auto& im : images_) {
+        const Vec2 newCtr = xformPt(im.rect.center());
+        const float hw = std::max(1.0f, im.rect.width() * 0.5f * std::abs(scaleX));
+        const float hh = std::max(1.0f, im.rect.height() * 0.5f * std::abs(scaleY));
+        im.rect = {newCtr.x - hw, newCtr.y - hh, newCtr.x + hw, newCtr.y + hh};
+        im.rotationDeg = std::fmod(im.rotationDeg + rotDeg, 360.0f);
+    }
+    bumpRevision();
 }
 
 ChemGraph ChemGraph::extractSubgraph(const std::vector<uint32_t>& selectedAtoms,
@@ -2745,23 +2931,7 @@ GraphSelectionSet ChemGraph::mergeSubgraphWithSelection(const ChemGraph& sub, Ve
     for (const auto& a : sub.atoms()) {
         uint32_t nid = addAtom(a.pos + offsetPt, a.atomicNumber);
         if (Atom* ma = findAtomMutable(nid)) {
-            ma->posZ = a.posZ;
-            ma->isotope = a.isotope;
-            ma->charge = a.charge;
-            ma->nodeKind = a.nodeKind;
-            ma->customLabel = a.customLabel;
-            ma->stereoLabel = a.stereoLabel;
-            ma->customFontFamily = a.customFontFamily;
-            ma->customFontSizePt = a.customFontSizePt;
-            ma->bold = a.bold;
-            ma->italic = a.italic;
-            ma->scriptMode = a.scriptMode;
-            ma->autoSubscriptOverride = a.autoSubscriptOverride;
-            ma->customColor = a.customColor;
-            ma->highlightColor = a.highlightColor;
-            ma->newmanRingRadiusPt = a.newmanRingRadiusPt;
-            ma->depthShade3D = a.depthShade3D;
-            ma->hideAutoStereo = a.hideAutoStereo;
+            copyAtomProperties(a, *ma);
         }
         atomMap[a.id] = nid;
         addedSel.atoms.insert(nid);
@@ -2896,6 +3066,12 @@ GraphSelectionSet ChemGraph::mergeSubgraphWithSelection(const ChemGraph& sub, Ve
         }
         addedSel.stoichiometryTables.insert(addStoichiometryTable(cp));
     }
+    for (const auto& im : sub.images()) {
+        CanvasImageAnnotation cp = im;
+        cp.rect.minX += offsetPt.x; cp.rect.maxX += offsetPt.x;
+        cp.rect.minY += offsetPt.y; cp.rect.maxY += offsetPt.y;
+        addedSel.images.insert(addImage(cp));
+    }
     return addedSel;
 }
 
@@ -2963,8 +3139,284 @@ Rect2D ChemGraph::computeBounds() const {
         addPt({tb.minX - 4.0f, tb.minY - 2.0f});
         addPt({tb.maxX + 4.0f, tb.maxY + 4.0f});
     }
+    for (const auto& im : images_) {
+        Rect2D ib = im.rotatedWorldBounds();
+        if (ib.isValid()) {
+            addPt({ib.minX, ib.minY});
+            addPt({ib.maxX, ib.maxY});
+        }
+    }
     if (!init) return {0.0f, 0.0f, 200.0f, 150.0f};
     return r.expanded(16.0f);
+}
+
+bool ChemGraph::hasAnyDrawableContent() const {
+    return !atoms_.empty() || !bonds_.empty() || !arrows_.empty() || !curves_.empty() ||
+           !boxes_.empty() || !brackets_.empty() || !captions_.empty() || !symbols_.empty() ||
+           !orbitals_.empty() || !tlcPlates_.empty() || !stoichiometryTables_.empty() ||
+           !ringFills_.empty() || !images_.empty();
+}
+
+bool ChemGraph::hasContentInRect(const Rect2D& rect, const StyleSheet* style) const {
+    if (!rect.isValid()) return false;
+    auto ptIn = [&](Vec2 p) { return rect.contains(p); };
+    auto boxHits = [&](const Rect2D& b) { return b.isValid() && b.intersects(rect); };
+    const float defaultFontSizePt = (style && style->fontSizePt > 1.0f) ? style->fontSizePt : 10.0f;
+    const std::string defaultFontFam = (style && !style->fontFamily.empty()) ? style->fontFamily : "Arial";
+    auto measureTextWidthPt = [&](const std::string& markup,
+                                  float fontSizePt,
+                                  bool autoSub = true,
+                                  const std::string& famOverride = {},
+                                  bool baseBold = false,
+                                  bool baseItalic = false,
+                                  int* outLineCount = nullptr) -> float {
+        if (outLineCount) *outLineCount = 0;
+        if (markup.empty()) return 0.0f;
+        const QString rawQ = QString::fromUtf8(markup.data(), static_cast<qsizetype>(markup.size()));
+        const QStringList lines = rawQ.split(QLatin1Char('\n'));
+        if (outLineCount) *outLineCount = std::max(1, int(lines.size()));
+        if (qobject_cast<QGuiApplication*>(QCoreApplication::instance()) != nullptr) {
+            constexpr double kScale = 8.0;
+            const QString qFam = QString::fromStdString(famOverride.empty() ? defaultFontFam : famOverride);
+            double maxW = 0.0;
+            for (const QString& ln : lines) {
+                const auto runs = parseChemRichTextLine(ln.toStdString(), baseBold, baseItalic, TextScriptMode::Normal, autoSub);
+                double lineW = 0.0;
+                for (const auto& r : runs) {
+                    const QString qstr = QString::fromUtf8(r.utf8Text.data(), static_cast<qsizetype>(r.utf8Text.size()));
+                    if (qstr.isEmpty()) continue;
+                    const float sc = (r.script == TextScriptMode::Normal) ? 1.0f : 0.72f;
+                    QFont f(qFam);
+                    f.setPixelSize(std::max(12, int(std::round(double(fontSizePt) * double(sc) * kScale))));
+                    f.setBold(r.bold);
+                    f.setItalic(r.italic);
+                    QFontMetricsF fm(f);
+                    const double pxSz = double(fontSizePt) * double(sc) * kScale;
+                    double unkernedW = 0.0;
+                    for (const uint cp : qstr.toUcs4()) {
+                        const char32_t c32 = static_cast<char32_t>(cp);
+                        const QString g = QString::fromUcs4(&c32, 1);
+                        const double adv = fm.horizontalAdvance(g);
+                        const double defAdv = ((cp >= 0x2E80u) ? 1.0 : 0.55) * pxSz;
+                        unkernedW += (adv > 0.05 * pxSz) ? adv : defAdv;
+                    }
+                    const double runW = std::max({fm.horizontalAdvance(qstr), fm.tightBoundingRect(qstr).width(), unkernedW});
+                    lineW += runW / kScale;
+                }
+                maxW = std::max(maxW, lineW);
+            }
+            return float(maxW);
+        }
+        const std::string clean = stripChemMarkup(markup);
+        if (clean.empty()) return 0.0f;
+        float maxEm = 0.0f, curEm = 0.0f;
+        for (unsigned char uch : clean) {
+            if (uch == '\n') { maxEm = std::max(maxEm, curEm); curEm = 0.0f; continue; }
+            if (uch < 0x80) curEm += 0.98f;
+            else if ((uch & 0xC0) != 0x80) curEm += (uch >= 0xE0) ? 1.08f : 0.92f;
+        }
+        maxEm = std::max(maxEm, curEm);
+        return std::max(maxEm, 1.0f) * fontSizePt;
+    };
+    auto segmentHitsRect = [&](Vec2 a, Vec2 b, float pad) {
+        const Rect2D expanded = rect.expanded(pad);
+        if (expanded.contains(a) || expanded.contains(b)) return true;
+        Rect2D segBox{std::min(a.x, b.x), std::min(a.y, b.y), std::max(a.x, b.x), std::max(a.y, b.y)};
+        if (!segBox.intersects(expanded)) return false;
+        // Liang-Barsky segment vs axis-aligned rectangle intersection
+        float t0 = 0.0f, t1 = 1.0f;
+        const float dx = b.x - a.x;
+        const float dy = b.y - a.y;
+        const float p[4] = {-dx, dx, -dy, dy};
+        const float q[4] = {a.x - expanded.minX, expanded.maxX - a.x,
+                            a.y - expanded.minY, expanded.maxY - a.y};
+        for (int i = 0; i < 4; ++i) {
+            if (std::abs(p[i]) < 1e-6f) {
+                if (q[i] < 0.0f) return false;
+            } else {
+                const float r = q[i] / p[i];
+                if (p[i] < 0.0f) {
+                    if (r > t1) return false;
+                    if (r > t0) t0 = r;
+                } else {
+                    if (r < t0) return false;
+                    if (r < t1) t1 = r;
+                }
+            }
+        }
+        return t0 <= t1;
+    };
+
+    for (const auto& a : atoms_) {
+        if (ptIn(a.pos)) return true;
+        Rect2D lblBox = estimateAtomLabelRect(*this, a, defaultFontSizePt);
+        std::string lblText;
+        AtomLabelAlign al = AtomLabelAlign::Center;
+        AtomAnchorLayout anc;
+        if (formatAtomLabel(a.id, lblText, &al, &anc)) {
+            const float atomFs = (a.customFontSizePt > 1.0f) ? a.customFontSizePt : defaultFontSizePt;
+            const std::string& atomFam = a.customFontFamily.empty() ? defaultFontFam : a.customFontFamily;
+            const float measuredW = measureTextWidthPt(
+                lblText, atomFs, a.autoSubscriptOverride.value_or(true), atomFam, a.bold, a.italic);
+            const float hh = atomFs * 0.65f + 1.5f;
+            Rect2D measBox{};
+            if (al == AtomLabelAlign::FirstAtomAnchor) {
+                measBox = {a.pos.x - atomFs * 0.45f, a.pos.y - hh, a.pos.x + measuredW + 1.5f, a.pos.y + hh};
+            } else if (al == AtomLabelAlign::LastAtomAnchor) {
+                measBox = {a.pos.x - measuredW - 1.5f, a.pos.y - hh, a.pos.x + atomFs * 0.45f, a.pos.y + hh};
+            } else {
+                const float hw = measuredW * 0.5f + 1.5f;
+                measBox = {a.pos.x - hw, a.pos.y - hh, a.pos.x + hw, a.pos.y + hh};
+            }
+            if (anc.stackedHydrogenSide != 0) {
+                if (anc.stackedHydrogenSide < 0) measBox.minY -= atomFs * 1.15f;
+                else measBox.maxY += atomFs * 1.15f;
+            }
+            if (lblBox.isValid()) {
+                lblBox.include({measBox.minX, measBox.minY});
+                lblBox.include({measBox.maxX, measBox.maxY});
+            } else {
+                lblBox = measBox;
+            }
+        }
+        if (boxHits(lblBox)) return true;
+    }
+    for (const auto& b : bonds_) {
+        const Atom* a0 = findAtom(b.atomA);
+        const Atom* a1 = findAtom(b.atomB);
+        const float bw = b.customLineWidthPt.value_or(style ? style->lineWidthPt : 0.6f);
+        if (a0 && a1 && segmentHitsRect(a0->pos, a1->pos, std::max(2.5f, bw * 1.5f))) return true;
+    }
+    for (const auto& ar : arrows_) {
+        const float pad = std::max(2.0f, ar.customLineWidthPt.value_or(style ? style->lineWidthPt : 0.6f) * 0.5f + 2.0f);
+        if (boxHits(estimateArrowBounds(ar).expanded(pad))) return true;
+    }
+    for (const auto& cv : curves_) {
+        if (cv.anchors.empty()) continue;
+        Rect2D b{cv.anchors[0].x, cv.anchors[0].y, cv.anchors[0].x, cv.anchors[0].y};
+        for (const auto& p : cv.anchors) b.include(p);
+        if (boxHits(b.expanded(std::max(1.5f, cv.lineWidthPt * 0.5f)))) return true;
+    }
+    for (const auto& bx : boxes_) {
+        if (boxHits(bx.rect.expanded(std::max(1.5f, bx.lineWidthPt * 0.5f)))) return true;
+    }
+    for (const auto& br : brackets_) {
+        Rect2D brBox = br.rect.expanded(std::max(2.0f, br.lineWidthPt * 0.5f));
+        const float subFs = std::max(8.5f, defaultFontSizePt * 0.92f);
+        if (!br.topRightSuperscript.empty()) {
+            const float wSup = measureTextWidthPt(br.topRightSuperscript, subFs, false);
+            brBox.include({br.rect.maxX + 2.5f + wSup + 2.0f, br.rect.minY - subFs * 0.6f});
+            brBox.include({br.rect.maxX + 2.5f + wSup + 2.0f, br.rect.minY + 5.0f + subFs * 0.4f});
+        }
+        if (!br.bottomRightSubscript.empty()) {
+            const float wSub = measureTextWidthPt(br.bottomRightSubscript, subFs, false);
+            brBox.include({br.rect.maxX + 2.5f + wSub + 2.0f, br.rect.maxY - subFs * 0.8f});
+            brBox.include({br.rect.maxX + 2.5f + wSub + 2.0f, br.rect.maxY + 1.0f + subFs * 0.5f});
+        }
+        if (boxHits(brBox)) return true;
+    }
+    for (const auto& s : symbols_) {
+        float sr = std::max(4.5f, s.sizePt * 0.55f);
+        if (boxHits({s.pos.x - sr, s.pos.y - sr, s.pos.x + sr, s.pos.y + sr})) return true;
+    }
+    for (const auto& tc : captions_) {
+        Rect2D capWorld = estimateCaptionWorldBounds(tc);
+        const float fs = (tc.fontSizePt > 1.0f) ? tc.fontSizePt : defaultFontSizePt;
+        const std::string& capFam = tc.fontFamily.empty() ? defaultFontFam : tc.fontFamily;
+        int lineCount = 1;
+        const float measuredW = measureTextWidthPt(
+            tc.text, fs, tc.autoFormulaSubscript, capFam, tc.bold, tc.italic, &lineCount);
+        const float lineH = fs * 1.32f;
+        const float totalH = std::max(fs * 1.25f, float(std::max(1, lineCount)) * lineH);
+        const Rect2D estLocal = estimateCaptionRect(tc);
+        Rect2D measLocal{
+            tc.pos.x - 1.5f,
+            tc.pos.y - fs * 0.95f,
+            tc.pos.x + std::max(measuredW, estLocal.width()) + 1.5f,
+            tc.pos.y - fs * 0.95f + std::max(totalH, estLocal.height()) + 1.5f
+        };
+        if (std::abs(tc.angleRad) >= 1e-4f) {
+            const Vec2 ctr = estLocal.center();
+            const float c = std::cos(tc.angleRad), s = std::sin(tc.angleRad);
+            const Vec2 corners[4] = {
+                {measLocal.minX, measLocal.minY}, {measLocal.maxX, measLocal.minY},
+                {measLocal.maxX, measLocal.maxY}, {measLocal.minX, measLocal.maxY}
+            };
+            Rect2D rotMeas{1e9f, 1e9f, -1e9f, -1e9f};
+            for (const Vec2& cp : corners) {
+                const Vec2 d = cp - ctr;
+                rotMeas.include({ctr.x + d.x * c - d.y * s, ctr.y + d.x * s + d.y * c});
+            }
+            measLocal = rotMeas;
+        }
+        if (capWorld.isValid()) {
+            capWorld.include({measLocal.minX, measLocal.minY});
+            capWorld.include({measLocal.maxX, measLocal.maxY});
+        } else {
+            capWorld = measLocal;
+        }
+        if (boxHits(capWorld)) return true;
+    }
+    for (const auto& ob : orbitals_) {
+        if (boxHits({ob.center.x - ob.lengthPt, ob.center.y - ob.lengthPt,
+                     ob.center.x + ob.lengthPt, ob.center.y + ob.lengthPt})) return true;
+    }
+    for (const auto& tp : tlcPlates_) {
+        // Compute full rendered TLC plate bounds using exact QFontMetricsF and spot capsule end radii.
+        Rect2D tb = tp.rect.expanded(1.5f);
+        if (!tp.eluentText.empty()) {
+            const float hw = measureTextWidthPt(tp.eluentText, 7.0f) * 0.5f + 2.0f;
+            const float cx = tp.rect.center().x;
+            tb.include({cx - hw, tp.rect.minY - 12.8f});
+            tb.include({cx + hw, tp.rect.minY});
+        }
+        const int lanes = std::max(1, tp.numLanes);
+        for (int li = 0; li < lanes && li < int(tp.laneCaptions.size()); ++li) {
+            if (tp.laneCaptions[size_t(li)].empty()) continue;
+            const float xLane = tp.rect.minX + tp.rect.width() * (float(li) + 0.5f) / float(lanes);
+            const float hw = measureTextWidthPt(tp.laneCaptions[size_t(li)], 7.2f) * 0.5f + 2.0f;
+            tb.include({xLane - hw, tp.rect.maxY + 2.0f});
+            tb.include({xLane + hw, tp.rect.maxY + 13.8f});
+        }
+        const float yBase = tp.rect.minY + tp.rect.height() * tp.baselineRatio;
+        const float yFront = tp.rect.minY + tp.rect.height() * tp.solventFrontRatio;
+        for (const auto& sp : tp.spots) {
+            const int li = std::clamp(sp.laneIndex, 0, lanes - 1);
+            const float x = tp.rect.minX + tp.rect.width() * (float(li) + 0.5f) / float(lanes);
+            const float y = yBase - std::clamp(sp.rf, 0.0f, 1.0f) * (yBase - yFront);
+            const float strokePad = sp.hollowUv ? 0.5f : 0.0f;
+            const float tailDown = (sp.tailing > 0.05f)
+                ? (sp.radiusPt * (1.5f + sp.tailing * 2.2f) + sp.radiusPt * 0.25f + strokePad)
+                : (sp.radiusPt + strokePad);
+            tb.include({x - sp.radiusPt - strokePad - 1.0f, y - sp.radiusPt - strokePad - 1.0f});
+            tb.include({x + sp.radiusPt + strokePad + 1.0f, y + tailDown + 1.0f});
+            if (tp.showRfLabels && sp.showRf) {
+                std::ostringstream oss;
+                oss << std::fixed << std::setprecision(std::clamp(sp.rfDecimals, 2, 4)) << "<i>R</i><sub>f</sub>=" << sp.rf;
+                const float rfW = measureTextWidthPt(oss.str(), 6.6f, false) + 2.0f;
+                tb.include({x + sp.radiusPt + 2.2f, y - 4.0f});
+                tb.include({x + sp.radiusPt + 2.2f + rfW, y + 6.8f});
+            }
+        }
+        if (boxHits(tb)) return true;
+    }
+    for (const auto& st : stoichiometryTables_) {
+        const std::string& fam = st.fontFamily.empty() ? defaultFontFam : st.fontFamily;
+        Rect2D tb = computeStoichiometryTableLayout(st, fam).totalBoundsWithHeaders;
+        if (boxHits(tb)) return true;
+    }
+    for (const auto& im : images_) {
+        if (boxHits(im.rotatedWorldBounds())) return true;
+    }
+    for (const auto& rf : ringFills_) {
+        if (rf.atomIds.empty()) continue;
+        Rect2D b{1e9f, 1e9f, -1e9f, -1e9f};
+        for (uint32_t aid : rf.atomIds) {
+            if (const Atom* a = findAtom(aid)) b.include(a->pos);
+        }
+        if (boxHits(b)) return true;
+    }
+    return false;
 }
 
 std::vector<uint32_t> ChemGraph::findSmallestRingForBond(uint32_t bondId) const {

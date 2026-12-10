@@ -9,8 +9,8 @@ authors:
     orcid: "https://orcid.org/0009-0002-7988-7523"
     email: "jimmy@hajimmy.top"
     website: "https://www.hajimmy.top/jchemdraft"
-version: "0.9.0"
-doi: "10.5281/zenodo.24890029"
+version: "1.0.0"
+doi: "10.5281/zenodo.24877397"
 identifiers:
   - type: doi
     value: "10.26434/chemrxiv.15013510/v1"
@@ -38,7 +38,7 @@ preferred-citation:
   year: 2026
   doi: "10.26434/chemrxiv.15013510/v1"
   url: "https://doi.org/10.26434/chemrxiv.15013510/v1"
-date-released: "2026-12-09"
+date-released: "2026-12-11"
 license: GPL-3.0-or-later
 repository-code: "https://github.com/JimmyChen-chem/JChemDraft"
 url: "https://www.hajimmy.top/jchemdraft"

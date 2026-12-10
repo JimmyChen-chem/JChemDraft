@@ -23,7 +23,8 @@ namespace xdc {
 // - Separate <fragment> per molecule (keeping multicenter/variable attachments with their host atoms)
 // - Visible grouped primitives + hidden persistent <objecttag Name="JChemDraftStoichiometryTableV1"> for tables
 // - Hidden persistent <objecttag Name="JChemDraftExtensionV1"> on <CDXML> for lossless JChemDraft round-trips
-std::string writeStrictCdxmlString(const ChemGraph& graph, const StyleSheet& style, const PageGrid& pages);
+std::string writeStrictCdxmlString(const ChemGraph& graph, const StyleSheet& style, const PageGrid& pages,
+                                   bool omitImages = false, bool* outOk = nullptr);
 
 struct CdxmlReadIdMaps {
     std::unordered_map<uint32_t, uint32_t> nodeToAtom;
@@ -35,6 +36,7 @@ struct CdxmlReadIdMaps {
     std::unordered_map<uint32_t, uint32_t> captionToCaption;
     std::unordered_map<uint32_t, uint32_t> tlcToTlc;
     std::unordered_map<uint32_t, uint32_t> cmaToRingFill;
+    std::unordered_map<uint32_t, uint32_t> imageToImage;
 };
 
 struct DecodedStoichTableEntry {

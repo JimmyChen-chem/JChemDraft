@@ -1227,9 +1227,11 @@ BatchBuildStats SceneBatchBuilder::buildInstances(const ChemGraph& graph,
                                                   const Rect2D& visibleViewportPt,
                                                   const CanvasOverlayState& overlay,
                                                   uint64_t vramCapBytes,
-                                                  std::vector<SdfInstance>& outInstances) {
+                                                  std::vector<SdfInstance>& outInstances,
+                                                  std::vector<GpuImageDrawItem>* outImages) {
     BatchBuildStats stats{};
     outInstances.clear();
+    if (outImages) outImages->clear();
     atlas.beginFrame();
 
     uint64_t atlasBytes = atlas.vramBytes();
@@ -1276,6 +1278,7 @@ BatchBuildStats SceneBatchBuilder::buildInstances(const ChemGraph& graph,
             }
         }
     }
+    stats.bgInstanceCount = outInstances.size();
 
     // 2. Seamless Colored Ring Fills
     for (const auto& rf : graph.ringFills()) {
@@ -1305,10 +1308,28 @@ BatchBuildStats SceneBatchBuilder::buildInstances(const ChemGraph& graph,
 
     // 3. Viewport Frustum Query
     ViewportQueryResult vis = spatialIndex.queryRect(graph, visibleViewportPt.expanded(style.fixedBondLengthPt * 2.5f));
-    size_t totalGraphPrims = graph.atoms().size() + graph.bonds().size() + graph.arrows().size() + graph.curves().size() + graph.boxes().size();
-    size_t visGraphPrims = vis.atomIds.size() + vis.bondIds.size() + vis.arrowIds.size() + vis.curveIds.size() + vis.boxIds.size();
+    size_t totalGraphPrims = graph.atoms().size() + graph.bonds().size() + graph.arrows().size() +
+                             graph.curves().size() + graph.boxes().size() + graph.images().size();
+    size_t visGraphPrims = vis.atomIds.size() + vis.bondIds.size() + vis.arrowIds.size() +
+                           vis.curveIds.size() + vis.boxIds.size() + vis.imageIds.size();
     if (totalGraphPrims > visGraphPrims) {
         stats.culledPrimitives = static_cast<uint32_t>(totalGraphPrims - visGraphPrims);
+    }
+
+    if (outImages && !vis.imageIds.empty()) {
+        outImages->reserve(vis.imageIds.size());
+        for (uint32_t iid : vis.imageIds) {
+            const CanvasImageAnnotation* im = graph.findImage(iid);
+            if (!im || !im->isVisuallyDrawable()) continue;
+            GpuImageDrawItem item;
+            item.id = im->id;
+            item.rect = im->rect;
+            item.rotationRad = im->rotationDeg * (kPi / 180.0f);
+            item.opacity = std::clamp(im->opacity, 0.0f, 1.0f);
+            item.zOrder = im->zOrder;
+            item.blob = im->blob;
+            outImages->push_back(std::move(item));
+        }
     }
 
     // 3b. Fluorescent Skeleton & Atom-Name Marker Highlights (seamless uniform glow underneath bonds & text!)
@@ -1850,6 +1871,133 @@ BatchBuildStats SceneBatchBuilder::buildInstances(const ChemGraph& graph,
                 Vec2 nrm = (a1->pos - a0->pos).normalized().perp();
                 emitStereoDescriptor(b->stereoLabel, mid - nrm * (style.fontSizePt * 0.85f), style.fontSizePt * 0.78f, cipCol, atlas, maxInstances, outInstances);
             }
+        }
+    }
+
+    stats.overlayStartInstance = outInstances.size();
+
+    // 10b. Embedded Image Selection Outlines, 8 Resize/Stretch Handles, Top Rotation Handle & Interactive Crop Overlay
+    for (uint32_t iid : vis.imageIds) {
+        const bool isCroppingThis = (overlay.imageCropActive && overlay.cropImageId == iid);
+        const bool isSelected = overlay.sel.images.count(iid) > 0 || isCroppingThis;
+        const bool isHovered = (overlay.hoverHit.kind == HitKind::ImageBody && overlay.hoverHit.id == iid) ||
+                               (overlay.hoverHit.kind == HitKind::ImageCorner && overlay.hoverHit.id == iid) ||
+                               (overlay.hoverHit.kind == HitKind::ImageEdge && overlay.hoverHit.id == iid) ||
+                               (overlay.hoverHit.kind == HitKind::ImageRotateHandle && overlay.hoverHit.id == iid);
+        if (!isSelected && !isHovered) continue;
+        const CanvasImageAnnotation* im = graph.findImage(iid);
+        if (!im || !im->isVisuallyDrawable()) continue;
+
+        Vec2 corners[4], edges[4], rotHandle{};
+        computeImageHandlesWorld(*im, overlay.imageRotateHandleStemPt, corners, edges, rotHandle);
+
+        if (isCroppingThis) {
+            // Dimmed outline of the original image boundary + bold dark crop box & 8 L-bracket/bar crop handles
+            const ColorRGBA origCol = ColorRGBA::fromHex(0x64748B, 0.55f);
+            for (int e = 0; e < 4 && outInstances.size() < maxInstances; ++e) {
+                outInstances.push_back(SdfInstance::makeSegment(corners[e], corners[(e + 1) % 4], 0.35f, origCol, false, 3.0f, 0.50f));
+            }
+            Vec2 cCorners[4], cEdges[4];
+            computeImageCropHandlesWorld(*im, overlay.cropUvRect, cCorners, cEdges);
+
+            // Translucent dark scrim over cropped-away margins using rotated thick segments (works at any rotation angle!)
+            const float u0 = std::clamp(overlay.cropUvRect.minX, 0.0f, 1.0f);
+            const float v0 = std::clamp(overlay.cropUvRect.minY, 0.0f, 1.0f);
+            const float u1 = std::clamp(overlay.cropUvRect.maxX, u0, 1.0f);
+            const float v1 = std::clamp(overlay.cropUvRect.maxY, v0, 1.0f);
+            const Vec2 ctr = im->rect.center();
+            const float rad = im->rotationDeg * (kPi / 180.0f);
+            const bool rot = (std::abs(im->rotationDeg) >= 1e-3f);
+            const float cs = rot ? std::cos(rad) : 1.0f;
+            const float sn = rot ? std::sin(rad) : 0.0f;
+            auto toW = [&](Vec2 lp) -> Vec2 {
+                if (!rot) return lp;
+                Vec2 d = lp - ctr;
+                return {ctr.x + d.x * cs - d.y * sn, ctr.y + d.x * sn + d.y * cs};
+            };
+            const float rw = im->rect.width(), rh = im->rect.height();
+            const ColorRGBA scrim = ColorRGBA::fromHex(0x0F172A, 0.48f);
+            auto emitScrimStrip = [&](float x0, float y0, float x1, float y1) {
+                const float w = x1 - x0, h = y1 - y0;
+                if (w <= 1e-3f || h <= 1e-3f || outInstances.size() >= maxInstances) return;
+                if (w >= h) {
+                    const float ym = (y0 + y1) * 0.5f;
+                    outInstances.push_back(SdfInstance::makeSegment(toW({x0, ym}), toW({x1, ym}), h * 0.5f, scrim, true));
+                } else {
+                    const float xm = (x0 + x1) * 0.5f;
+                    outInstances.push_back(SdfInstance::makeSegment(toW({xm, y0}), toW({xm, y1}), w * 0.5f, scrim, true));
+                }
+            };
+            const float lx0 = im->rect.minX + rw * u0, lx1 = im->rect.minX + rw * u1;
+            const float ly0 = im->rect.minY + rh * v0, ly1 = im->rect.minY + rh * v1;
+            emitScrimStrip(im->rect.minX, im->rect.minY, im->rect.maxX, ly0); // top band
+            emitScrimStrip(im->rect.minX, ly1, im->rect.maxX, im->rect.maxY); // bottom band
+            emitScrimStrip(im->rect.minX, ly0, lx0, ly1);                     // left middle band
+            emitScrimStrip(lx1, ly0, im->rect.maxX, ly1);                     // right middle band
+
+            const ColorRGBA cropBorder = ColorRGBA::fromHex(0xFFFFFF, 0.96f);
+            const ColorRGBA cropDash = ColorRGBA::fromHex(0x0F172A, 0.88f);
+            for (int e = 0; e < 4 && outInstances.size() + 2 <= maxInstances; ++e) {
+                outInstances.push_back(SdfInstance::makeSegment(cCorners[e], cCorners[(e + 1) % 4], 0.55f, cropBorder));
+                outInstances.push_back(SdfInstance::makeSegment(cCorners[e], cCorners[(e + 1) % 4], 0.35f, cropDash, false, 4.0f, 0.50f));
+            }
+            const ColorRGBA cFill = ColorRGBA::fromHex(0x0F172A, 0.95f);
+            for (int hi = 0; hi < 8 && outInstances.size() + 2 <= maxInstances; ++hi) {
+                const Vec2 pt = (hi < 4) ? cCorners[hi] : cEdges[hi - 4];
+                const bool hot = (overlay.hoverCropHandle == hi);
+                const float r = (hi < 4) ? (hot ? 2.5f : 2.0f) : (hot ? 2.2f : 1.75f);
+                const ColorRGBA fill = hot ? ColorRGBA::fromHex(0xF59E0B, 0.95f) : cFill;
+                const ColorRGBA rim = hot ? ColorRGBA::fromHex(0xF59E0B, 0.98f) : cropBorder;
+                outInstances.push_back(SdfInstance::makeRoundedBox(
+                    {pt.x - r, pt.y - r}, {pt.x + r, pt.y + r}, 0.5f, -1.0f, 0.0f, fill));
+                outInstances.push_back(SdfInstance::makeRoundedBox(
+                    {pt.x - r, pt.y - r}, {pt.x + r, pt.y + r}, 0.5f, 0.45f, 0.0f, rim));
+            }
+            continue;
+        }
+
+        const ColorRGBA edgeCol = (overlay.eraserHoverActive && isHovered)
+            ? ColorRGBA::fromHex(0xEF4444, 0.90f)
+            : (isSelected ? ColorRGBA::fromHex(0x2563EB, 0.85f) : ColorRGBA::fromHex(0x3B82F6, 0.55f));
+        const float dashP = isSelected ? 4.5f : 3.5f;
+        for (int e = 0; e < 4 && outInstances.size() < maxInstances; ++e) {
+            outInstances.push_back(SdfInstance::makeSegment(corners[e], corners[(e + 1) % 4], 0.42f, edgeCol, false, dashP, 0.50f));
+        }
+        if (overlay.singleSelectedImageId() == iid && !overlay.hasSelectionFrame && outInstances.size() + 20 <= maxInstances) {
+            const ColorRGBA cFill = ColorRGBA::fromHex(0xFFFFFF, 1.0f);
+            // 4 corner resize handles
+            for (int ci = 0; ci < 4; ++ci) {
+                const bool hotCorner = (overlay.hoverHit.kind == HitKind::ImageCorner &&
+                                        overlay.hoverHit.id == iid && overlay.hoverHit.subIndex == ci);
+                const float r = hotCorner ? 2.4f : 1.9f;
+                const ColorRGBA cRim = hotCorner ? ColorRGBA::fromHex(0xF59E0B, 0.98f) : ColorRGBA::fromHex(0x2563EB, 0.96f);
+                outInstances.push_back(SdfInstance::makeRoundedBox(
+                    {corners[ci].x - r, corners[ci].y - r}, {corners[ci].x + r, corners[ci].y + r},
+                    0.6f, -1.0f, 0.0f, cFill));
+                outInstances.push_back(SdfInstance::makeRoundedBox(
+                    {corners[ci].x - r, corners[ci].y - r}, {corners[ci].x + r, corners[ci].y + r},
+                    0.6f, 0.55f, 0.0f, cRim));
+            }
+            // 4 edge midpoint stretch handles
+            for (int ei = 0; ei < 4; ++ei) {
+                const bool hotEdge = (overlay.hoverHit.kind == HitKind::ImageEdge &&
+                                      overlay.hoverHit.id == iid && overlay.hoverHit.subIndex == ei);
+                const float r = hotEdge ? 2.1f : 1.65f;
+                const ColorRGBA eRim = hotEdge ? ColorRGBA::fromHex(0xF59E0B, 0.98f) : ColorRGBA::fromHex(0x0284C7, 0.95f);
+                outInstances.push_back(SdfInstance::makeRoundedBox(
+                    {edges[ei].x - r, edges[ei].y - r}, {edges[ei].x + r, edges[ei].y + r},
+                    0.5f, -1.0f, 0.0f, cFill));
+                outInstances.push_back(SdfInstance::makeRoundedBox(
+                    {edges[ei].x - r, edges[ei].y - r}, {edges[ei].x + r, edges[ei].y + r},
+                    0.5f, 0.50f, 0.0f, eRim));
+            }
+            // Top stem + circular rotation handle
+            const bool hotRot = (overlay.hoverHit.kind == HitKind::ImageRotateHandle && overlay.hoverHit.id == iid);
+            const ColorRGBA rotRim = hotRot ? ColorRGBA::fromHex(0xF59E0B, 1.0f) : ColorRGBA::fromHex(0x2563EB, 0.96f);
+            outInstances.push_back(SdfInstance::makeSegment(edges[0], rotHandle, 0.35f, edgeCol));
+            const float rr = hotRot ? 3.0f : 2.5f;
+            outInstances.push_back(SdfInstance::makeCircle(rotHandle, rr, -1.0f, cFill));
+            outInstances.push_back(SdfInstance::makeCircle(rotHandle, rr, 0.65f, rotRim));
         }
     }
 

@@ -32,18 +32,18 @@ Implemented in modern **C++20** with **Qt 6**, the software combines a multi-cor
 
 ---
 
-## What's New in v0.9.0
+## What's New in v1.0.0
 
 ### New Features
-- **Interactive Reaction Stoichiometry Table Tool (TLC Lab Palette):** Marquee-select any reaction scheme (or trigger from an existing selection) under the TLC laboratory-recording flyout to automatically generate an editable, publication-formatted (`Arial` 8.5 pt, `Reactants` | `Products`) stoichiometry table rendered natively through the Vulkan SDF instanced GPU pipeline.
-- **Direction- & Thickness-Agnostic Reaction Perception:** Recognizes reaction arrows of arbitrary stroke width, style, and orientation (straight, curved, start-tip-only, `PenCurve`, retrosynthetic reversed-flow, and rotated Unicode arrow captions) while excluding resonance arrows and electron-pushing pushers; groups above/below arrow conditions uniformly on the `Reactants` side, sorts species along reaction flow, and merges adjacent opposite-charge ion pairs.
-- **Built-in Chemical Reagent Abbreviation Library & Disambiguation Dialog:** Resolves ~200 common organic reagents, bases, catalysts, and solvents with explicit multi-candidate disambiguation (displaying full chemical name, Hill formula, MW, and opt-in reference density) alongside manual formula entry.
-- **Global Reactive Stoichiometry Calculator & Progressive Unit Ladders:** Dynamically links `Equivalents`, `Sample Mass`, `%Weight` assay purity compensation, `Molarity`, `Density`, `Volume`, `Reactant Moles`, `Reactant Mass`, `Limiting?`, `%Completion`, `Measured Mass`, `Purity`, `Product Mass/Moles`, and `%Yield`, with automatic bounded unit scaling (`kg–g–mg`, `mol–mmol`, `L–mL–μL` with Greek `μ`) and one-click Word / Excel / ELN clipboard export.
+- **Embedded Image Workflow (Drag-and-Drop, GPU Rendering, Rotate, Stretch, Crop & Cut):** Insert images via drag-and-drop or `File → Insert Image…` with instanced Vulkan GPU rendering, top-handle rotation (`Shift` 15° snap), 4-corner proportional resize, 4-edge independent stretching (opposite-edge pinning when rotated), interactive on-canvas crop mode, and full CDXML `<embeddedobject>` / SVG / PDF compatibility.
+- **Seamless Cross-Window & External Clipboard Interop:** Copy and paste editable chemistry across windows and external tools via CDXML/CDX/MDL clipboard formats plus PNG `iTXt` and SVG `<metadata>` recovery (double-click embedded-chemistry PNGs to unpack in place).
+- **Clockwise & Counter-Clockwise Arc Arrows and 1e⁻ / 2e⁻ Pushers:** Expanded the Arrow & Atom Mapping palette (`3×6`) with dedicated clockwise and counter-clockwise `270°/180°/120°/90°` circular arcs and clockwise/counter-clockwise radical (`•`) and lone-pair (`••`) pushers, plus live `Shift` flip.
+- **Universal Horizontal & Vertical Mirror Flip:** `Ctrl+Shift+H` / `Ctrl+Shift+V` (and context menu) now mirror all canvas objects—structures, arrows, curves, boxes, brackets, orbitals, symbols, captions, TLC plates, stoichiometry tables, and rotated images.
+- **Reduce Pages, Bidirectional Scrollbars & Configurable Update Checker:** Added `- Right` / `- Below` page removal with content warnings, synchronized canvas scrollbars, and startup/manual update checks against a configurable HTTPS GitHub Releases API endpoint.
 
-### Improvements & Changes
-- **CDXML DTD Bidirectional Interoperability Overhaul:** Eliminated all non-standard custom XML tags and attributes in favor of strict CDXML DTD compliance with monotonic XML IDs, visible `<group>` fallback geometry for stoichiometry tables, hidden persistent `<objecttag>` payloads, native `<stoichiometrygrid>` import, and strict preservation of external editor edits without compromising GPU rendering speed.
-- **Complete Z=1–92 Periodic Table & Chemical Formula Parser Upgrades:** Added full lanthanide and heavy-element support (Z=1–92, e.g., `PrCl3`), exact isotopic mass parsing (`<sup>13</sup>CH4`, `¹³CH4`, `D`, `T`), monatomic metal cation charge handling (`Fe3+`, `Cu2+`, `Al3+`), hyphenated alkyl groups (`i-PrOH`, `t-BuOK`, `n-BuLi`), and accurate charged-ion implicit hydrogen counting (`Na+ Cl-` → `ClNa`).
-- **SVG 1.1 Cell Clipping & Explicit White Ink Round-Trip:** Added `<clipPath>` and geometric glyph clipping to the native SVG 1.1 exporter for resized stoichiometry tables, preserved explicit white ink (`color="2"`) across CDXML round-trips, and refined `Escape`/`Enter` canvas interaction and manual table sizing stability.
+### Improvements & Fixes
+- **Editable Auto-Added Hydrogens:** Preserves automatic hydrogen addition while letting users delete or adjust displayed hydrogens directly in the inline atom editor (e.g., dashed transition-state `BrH → Br`, `OH/HO → O`, `NH2/H2N → NH`, `15NH2 → 15NH`, charged `NH3+ → N+`), persisted via CDXML `NumHydrogens` and V2000 valence.
+- **Layout, CDXML & Reliability Fixes:** Resolved right-drawer compression when opening large multi-page `.cdxml` files, fixed 180° semicircle arc CDXML round-tripping, preserved reaction atom-mapping indices across cut/copy/paste, and hardened GPU VRAM budgeting and multi-page export checks.
 
 ---
 

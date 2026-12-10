@@ -10,11 +10,13 @@ Toolchain: $XBUILD_ROOT (default /opt/xbuild). Output: dist/JChemDraft-<ver>-Win
 """
 import argparse
 import glob
+import io
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 PROJECT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 XB = os.environ.get("XBUILD_ROOT", "/opt/xbuild")
@@ -95,19 +97,25 @@ def stage():
     qt_plugins = {
         "platforms": ["qwindows.dll"],
         "styles": ["qmodernwindowsstyle.dll", "qwindowsvistastyle.dll"],
-        "imageformats": ["qsvg.dll", "qjpeg.dll", "qico.dll", "qgif.dll"],
+        "imageformats": ["qsvg.dll", "qjpeg.dll", "qico.dll", "qgif.dll", "qwebp.dll", "qtiff.dll"],
         "iconengines": ["qsvgicon.dll"],
+    }
+    required_plugins = {
+        "platforms": {"qwindows.dll"},
+        "imageformats": {"qsvg.dll", "qjpeg.dll", "qico.dll", "qgif.dll"},
+        "iconengines": {"qsvgicon.dll"},
     }
     for sub, names in qt_plugins.items():
         os.makedirs(os.path.join(STAGE, sub), exist_ok=True)
+        req_set = required_plugins.get(sub, set())
         for n in names:
             src = os.path.join(WIN_MINGW, "share", "qt6", "plugins", sub, n)
             if os.path.isfile(src):
                 dst = os.path.join(STAGE, sub, n)
                 shutil.copy2(src, dst)
                 roots.append(dst)
-            elif sub == "platforms":
-                sys.exit(f"Required Qt platform plugin missing: {src}")
+            elif n in req_set:
+                sys.exit(f"Required Qt plugin missing: {src}")
     if not os.path.isfile(os.path.join(STAGE, "platforms", "qwindows.dll")):
         sys.exit("Stage is missing platforms/qwindows.dll")
 
@@ -245,6 +253,52 @@ def wine_gui_smoke_test():
     print("GUI smoke test OK: real staged jchemdraft.exe initialised its Qt platform plugin under Wine")
 
 
+def verify_staged_codecs():
+    """Verify staged jchemdraft.exe decodes JPEG/PNG using ONLY staged plugins BEFORE packaging."""
+    if not shutil.which("wine"):
+        print("Windows staged codec check SKIPPED: wine not found in PATH")
+        return
+    prefix = os.path.join(XB, "wine", "prefix")
+    tdir = os.path.join(BUILD, "wincodec")
+    os.makedirs(os.path.join(tdir, "platforms"), exist_ok=True)
+    shutil.copy2(os.path.join(WIN_MINGW, "share", "qt6", "plugins", "platforms", "qoffscreen.dll"),
+                 os.path.join(tdir, "platforms"))
+    env = dict(os.environ,
+               WINEPREFIX=prefix, WINEDEBUG="-all", WINEDLLOVERRIDES="mscoree,mshtml=",
+               WINEPATH=f"{STAGE};{STAGE}/tools/openbabel",
+               QT_QPA_PLATFORM="offscreen",
+               QT_PLUGIN_PATH=f"{tdir};{STAGE}",
+               JCHEMDRAFT_DISABLE_UPDATE_CHECK="1",
+               JCHEMDRAFT_OBABEL_BIN=f"{STAGE}/tools/openbabel/obabel.exe",
+               BABEL_LIBDIR=f"{STAGE}/tools/openbabel/plugins",
+               BABEL_DATADIR=f"{STAGE}/tools/openbabel/data")
+    from PIL import Image
+    with tempfile.TemporaryDirectory(prefix="jcd_win_codec_") as td:
+        jpg_buf = io.BytesIO()
+        Image.new("RGB", (16, 16), (220, 40, 40)).save(jpg_buf, format="JPEG", quality=95)
+        jpg_hex = jpg_buf.getvalue().hex().upper()
+        cdxml_path = os.path.join(td, "codec_check.cdxml")
+        out_png = os.path.join(td, "codec_out.png")
+        with open(cdxml_path, "w", encoding="utf-8") as f:
+            f.write(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<CDXML CreationProgram="JChemDraft" BoundingBox="0 0 200 200">'
+                '<page id="1" BoundingBox="0 0 200 200">'
+                f'<embeddedobject id="2" BoundingBox="20 20 120 120" JPEG="{jpg_hex}"/>'
+                '</page></CDXML>\n'
+            )
+        rc2 = subprocess.run(
+            ["wine", os.path.join(STAGE, "jchemdraft.exe"), cdxml_path, "--export", out_png],
+            cwd=STAGE, env=env).returncode
+        if rc2 != 0 or not os.path.isfile(out_png):
+            sys.exit(f"Windows staged codec smoke check failed (rc={rc2})")
+        im = Image.open(out_png).convert("RGB")
+        px = im.getpixel((im.width // 2, im.height // 2))
+        if not (px[0] > 160 and px[1] < 100 and px[2] < 100):
+            sys.exit(f"Windows staged JPEG decode verification failed: center pixel was {px}")
+    print("Windows staged codec check OK: bundled JPEG/PNG plugins decoded & rendered cleanly under Wine")
+
+
 def wine_tests():
     prefix = os.path.join(XB, "wine", "prefix")
     tdir = os.path.join(BUILD, "wintest")
@@ -280,6 +334,7 @@ if __name__ == "__main__":
     ver = project_version()
     configure_and_build(with_tests=args.test)
     stage()
+    verify_staged_codecs()
     make_installer(ver)
     if args.test:
         wine_gui_smoke_test()

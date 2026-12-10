@@ -3,6 +3,7 @@
 
 #include "IoOpenBabel.hpp"
 #include "CdxmlCompat.hpp"
+#include "ClipboardCodec.hpp"
 #include "IupacNomenclature.hpp"
 #include "SpatialIndex.hpp"
 #include "Stoichiometry.hpp"
@@ -39,10 +40,12 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <iomanip>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <queue>
 #include <sstream>
 #include <unordered_map>
@@ -128,7 +131,8 @@ void paintVectorScene(QPainter& painter,
                       bool transparentBackground = true,
                       bool outlineTextAsPaths = false,
                       bool globalAutoSubscript = true,
-                      const VectorSceneSkipFilter& skip = {}) {
+                      const VectorSceneSkipFilter& skip = {},
+                      int maxImageDecodeDimPx = 0) {
     SdfGlyphAtlas::ensureBundledFontsRegistered();
     painter.setRenderHint(QPainter::Antialiasing, true);
     painter.setRenderHint(QPainter::TextAntialiasing, true);
@@ -307,6 +311,75 @@ void paintVectorScene(QPainter& painter,
             painter.drawPolygon(qp);
         }
     };
+
+    // Helper: draw embedded raster images matching layer pass (back: zOrder <= 0; front: zOrder > 0)
+    auto paintEmbeddedImages = [&](bool frontPass) {
+        if (graph.images().empty()) return;
+        std::vector<const CanvasImageAnnotation*> items;
+        items.reserve(graph.images().size());
+        for (const auto& im : graph.images()) {
+            if ((im.zOrder > 0) == frontPass) items.push_back(&im);
+        }
+        if (items.empty()) return;
+        std::stable_sort(items.begin(), items.end(), [](const CanvasImageAnnotation* a, const CanvasImageAnnotation* b) {
+            return a->zOrder < b->zOrder;
+        });
+
+        QRectF visibleRect;
+        bool hasCullRect = false;
+        if (painter.hasClipping()) {
+            visibleRect = painter.clipBoundingRect();
+            hasCullRect = visibleRect.isValid() && !visibleRect.isEmpty();
+        } else if (painter.device() && painter.device()->width() > 0 && painter.device()->height() > 0) {
+            bool invOk = false;
+            const QTransform inv = painter.worldTransform().inverted(&invOk);
+            if (invOk) {
+                const QRectF devRect(0.0, 0.0, double(painter.device()->width()), double(painter.device()->height()));
+                visibleRect = inv.mapRect(devRect);
+                hasCullRect = visibleRect.isValid() && !visibleRect.isEmpty();
+            }
+        }
+        if (hasCullRect) visibleRect = visibleRect.adjusted(-2.0, -2.0, 2.0, 2.0);
+
+        for (const CanvasImageAnnotation* im : items) {
+            if (!im->isVisuallyDrawable()) continue;
+            const float op = std::clamp(im->opacity, 0.0f, 1.0f);
+
+            const QRectF dst(im->rect.minX - originOffsetPt.x,
+                             im->rect.minY - originOffsetPt.y,
+                             im->rect.width(),
+                             im->rect.height());
+            if (hasCullRect) {
+                QRectF rotBounds = dst;
+                if (std::abs(im->rotationDeg) >= 1e-3f) {
+                    const QPointF ctr = dst.center();
+                    QTransform rt;
+                    rt.translate(ctr.x(), ctr.y());
+                    rt.rotate(double(im->rotationDeg));
+                    rt.translate(-ctr.x(), -ctr.y());
+                    rotBounds = rt.mapRect(dst);
+                }
+                if (!rotBounds.intersects(visibleRect)) continue;
+            }
+
+            QImage qimg = ClipboardCodec::decodeImageBlobForPainter(im->blob, maxImageDecodeDimPx);
+            if (qimg.isNull()) continue;
+            painter.save();
+            painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+            if (op < 0.999f) painter.setOpacity(painter.opacity() * double(op));
+            if (std::abs(im->rotationDeg) >= 1e-3f) {
+                const QPointF ctr = dst.center();
+                painter.translate(ctr);
+                painter.rotate(double(im->rotationDeg));
+                painter.translate(-ctr);
+            }
+            painter.drawImage(dst, qimg);
+            painter.restore();
+        }
+    };
+
+    // -1. Background embedded raster images (zOrder <= 0, behind chemistry & ring fills)
+    paintEmbeddedImages(false);
 
     // 0. Colored Ring Fills (underneath bonds!)
     for (const auto& rf : graph.ringFills()) {
@@ -1571,6 +1644,9 @@ void paintVectorScene(QPainter& painter,
             paintStereoDescriptor(mid - nrm * (style.fontSizePt * 0.85f), b.stereoLabel);
         }
     }
+
+    // 4. Foreground embedded raster images (zOrder > 0, above chemistry)
+    paintEmbeddedImages(true);
 }
 
 struct ParsedV2000Atom {
@@ -1580,6 +1656,7 @@ struct ParsedV2000Atom {
     uint8_t atomicNumber = 6;
     uint8_t isotope = 0;
     int8_t charge = 0;
+    int valenceCode = 0; // MDL V2000 cols 49..51 (0 = default, 15 = 0 explicit valence, 1..14 = explicit total valence)
 };
 
 struct ParsedV2000Bond {
@@ -1659,6 +1736,15 @@ static bool parseV2000Mol(const std::string& molText, ParsedV2000Mol& out) {
                     case 6: pa.charge = -2; break;
                     case 7: pa.charge = -3; break;
                     default: break;
+                }
+            }
+        }
+        if (al.size() >= 51) {
+            std::string valStr = trimMolField(std::string_view(al).substr(48, 3));
+            if (!valStr.empty()) {
+                int vcode = std::atoi(valStr.c_str());
+                if ((vcode >= 1 && vcode <= 14) || vcode == 15) {
+                    pa.valenceCode = vcode;
                 }
             }
         }
@@ -1746,6 +1832,8 @@ static std::string writeGraphToV2000Mol(const ChemGraph& rawGraph,
 
     struct MolBondOut { int a1; int a2; int ord; int stereo; };
     std::vector<MolBondOut> molBonds;
+    std::vector<int> exportedBondSum(stdAtoms.size(), 0);
+    std::vector<int> exportedAromCount(stdAtoms.size(), 0);
     for (const auto& b : graph.bonds()) {
         auto it0 = idToIdx1.find(b.atomA);
         auto it1 = idToIdx1.find(b.atomB);
@@ -1754,6 +1842,16 @@ static std::string writeGraphToV2000Mol(const ChemGraph& rawGraph,
         if (b.order == BondOrder::Double) ord = 2;
         else if (b.order == BondOrder::Triple) ord = 3;
         else if (b.order == BondOrder::Aromatic) ord = 4;
+
+        const size_t i0 = size_t(it0->second - 1);
+        const size_t i1 = size_t(it1->second - 1);
+        if (ord == 4) {
+            ++exportedAromCount[i0];
+            ++exportedAromCount[i1];
+        } else {
+            exportedBondSum[i0] += ord;
+            exportedBondSum[i1] += ord;
+        }
 
         int beginIdx = it0->second;
         int endIdx = it1->second;
@@ -1775,11 +1873,57 @@ static std::string writeGraphToV2000Mol(const ChemGraph& rawGraph,
         }
         molBonds.push_back({beginIdx, endIdx, ord, stereo});
     }
+    for (size_t i = 0; i < stdAtoms.size(); ++i) {
+        if (exportedAromCount[i] >= 3) exportedBondSum[i] += 4;
+        else if (exportedAromCount[i] == 2) exportedBondSum[i] += 3;
+        else if (exportedAromCount[i] == 1) exportedBondSum[i] += 2;
+    }
+
+    // For aromatic heteroatoms with explicit hydrogens (e.g. pyrrole [nH] with 2 aromatic bonds and 1 H),
+    // MDL V2000 cannot disambiguate lone-pair-donating [nH] from pyridine-like n via bond-type 4 + valence alone;
+    // emitting explicit H atom(s) guarantees lossless Open Babel kekulization ([nH]1cccc1) and clean MOL reload!
+    struct ExtraExplicitH { Vec2 pos; float posZ; };
+    std::vector<ExtraExplicitH> extraHs;
+    std::vector<bool> skipValenceField(stdAtoms.size(), false);
+    for (size_t i = 0; i < stdAtoms.size(); ++i) {
+        const Atom* a = stdAtoms[i];
+        if (a->customLabel.empty() && a->explicitHydrogens.has_value() && *a->explicitHydrogens > 0 &&
+            a->atomicNumber != 6 && exportedAromCount[i] >= 2) {
+            const int nH = std::clamp(int(*a->explicitHydrogens), 1, 4);
+            Vec2 nbSum{0.0f, 0.0f};
+            int nbCnt = 0;
+            for (uint32_t nid : graph.neighborAtoms(a->id)) {
+                if (const Atom* na = graph.findAtom(nid)) {
+                    nbSum += (na->pos - a->pos);
+                    ++nbCnt;
+                }
+            }
+            Vec2 outDir{0.0f, -1.0f};
+            if (nbCnt > 0 && nbSum.length() > 1e-3f) {
+                outDir = (nbSum * (-1.0f)).normalized();
+            }
+            const float hLen = (bondLengthPt > 1e-3f) ? bondLengthPt : 14.4f;
+            for (int k = 0; k < nH; ++k) {
+                const float spread = (nH == 1) ? 0.0f : ((float(k) - 0.5f * float(nH - 1)) * 0.45f);
+                const float cs = std::cos(spread), sn = std::sin(spread);
+                const Vec2 dir{outDir.x * cs - outDir.y * sn, outDir.x * sn + outDir.y * cs};
+                extraHs.push_back({a->pos + dir * hLen, a->posZ});
+                const int hIdx1 = int(stdAtoms.size() + extraHs.size());
+                molBonds.push_back({int(i + 1), hIdx1, 1, 0});
+            }
+            skipValenceField[i] = true;
+        }
+    }
+
+    // MDL V2000 counts line reserves exactly 3 columns (max 999) for atom and bond counts.
+    if (stdAtoms.size() + extraHs.size() > 999 || molBonds.size() > 999) {
+        return {};
+    }
 
     std::ostringstream oss;
     oss.imbue(std::locale::classic());
     oss << "\n JChemDraft2D\n\n";
-    oss << std::setw(3) << stdAtoms.size()
+    oss << std::setw(3) << (stdAtoms.size() + extraHs.size())
         << std::setw(3) << molBonds.size()
         << "  0  0  0  0  0  0  0  0999 V2000\n";
 
@@ -1789,13 +1933,26 @@ static std::string writeGraphToV2000Mol(const ChemGraph& rawGraph,
     for (size_t i = 0; i < stdAtoms.size(); ++i) {
         const Atom* a = stdAtoms[i];
         const char* sym = elementInfo(a->atomicNumber).symbol;
+        int molValenceField = 0;
+        if (!skipValenceField[i] && a->customLabel.empty() && a->explicitHydrogens.has_value()) {
+            // Compute V2000 total valence against the ACTUAL exported V2000 bond orders (e.g. dashed bonds
+            // serialize as single bonds in V2000) so reload recovers the exact explicit H count!
+            const int totalVal = exportedBondSum[i] + std::max(0, int(*a->explicitHydrogens));
+            molValenceField = (totalVal == 0) ? 15 : std::clamp(totalVal, 1, 14);
+        }
         oss << std::setw(10) << (a->pos.x * invScale)
             << std::setw(10) << (-a->pos.y * invScale)
             << std::setw(10) << (a->posZ * invScale)
             << ' ' << std::left << std::setw(3) << sym << std::right
-            << " 0  0  0  0  0  0  0  0  0  0  0  0\n";
+            << " 0  0  0  0  0" << std::setw(3) << molValenceField << "  0  0  0  0  0  0\n";
         if (a->charge != 0) chgEntries.push_back({int(i + 1), int(a->charge)});
         if (a->isotope > 0) isoEntries.push_back({int(i + 1), int(a->isotope)});
+    }
+    for (const auto& eh : extraHs) {
+        oss << std::setw(10) << (eh.pos.x * invScale)
+            << std::setw(10) << (-eh.pos.y * invScale)
+            << std::setw(10) << (eh.posZ * invScale)
+            << " H   0  0  0  0  0  0  0  0  0  0  0  0\n";
     }
     for (const auto& mb : molBonds) {
         oss << std::setw(3) << mb.a1
@@ -1820,20 +1977,22 @@ static std::string writeGraphToV2000Mol(const ChemGraph& rawGraph,
     return oss.str();
 }
 
-static void populateGraphFromV2000Mol(ChemGraph& graph,
+static bool populateGraphFromV2000Mol(ChemGraph& graph,
                                       const ParsedV2000Mol& parsedIn,
                                       Vec2 targetCenterPt,
-                                      float targetBondLengthPt) {
-    if (parsedIn.atoms.empty()) return;
+                                      float targetBondLengthPt,
+                                      std::optional<std::chrono::steady_clock::time_point> layoutDeadline = std::nullopt,
+                                      bool failOnZeroDLayoutFailure = false) {
+    if (parsedIn.atoms.empty()) return false;
 
     ParsedV2000Mol mol = parsedIn;
-    bool has2D = false;
-    for (const auto& a : mol.atoms) {
-        if (std::abs(a.x) > 1e-4f || std::abs(a.y) > 1e-4f) {
-            has2D = true;
-            break;
+    auto hasNonZero2D = [](const ParsedV2000Mol& m) {
+        for (const auto& a : m.atoms) {
+            if (std::abs(a.x) > 1e-4f || std::abs(a.y) > 1e-4f) return true;
         }
-    }
+        return false;
+    };
+    const bool has2D = hasNonZero2D(mol);
     if (!has2D && mol.atoms.size() > 1) {
         // Generate 2D layout via external obabel CLI when a loaded MOL has 0D coordinates
         ChemGraph tmpG;
@@ -1854,12 +2013,55 @@ static void populateGraphFromV2000Mol(ChemGraph& graph,
                           : ((b.order == 2 && b.stereo == 3) ? BondStereo::CrossedDouble : BondStereo::Plain)));
             tmpG.addBond(tmpIds[size_t(b.a1)], tmpIds[size_t(b.a2)], ord, st);
         }
-        std::string molOut;
-        if (IoChemBridge::runObabelCli({"-imol", "-omol", "--gen2d"}, writeGraphToV2000Mol(tmpG, targetBondLengthPt, false), molOut)) {
-            ParsedV2000Mol laidOut;
-            if (parseV2000Mol(molOut, laidOut) && !laidOut.atoms.empty()) {
-                mol = std::move(laidOut);
+        // Preserve parsed V2000 valence codes when sending 0D MOL to obabel --gen2d
+        for (size_t i = 0; i < mol.atoms.size(); ++i) {
+            const int vc = mol.atoms[i].valenceCode;
+            if (vc == 0) continue;
+            if (Atom* ma = tmpG.findAtomMutable(tmpIds[i])) {
+                const int targetVal = (vc == 15) ? 0 : std::clamp(vc, 1, 14);
+                ma->explicitHydrogens = static_cast<int8_t>(std::clamp(targetVal - tmpG.bondOrderSum(tmpIds[i]), 0, 8));
             }
+        }
+        const std::string molInput = writeGraphToV2000Mol(tmpG, targetBondLengthPt, false);
+        int timeoutMs = 15000;
+        if (layoutDeadline) {
+            auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(
+                *layoutDeadline - std::chrono::steady_clock::now()).count();
+            timeoutMs = static_cast<int>(rem);
+        }
+        bool layoutSucceeded = false;
+        std::string molOut;
+        if (timeoutMs > 0 && IoChemBridge::runObabelCli({"-imol", "-omol", "--gen2d"}, molInput, molOut, nullptr, timeoutMs)) {
+            ParsedV2000Mol laidOut;
+            if (parseV2000Mol(molOut, laidOut) && !laidOut.atoms.empty() && hasNonZero2D(laidOut)) {
+                if (laidOut.atoms.size() == mol.atoms.size()) {
+                    // Copy generated 2D coordinates back onto the parsed atoms without losing parsed valence/isotope/charge!
+                    for (size_t i = 0; i < mol.atoms.size(); ++i) {
+                        mol.atoms[i].x = laidOut.atoms[i].x;
+                        mol.atoms[i].y = laidOut.atoms[i].y;
+                        mol.atoms[i].z = laidOut.atoms[i].z;
+                    }
+                    if (laidOut.bonds.size() == mol.bonds.size()) {
+                        for (size_t i = 0; i < mol.bonds.size(); ++i) {
+                            if (mol.bonds[i].stereo == 0 && laidOut.bonds[i].stereo != 0) {
+                                const bool sameDir = (laidOut.bonds[i].a1 == mol.bonds[i].a1 && laidOut.bonds[i].a2 == mol.bonds[i].a2);
+                                const bool revDir  = (laidOut.bonds[i].a1 == mol.bonds[i].a2 && laidOut.bonds[i].a2 == mol.bonds[i].a1);
+                                if (sameDir || revDir) {
+                                    mol.bonds[i].a1 = laidOut.bonds[i].a1;
+                                    mol.bonds[i].a2 = laidOut.bonds[i].a2;
+                                    mol.bonds[i].stereo = laidOut.bonds[i].stereo;
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    mol = std::move(laidOut);
+                }
+                layoutSucceeded = true;
+            }
+        }
+        if (failOnZeroDLayoutFailure && !layoutSucceeded) {
+            return false;
         }
     }
 
@@ -1876,11 +2078,23 @@ static void populateGraphFromV2000Mol(ChemGraph& graph,
         }
     }
     std::vector<bool> keep(mol.atoms.size(), true);
+    std::vector<int> strippedTerminalH(mol.atoms.size(), 0);
+    std::vector<int> aromBondCount(mol.atoms.size(), 0);
+    for (const auto& b : mol.bonds) {
+        if (b.order == 4) {
+            ++aromBondCount[size_t(b.a1)];
+            ++aromBondCount[size_t(b.a2)];
+        }
+    }
     for (size_t i = 0; i < mol.atoms.size(); ++i) {
         const auto& a = mol.atoms[i];
         if (a.atomicNumber == 1 && a.isotope == 0 && adj[i].size() == 1 && !hasStereoBond[i]) {
-            const auto& nb = mol.atoms[size_t(adj[i][0])];
-            if (nb.atomicNumber != 1 || nb.isotope != 0) keep[i] = false;
+            const size_t nbIdx = size_t(adj[i][0]);
+            const auto& nb = mol.atoms[nbIdx];
+            if (nb.atomicNumber != 1 || nb.isotope != 0) {
+                keep[i] = false;
+                ++strippedTerminalH[nbIdx];
+            }
         }
     }
 
@@ -1943,6 +2157,31 @@ static void populateGraphFromV2000Mol(ChemGraph& graph,
 
         graph.addBond(it0->second, it1->second, order, stereo);
     }
+    // Apply explicit MDL V2000 valence codes (15 = 0 total valence, 1..14 = explicit total valence)
+    // and restore explicit H count stripped from aromatic heteroatoms (e.g. pyrrole [nH] with 2 aromatic bonds).
+    for (size_t i = 0; i < mol.atoms.size(); ++i) {
+        if (!keep[i]) continue;
+        const auto& a = mol.atoms[i];
+        auto it = idxMap.find(int(i));
+        if (it == idxMap.end()) continue;
+        if (a.valenceCode != 0) {
+            const int targetTotalVal = (a.valenceCode == 15) ? 0 : std::clamp(a.valenceCode, 1, 14);
+            int explicitH = targetTotalVal - graph.bondOrderSum(it->second);
+            // External aromatic pyrrole MOLs with explicit N-H and V2000 valence 3 have Kekulé bond sum 2 + 1 H = 3,
+            // while graph.bondOrderSum counts 2 aromatic bonds as 3; preserve the stripped explicit H count!
+            if (strippedTerminalH[i] > 0 && a.atomicNumber != 6 && aromBondCount[i] >= 2) {
+                explicitH = std::max(explicitH, strippedTerminalH[i]);
+            }
+            if (Atom* mutA = graph.findAtomMutable(it->second)) {
+                mutA->explicitHydrogens = static_cast<int8_t>(std::clamp(explicitH, 0, 8));
+            }
+        } else if (strippedTerminalH[i] > 0 && a.atomicNumber != 6 && aromBondCount[i] >= 2) {
+            if (Atom* mutA = graph.findAtomMutable(it->second)) {
+                mutA->explicitHydrogens = static_cast<int8_t>(std::clamp(strippedTerminalH[i], 0, 8));
+            }
+        }
+    }
+    return true;
 }
 
 // ============================================================================
@@ -2087,7 +2326,8 @@ std::string IoChemBridge::locateObabelExecutable() {
 bool IoChemBridge::runObabelCli(const std::vector<std::string>& args,
                                 const std::string& stdinData,
                                 std::string& outStdout,
-                                std::string* outError) {
+                                std::string* outError,
+                                int timeoutMs) {
     outStdout.clear();
     const std::string binPath = locateObabelExecutable();
     if (binPath.empty()) {
@@ -2163,8 +2403,23 @@ bool IoChemBridge::runObabelCli(const std::vector<std::string>& args,
         qArgs.push_back(QString::fromUtf8(a.data(), static_cast<qsizetype>(a.size())));
     }
 
+    if (timeoutMs <= 0) {
+        if (outError) *outError = "External Open Babel CLI (`obabel`) timed out.";
+        return false;
+    }
+    const int clampedTimeoutMs = std::clamp(timeoutMs, 1, 60000);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(clampedTimeoutMs);
+    auto remainingMs = [&]() -> int {
+        auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - std::chrono::steady_clock::now()).count();
+        return static_cast<int>(rem);
+    };
+
     proc.start(qBin, qArgs, QIODevice::ReadWrite);
-    if (!proc.waitForStarted(5000)) {
+    const int startWait = std::min(std::max(1, remainingMs()), 5000);
+    if (!proc.waitForStarted(startWait)) {
+        proc.kill();
+        proc.waitForFinished(std::min(200, std::max(1, remainingMs())));
         if (outError) *outError = "Failed to start external Open Babel CLI (`obabel`).";
         return false;
     }
@@ -2172,9 +2427,10 @@ bool IoChemBridge::runObabelCli(const std::vector<std::string>& args,
         proc.write(stdinData.data(), static_cast<qint64>(stdinData.size()));
     }
     proc.closeWriteChannel();
-    if (!proc.waitForFinished(15000)) {
+    const int remWait = remainingMs();
+    if (remWait <= 0 || !proc.waitForFinished(remWait)) {
         proc.kill();
-        proc.waitForFinished(1000);
+        proc.waitForFinished(std::min(200, std::max(1, remainingMs())));
         if (outError) *outError = "External Open Babel CLI (`obabel`) timed out.";
         return false;
     }
@@ -2567,6 +2823,91 @@ bool IoChemBridge::loadMolfile(ChemGraph& graph, const std::string& path, Vec2 t
     if (parsed.atoms.empty()) return false;
     populateGraphFromV2000Mol(graph, parsed, targetCenterPt, targetBondLengthPt);
     return true;
+}
+
+bool IoChemBridge::importMolString(ChemGraph& graph, const std::string& molText,
+                                   Vec2 targetCenterPt, float targetBondLengthPt) {
+    if (molText.empty()) return false;
+    ParsedV2000Mol parsed;
+    if (!parseV2000Mol(molText, parsed)) {
+        std::string converted;
+        if (!runObabelCli({"-isdf", "-omol"}, molText, converted) || !parseV2000Mol(converted, parsed)) {
+            return false;
+        }
+    }
+    if (parsed.atoms.empty()) return false;
+    populateGraphFromV2000Mol(graph, parsed, targetCenterPt, targetBondLengthPt);
+    return true;
+}
+
+bool IoChemBridge::importCdxBytes(const QByteArray& cdxBytes, ChemGraph& outGraph,
+                                  StyleSheet* inoutStyle, PageGrid* inoutPages,
+                                  std::string* outError, int timeoutMs) {
+    constexpr qsizetype kMaxCdxBytes = 32 * 1024 * 1024;
+    if (cdxBytes.size() < 8 || cdxBytes.size() > kMaxCdxBytes || !cdxBytes.startsWith("VjCD0100")) {
+        if (outError) *outError = "Input is not a valid binary CDX stream.";
+        return false;
+    }
+    if (timeoutMs <= 0) {
+        if (outError) *outError = "CDX conversion timed out.";
+        return false;
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::clamp(timeoutMs, 1, 60000));
+    auto remainingMs = [&]() -> int {
+        auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - std::chrono::steady_clock::now()).count();
+        return static_cast<int>(rem);
+    };
+
+    QTemporaryDir tmpDir;
+    if (!tmpDir.isValid()) {
+        if (outError) *outError = "Failed to create temporary directory for CDX conversion.";
+        return false;
+    }
+    const QString inPath = tmpDir.filePath(QStringLiteral("clipboard.cdx"));
+    {
+        QFile f(inPath);
+        if (!f.open(QIODevice::WriteOnly)) {
+            if (outError) *outError = "Failed to write temporary CDX input.";
+            return false;
+        }
+        if (f.write(cdxBytes) != cdxBytes.size()) {
+            if (outError) *outError = "Short write while staging temporary CDX input.";
+            return false;
+        }
+    }
+    const std::string inPathUtf8 = inPath.toUtf8().toStdString();
+    std::string cdxmlOut;
+    const int rem1 = remainingMs();
+    if (rem1 > 0 && runObabelCli({"-icdx", inPathUtf8, "-ocdxml"}, "", cdxmlOut, outError, rem1) &&
+        cdxmlOut.find("<CDXML") != std::string::npos) {
+        ChemGraph parsed;
+        if (readCdxmlString(cdxmlOut, parsed, inoutStyle, inoutPages) && parsed.hasAnyDrawableContent()) {
+            outGraph = std::move(parsed);
+            return true;
+        }
+    }
+    // Fallback if cdxml writer plugin is unavailable: convert CDX -> V2000 Molfile within the same deadline.
+    // Parse V2000 directly without calling importMolString() so we never spawn a third obabel process.
+    const int rem2 = remainingMs();
+    if (rem2 <= 0) {
+        if (outError && outError->empty()) *outError = "CDX conversion timed out.";
+        return false;
+    }
+    std::string molOut;
+    if (runObabelCli({"-icdx", inPathUtf8, "-omol"}, "", molOut, outError, rem2)) {
+        ParsedV2000Mol parsedMol;
+        if (parseV2000Mol(molOut, parsedMol) && !parsedMol.atoms.empty()) {
+            ChemGraph parsed;
+            const float bondLen = inoutStyle ? inoutStyle->fixedBondLengthPt : 14.4f;
+            if (populateGraphFromV2000Mol(parsed, parsedMol, {0.0f, 0.0f}, bondLen, deadline, /*failOnZeroDLayoutFailure=*/true) &&
+                !parsed.atoms().empty()) {
+                outGraph = std::move(parsed);
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 namespace {
@@ -3712,15 +4053,21 @@ std::vector<NmrMultipletGroup> IoChemBridge::simulateFirstOrderProtonNmr(const C
 // ============================================================================
 // CDXML serialization and parsing
 // ============================================================================
-std::string IoChemBridge::writeCdxmlString(const ChemGraph& graph, const StyleSheet& style, const PageGrid& pages) {
-    return writeStrictCdxmlString(graph, style, pages);
+std::string IoChemBridge::writeCdxmlString(const ChemGraph& graph, const StyleSheet& style, const PageGrid& pages,
+                                           bool omitImages, bool* outOk) {
+    return writeStrictCdxmlString(graph, style, pages, omitImages, outOk);
 }
 
 
 bool IoChemBridge::saveCdxml(const ChemGraph& graph, const StyleSheet& style, const PageGrid& pages, const std::string& filePath) {
     QSaveFile f(QString::fromStdString(filePath));
     if (!f.open(QIODevice::WriteOnly)) return false;
-    std::string s = writeCdxmlString(graph, style, pages);
+    bool writeOk = false;
+    std::string s = writeCdxmlString(graph, style, pages, false, &writeOk);
+    if (!writeOk || s.empty()) {
+        f.cancelWriting();
+        return false;
+    }
     qint64 written = f.write(s.data(), static_cast<qint64>(s.size()));
     if (written != static_cast<qint64>(s.size())) {
         f.cancelWriting();
@@ -3938,27 +4285,53 @@ bool cdxIsLabelOnlyNodeType(const QString& nt) {
     return kTypes.contains(nt);
 }
 
-// "N", "NH", "NH2", "HN", "H2N", "OH", "HO", "S", "SH" ... : labels JChemDraft lays out automatically
-// (left/right/above/below H placement), so they are NOT frozen as custom text on import.
-bool cdxIsStandardHeteroLabel(const QString& plain, uint8_t z) {
-    if (z == 0 || z == 6) return false;
-    const QString sym = QString::fromStdString(elementInfo(z).symbol);
-    if (sym.isEmpty()) return false;
+// "N", "NH", "NH2", "HN", "H2N", "OH", "HO", "S", "SH", "15NH", "H34S" ... : labels JChemDraft lays out
+// automatically (left/right/above/below H + isotope placement), so they are NOT frozen as custom text on import.
+bool cdxIsStandardHeteroLabel(const QString& plain, uint8_t z, uint8_t isotope = 0, bool allowCarbon = false) {
+    if (z == 0 || (z == 6 && !allowCarbon)) return false;
+    QStringList syms;
+    const QString baseSym = QString::fromStdString(elementInfo(z).symbol);
+    if (!baseSym.isEmpty()) syms.push_back(baseSym);
+    if (z == 1 && isotope == 2) syms.push_back(QStringLiteral("D"));
+    if (z == 1 && isotope == 3) syms.push_back(QStringLiteral("T"));
+    if (syms.isEmpty()) return false;
+
     static const QRegularExpression kH(QStringLiteral("^H\\d*$"));
     QString s = plain.trimmed();
+    // Normalize Unicode superscript/subscript digits so "¹⁵NH" and "OH₂" match cleanly.
+    for (QChar& ch : s) {
+        const char16_t u = ch.unicode();
+        if (u == 0x2070) ch = QChar('0');
+        else if (u == 0x00B9) ch = QChar('1');
+        else if (u == 0x00B2) ch = QChar('2');
+        else if (u == 0x00B3) ch = QChar('3');
+        else if (u >= 0x2074 && u <= 0x2079) ch = QChar('0' + (u - 0x2070));
+        else if (u >= 0x2080 && u <= 0x2089) ch = QChar('0' + (u - 0x2080));
+        else if (u == 0x207A) ch = QChar('+');
+        else if (u == 0x207B) ch = QChar('-');
+    }
     // Handle a charge appended to the label text.
     while (!s.isEmpty() && (s.endsWith('+') || s.endsWith('-') || s.endsWith(QChar(0x2212)))) s.chop(1);
-    const qsizetype at = s.indexOf(sym);
-    if (at < 0) return false;
-    // Make sure we matched the full element token (e.g. "N" must not match the "N" of "Na")
-    const qsizetype after = at + sym.size();
-    if (after < s.size() && s[after].isLower()) return false;
-    const QString pre = s.left(at);
-    const QString post = s.mid(after);
-    if (!pre.isEmpty() && !kH.match(pre).hasMatch()) return false;
-    if (!post.isEmpty() && !kH.match(post).hasMatch()) return false;
-    if (!pre.isEmpty() && !post.isEmpty()) return false;
-    return true;
+
+    const QString isoStr = (isotope > 0) ? QString::number(isotope) : QString();
+    for (const QString& sym : syms) {
+        const qsizetype at = s.indexOf(sym);
+        if (at < 0) continue;
+        // Make sure we matched the full element token (e.g. "N" must not match the "N" of "Na")
+        const qsizetype after = at + sym.size();
+        if (after < s.size() && s[after].isLower()) continue;
+        QString pre = s.left(at);
+        const QString post = s.mid(after);
+        // Strip matching isotope prefix immediately before the element symbol (e.g. "15NH" or "H34S")
+        if (!isoStr.isEmpty() && pre.endsWith(isoStr)) {
+            pre.chop(isoStr.size());
+        }
+        if (!pre.isEmpty() && !kH.match(pre).hasMatch()) continue;
+        if (!post.isEmpty() && !kH.match(post).hasMatch()) continue;
+        if (!pre.isEmpty() && !post.isEmpty()) continue;
+        return true;
+    }
+    return false;
 }
 
 // Cubic Bézier approximation of an elliptical arc c + u*cos(t) + v*sin(t), t in [t0, t0 + dt]
@@ -3982,13 +4355,19 @@ ReactionArrow cdxMakeArcArrow(Vec2 tail, Vec2 head, Vec2 center, Vec2 majorEnd, 
     float ru = u.length(), rv = v.length();
     const bool circular = !haveAxes || ru < 1e-3f || rv < 1e-3f || std::abs(ru - rv) <= 0.04f * std::max(ru, rv);
     if (circular && absSweep > 0.12f && absSweep < 2.0f * kPi - 0.12f && distance(tail, head) > 0.05f) {
-        ReactionArrow a = ReactionArrow::makeCircularArc(0, tail, head, absSweep, true, false);
         CircularArcGeom g0 = computeChordCircularArc(tail, head, absSweep, false);
         CircularArcGeom g1 = computeChordCircularArc(tail, head, absSweep, true);
-        if (g0.valid && g1.valid && distance(g1.center, center) < distance(g0.center, center)) {
-            a = ReactionArrow::makeCircularArc(0, tail, head, absSweep, true, true);
+        bool useFlip = false;
+        if (g0.valid && g1.valid) {
+            const float centerSep = distance(g0.center, g1.center);
+            if (centerSep < 1e-2f * std::max(1.0f, distance(tail, head))) {
+                // Near 180° semicircles have coincident candidate centers; disambiguate via signed AngularSize!
+                useFlip = (angularDeg < 0.0f);
+            } else if (distance(g1.center, center) < distance(g0.center, center)) {
+                useFlip = true;
+            }
         }
-        return a;
+        return ReactionArrow::makeCircularArc(0, tail, head, absSweep, true, useFlip);
     }
     // Elliptical (or degenerate) arc: single cubic Bézier through the ellipse parameterisation.
     if (!haveAxes || ru < 1e-3f || rv < 1e-3f) {
@@ -4114,6 +4493,7 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
         int charge = 0;
         bool hasLabel = false;
         bool hasChildFragment = false;
+        std::optional<int8_t> explicitHydrogens;
         CdxText label;
         std::vector<CdxText> objectTags;
         ShowFlags show;
@@ -4277,8 +4657,159 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
         }
     };
 
+    bool inEmbeddedObject = false;
+    uint32_t activeEmbeddedXmlId = 0;
+    CanvasImageAnnotation activeEmbeddedAnn{};
+    std::shared_ptr<CanvasImageBlob> activeEmbeddedBlob;
+    int embeddedChildTagDepth = 0;
+    QByteArray embeddedTagBuf;
+    std::unique_ptr<QXmlStreamWriter> embeddedTagWriter;
+
+    auto decodeCdxmlHex = [](QStringView hex, QByteArray& out) -> bool {
+        out.clear();
+        constexpr size_t kMaxDecodedBytes = 32u * 1024u * 1024u;
+        out.reserve(qsizetype(std::min<size_t>(size_t(hex.size() / 2), kMaxDecodedBytes)));
+        int hi = -1;
+        for (QChar ch : hex) {
+            const ushort u = ch.unicode();
+            if (u == ' ' || u == '\t' || u == '\r' || u == '\n') continue;
+            int nib = -1;
+            if (u >= '0' && u <= '9') nib = int(u - '0');
+            else if (u >= 'a' && u <= 'f') nib = 10 + int(u - 'a');
+            else if (u >= 'A' && u <= 'F') nib = 10 + int(u - 'A');
+            else return false;
+            if (hi < 0) {
+                hi = nib;
+            } else {
+                if (size_t(out.size()) >= kMaxDecodedBytes) return false;
+                out.append(char((hi << 4) | nib));
+                hi = -1;
+            }
+        }
+        return hi < 0 && !out.isEmpty();
+    };
+
+    std::vector<std::vector<std::pair<QString, QString>>> nsStack;
+
     while (!xml.atEnd()) {
         xml.readNext();
+        if (xml.isStartElement()) {
+            std::vector<std::pair<QString, QString>> frame;
+            for (const auto& ns : xml.namespaceDeclarations()) {
+                frame.emplace_back(ns.prefix().toString(), ns.namespaceUri().toString());
+            }
+            nsStack.push_back(std::move(frame));
+        }
+        struct NsPopGuard {
+            QXmlStreamReader& reader;
+            std::vector<std::vector<std::pair<QString, QString>>>& stack;
+            ~NsPopGuard() {
+                if (reader.isEndElement() && !stack.empty()) stack.pop_back();
+            }
+        } nsPopGuard{xml, nsStack};
+
+        if (inEmbeddedObject) {
+            if (embeddedChildTagDepth > 0) {
+                if (xml.isStartElement()) {
+                    embeddedTagWriter->writeStartElement(xml.qualifiedName().toString());
+                    for (const auto& ns : xml.namespaceDeclarations()) {
+                        if (ns.prefix().isEmpty()) {
+                            embeddedTagWriter->writeDefaultNamespace(ns.namespaceUri().toString());
+                        } else {
+                            embeddedTagWriter->writeNamespace(ns.namespaceUri().toString(), ns.prefix().toString());
+                        }
+                    }
+                    for (const QXmlStreamAttribute& a : xml.attributes()) {
+                        embeddedTagWriter->writeAttribute(a.qualifiedName().toString(), a.value().toString());
+                    }
+                    ++embeddedChildTagDepth;
+                } else if (xml.isCDATA()) {
+                    embeddedTagWriter->writeCDATA(xml.text().toString());
+                } else if (xml.isCharacters()) {
+                    const QString txt = xml.text().toString();
+                    if (!txt.isEmpty()) embeddedTagWriter->writeCharacters(txt);
+                } else if (xml.isEndElement()) {
+                    embeddedTagWriter->writeEndElement();
+                    --embeddedChildTagDepth;
+                    if (embeddedChildTagDepth == 0) {
+                        embeddedTagWriter.reset();
+                        if (activeEmbeddedBlob && !embeddedTagBuf.isEmpty()) {
+                            activeEmbeddedBlob->preservedObjectTagsXml.push_back(embeddedTagBuf.toStdString());
+                        }
+                        embeddedTagBuf.clear();
+                    }
+                }
+                continue;
+            }
+            if (xml.isStartElement() && xml.name() == QLatin1String("objecttag")) {
+                embeddedTagBuf.clear();
+                embeddedTagWriter = std::make_unique<QXmlStreamWriter>(&embeddedTagBuf);
+                embeddedTagWriter->writeStartElement(xml.qualifiedName().toString());
+                // Carry all in-scope inherited and local namespace bindings onto the standalone <objecttag> root.
+                std::vector<std::pair<QString, QString>> effectiveNs;
+                for (const auto& frame : nsStack) {
+                    for (const auto& [pref, uri] : frame) {
+                        bool updated = false;
+                        for (auto& existing : effectiveNs) {
+                            if (existing.first == pref) {
+                                existing.second = uri;
+                                updated = true;
+                                break;
+                            }
+                        }
+                        if (!updated) effectiveNs.emplace_back(pref, uri);
+                    }
+                }
+                for (const auto& [pref, uri] : effectiveNs) {
+                    if (uri.isEmpty()) continue;
+                    if (pref.isEmpty()) {
+                        embeddedTagWriter->writeDefaultNamespace(uri);
+                    } else {
+                        embeddedTagWriter->writeNamespace(uri, pref);
+                    }
+                }
+                for (const QXmlStreamAttribute& a : xml.attributes()) {
+                    embeddedTagWriter->writeAttribute(a.qualifiedName().toString(), a.value().toString());
+                }
+                embeddedChildTagDepth = 1;
+                continue;
+            }
+            if (xml.isEndElement() && xml.name() == QLatin1String("embeddedobject")) {
+                if (activeEmbeddedBlob &&
+                    (!activeEmbeddedBlob->encodedBytes.empty() ||
+                     !activeEmbeddedBlob->preservedCdxmlRawAttrs.empty() ||
+                     !activeEmbeddedBlob->preservedObjectTagsXml.empty())) {
+                    if (activeEmbeddedBlob->sha256Hex.empty()) {
+                        QByteArray digestInput;
+                        for (const auto& [k, v] : activeEmbeddedBlob->preservedCdxmlRawAttrs) {
+                            digestInput.append(k.data(), qsizetype(k.size()));
+                            digestInput.append('=');
+                            digestInput.append(v.data(), qsizetype(v.size()));
+                            digestInput.append('\n');
+                        }
+                        for (const auto& t : activeEmbeddedBlob->preservedObjectTagsXml) {
+                            digestInput.append(t.data(), qsizetype(t.size()));
+                            digestInput.append('\n');
+                        }
+                        activeEmbeddedBlob->contentHash = ClipboardCodec::fnv1a64(
+                            reinterpret_cast<const uint8_t*>(digestInput.constData()), size_t(digestInput.size()));
+                        activeEmbeddedBlob->sha256Hex = ClipboardCodec::sha256Hex(
+                            reinterpret_cast<const uint8_t*>(digestInput.constData()), size_t(digestInput.size()));
+                    }
+                    activeEmbeddedBlob->metadataDigestHex = ClipboardCodec::computeBlobMetadataDigest(*activeEmbeddedBlob);
+                    activeEmbeddedAnn.blob = activeEmbeddedBlob;
+                    const uint32_t iid = tmpGraph.addImage(activeEmbeddedAnn);
+                    if (activeEmbeddedXmlId != 0) idMaps.imageToImage[activeEmbeddedXmlId] = iid;
+                }
+                inEmbeddedObject = false;
+                activeEmbeddedXmlId = 0;
+                activeEmbeddedAnn = CanvasImageAnnotation{};
+                activeEmbeddedBlob.reset();
+                continue;
+            }
+            // Ignore any unknown nested elements inside <embeddedobject> without corrupting parent state
+            continue;
+        }
         if (xml.isEndElement()) {
             QString endTag = xml.name().toString();
             if (endTag == "n") {
@@ -4718,6 +5249,13 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
             rec.nodeType = nodeType;
             rec.fragSerial = fragmentStack.empty() ? 0 : fragmentStack.back();
             rec.charge = attrs.value("Charge").toInt();
+            if (attrs.hasAttribute("NumHydrogens")) {
+                bool okNumH = false;
+                const int nh = attrs.value("NumHydrogens").toInt(&okNumH);
+                if (okNumH && nh >= 0 && nh <= 8) {
+                    rec.explicitHydrogens = static_cast<int8_t>(nh);
+                }
+            }
             rec.show = mergeShow(readShowFlags(attrs), rec.fragSerial != 0 ? fragShow[rec.fragSerial] : rootShow);
             if (rec.fragSerial != 0) fragNodeCount[rec.fragSerial]++;
             nodeRecords.push_back(std::move(rec));
@@ -5351,6 +5889,109 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
                 if (auto col = lookupColor(attrs.value("color").toInt())) sp.color = *col;
             }
             activeForeignTlc->spots.push_back(sp);
+        } else if (tag == "embeddedobject") {
+            activeEmbeddedAnn = CanvasImageAnnotation{};
+            activeEmbeddedAnn.zOrder = 0; // CDXML default Z when omitted
+            activeEmbeddedXmlId = attrs.value("id").toUInt();
+            Rect2D rr{};
+            const bool hasBox = cdxRect(attrs, "BoundingBox", rr);
+            if (hasBox) activeEmbeddedAnn.rect = rr;
+            if (attrs.hasAttribute("Z")) {
+                activeEmbeddedAnn.zOrder = static_cast<int16_t>(std::clamp(attrs.value("Z").toInt(), -32768, 32767));
+            }
+            if (attrs.hasAttribute("RotationAngle")) {
+                activeEmbeddedAnn.rotationDeg = float(attrs.value("RotationAngle").toDouble() / 65536.0);
+            }
+            if (attrs.hasAttribute("color")) {
+                if (auto col = lookupColor(attrs.value("color").toInt())) activeEmbeddedAnn.customColor = *col;
+            }
+            if (attrs.hasAttribute("bgcolor")) {
+                if (auto col = lookupColor(attrs.value("bgcolor").toInt())) activeEmbeddedAnn.customBgColor = *col;
+            }
+
+            // Pick highest-priority decodable raster attribute (PNG > JPEG > GIF > BMP > TIFF)
+            const char* kPriority[] = {"PNG", "JPEG", "GIF", "BMP", "TIFF"};
+            QString chosenAttrLower;
+            std::shared_ptr<const CanvasImageBlob> decodedConst;
+            for (const char* cand : kPriority) {
+                for (const QXmlStreamAttribute& a : attrs) {
+                    if (a.namespaceUri().isEmpty() &&
+                        a.name().compare(QLatin1String(cand), Qt::CaseInsensitive) == 0) {
+                        QByteArray raw;
+                        if (decodeCdxmlHex(a.value(), raw)) {
+                            auto built = ClipboardCodec::createImageBlobFromBytes(raw);
+                            if (built) {
+                                decodedConst = std::move(built);
+                                chosenAttrLower = a.name().toString().toLower();
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (decodedConst) break;
+            }
+
+            activeEmbeddedBlob = std::make_shared<CanvasImageBlob>();
+            if (decodedConst) {
+                *activeEmbeddedBlob = *decodedConst;
+            }
+            const bool primaryNative = (chosenAttrLower == QLatin1String("png") || chosenAttrLower == QLatin1String("jpeg"));
+            for (const QXmlStreamAttribute& a : attrs) {
+                const bool noNs = a.namespaceUri().isEmpty();
+                const QString qName = a.qualifiedName().toString();
+                if (noNs) {
+                    const QString lower = a.name().toString().toLower();
+                    if (lower == QLatin1String("id") || lower == QLatin1String("boundingbox") ||
+                        lower == QLatin1String("z") || lower == QLatin1String("rotationangle") ||
+                        lower == QLatin1String("color") || lower == QLatin1String("bgcolor")) {
+                        continue;
+                    }
+                    if (primaryNative && lower == chosenAttrLower) continue;
+                } else {
+                    const std::string pref = a.prefix().toString().toStdString();
+                    const std::string uri = a.namespaceUri().toString().toStdString();
+                    if (!pref.empty() && !uri.empty()) {
+                        bool exists = false;
+                        for (const auto& [ep, eu] : activeEmbeddedBlob->preservedCdxmlNamespaces) {
+                            if (ep == pref) { exists = true; break; }
+                        }
+                        if (!exists) activeEmbeddedBlob->preservedCdxmlNamespaces.emplace_back(pref, uri);
+                    }
+                }
+                activeEmbeddedBlob->preservedCdxmlRawAttrs.emplace_back(
+                    qName.toStdString(), a.value().toString().toStdString());
+            }
+            // Carry ALL in-scope prefixed namespaces when preserved attributes exist so QName values
+            // (e.g. xsi:type="v:Diagram") keep their prefix bindings across save/reopen.
+            if (!activeEmbeddedBlob->preservedCdxmlRawAttrs.empty()) {
+                std::vector<std::pair<std::string, std::string>> effectiveNs;
+                for (const auto& frame : nsStack) {
+                    for (const auto& [prefQ, uriQ] : frame) {
+                        if (prefQ.isEmpty() || uriQ.isEmpty()) continue;
+                        const std::string p = prefQ.toStdString();
+                        const std::string u = uriQ.toStdString();
+                        bool updated = false;
+                        for (auto& existing : effectiveNs) {
+                            if (existing.first == p) { existing.second = u; updated = true; break; }
+                        }
+                        if (!updated) effectiveNs.emplace_back(p, u);
+                    }
+                }
+                for (const auto& [p, u] : effectiveNs) {
+                    bool exists = false;
+                    for (const auto& [ep, eu] : activeEmbeddedBlob->preservedCdxmlNamespaces) {
+                        if (ep == p) { exists = true; break; }
+                    }
+                    if (!exists) activeEmbeddedBlob->preservedCdxmlNamespaces.emplace_back(p, u);
+                }
+            }
+
+            if (!hasBox && activeEmbeddedBlob->pixelWidth > 0 && activeEmbeddedBlob->pixelHeight > 0) {
+                const float wPt = std::clamp(float(activeEmbeddedBlob->pixelWidth) * 0.75f, 16.0f, 360.0f);
+                const float aspect = float(activeEmbeddedBlob->pixelHeight) / float(std::max(1u, activeEmbeddedBlob->pixelWidth));
+                activeEmbeddedAnn.rect = {72.0f, 72.0f, 72.0f + wPt, 72.0f + std::max(8.0f, wPt * aspect)};
+            }
+            inEmbeddedObject = true;
         }
     }
 
@@ -5379,6 +6020,9 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
     for (NodeRecord& rec : nodeRecords) {
         Atom* ma = tmpGraph.findAtomMutable(rec.atomId);
         if (!ma) continue;
+        if (rec.explicitHydrogens.has_value()) {
+            ma->explicitHydrogens = rec.explicitHydrogens;
+        }
         if (!rec.hasLabel) continue;
         const QString plain = cdxPlainText(rec.label.runs).trimmed();
         if (ownFile || extAtomXmlIds.count(rec.xmlId)) {
@@ -5408,8 +6052,12 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
         if (!rec.label.runs.empty()) {
             if (auto ink = lookupInkColor(rec.label.runs.front().color)) ma->customColor = *ink;
         }
+        const bool allowCarbonStandard = (ma->explicitHydrogens.has_value() || (isolated && ma->isotope > 0));
+        if (cdxIsStandardHeteroLabel(plain, ma->atomicNumber, ma->isotope, allowCarbonStandard)) {
+            continue; // Standard heteroatom/isotope/explicit-H carbon label (e.g. OH2/15NH/13CH4/BrH); NumHydrogens lives on ma->explicitHydrogens!
+        }
         if (isolated) {
-            // Keep an isolated chemical label as an atom and align it to the recorded text position.
+            // Keep an isolated non-standard chemical label as an atom and align it to the recorded text position.
             ma->customLabel = (markup + chargeSuffix).toStdString();
             const float fs = ma->customFontSizePt > 0.1f ? ma->customFontSizePt : tmpStyle.fontSizePt;
             if (rec.label.hasBB) ma->pos.x = rec.label.bb.center().x;
@@ -5420,9 +6068,6 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
             ma->customLabel = markup.toStdString();
             ma->ignoreValenceWarning = true;
             continue;
-        }
-        if (cdxIsStandardHeteroLabel(plain, ma->atomicNumber)) {
-            continue; // "NH", "HO", "SH" ...: let JChemDraft place the hydrogens itself
         }
         ma->customLabel = markup.toStdString();
     }
@@ -5656,7 +6301,7 @@ bool IoChemBridge::loadCdxml(const std::string& filePath, ChemGraph& outGraph, S
 }
 
 // ============================================================================
-// Pure W3C SVG 1.1 Vector Paint Engine (100% PPT / WPS / Impress / AI Compatible!)
+// Pure W3C SVG 1.1 Vector Paint Engine (broad slide and vector editor compatibility)
 // Eliminates Qt's deprecated SVG Tiny 1.2 (`baseProfile="tiny"`) and viewBox bugs!
 // ============================================================================
 namespace {
@@ -5680,6 +6325,7 @@ public:
         xml_.writeStartDocument("1.0");
         xml_.writeStartElement("svg");
         xml_.writeDefaultNamespace("http://www.w3.org/2000/svg");
+        xml_.writeNamespace("http://www.w3.org/1999/xlink", "xlink");
         xml_.writeAttribute("version", "1.1");
         // Publication SVG file export uses physicalScale_ = 1.0f (exact 1:1 physical pt matching journal presets);
         // clipboard slide copy passes physicalScale_ = 2.4f for generous presentation size.
@@ -5719,7 +6365,16 @@ public:
         }
     }
 
-    void drawPixmap(const QRectF&, const QPixmap&, const QRectF&) override {}
+    void drawPixmap(const QRectF& dst, const QPixmap& pm, const QRectF& sr) override {
+        if (pm.isNull()) return;
+        emitImage(dst, pm.toImage(), sr);
+    }
+
+    void drawImage(const QRectF& dst, const QImage& img, const QRectF& sr,
+                   Qt::ImageConversionFlags = Qt::AutoColor) override {
+        if (img.isNull()) return;
+        emitImage(dst, img, sr);
+    }
 
     void drawLines(const QLineF* lines, int lineCount) override {
         if (pen_.style() == Qt::NoPen || lineCount <= 0) return;
@@ -5799,6 +6454,47 @@ private:
         xml_.writeEndElement(); // clipPath
         xml_.writeEndElement(); // defs
         return activeClipId_;
+    }
+
+    void emitImage(const QRectF& dst, const QImage& img, const QRectF& sr) {
+        if (img.isNull() || dst.width() <= 0.0 || dst.height() <= 0.0) return;
+        QImage srcImg = img;
+        if (sr.isValid() && !sr.isEmpty()) {
+            const QRect crop = sr.toAlignedRect().intersected(img.rect());
+            if (!crop.isEmpty() && crop != img.rect()) {
+                srcImg = img.copy(crop);
+            }
+        }
+        if (srcImg.isNull()) return;
+        QByteArray pngBytes;
+        QBuffer pbuf(&pngBytes);
+        pbuf.open(QIODevice::WriteOnly);
+        if (!srcImg.save(&pbuf, "PNG") || pngBytes.isEmpty()) return;
+
+        const QString clipId = ensureActiveClipDef();
+        xml_.writeStartElement("image");
+        xml_.writeAttribute("x", QString::number(dst.left(), 'f', 3));
+        xml_.writeAttribute("y", QString::number(dst.top(), 'f', 3));
+        xml_.writeAttribute("width", QString::number(dst.width(), 'f', 3));
+        xml_.writeAttribute("height", QString::number(dst.height(), 'f', 3));
+        xml_.writeAttribute("preserveAspectRatio", "none");
+        if (!xf_.isIdentity()) {
+            xml_.writeAttribute("transform",
+                QString("matrix(%1 %2 %3 %4 %5 %6)")
+                    .arg(xf_.m11(), 0, 'f', 5).arg(xf_.m12(), 0, 'f', 5)
+                    .arg(xf_.m21(), 0, 'f', 5).arg(xf_.m22(), 0, 'f', 5)
+                    .arg(xf_.dx(),  0, 'f', 3).arg(xf_.dy(),  0, 'f', 3));
+        }
+        if (opacity_ < 0.9999) {
+            xml_.writeAttribute("opacity", QString::number(std::clamp(opacity_, 0.0, 1.0), 'f', 4));
+        }
+        if (!clipId.isEmpty()) {
+            xml_.writeAttribute("clip-path", QString("url(#%1)").arg(clipId));
+        }
+        xml_.writeAttribute(QStringLiteral("http://www.w3.org/1999/xlink"),
+                            QStringLiteral("href"),
+                            QStringLiteral("data:image/png;base64,") + QString::fromLatin1(pngBytes.toBase64()));
+        xml_.writeEndElement(); // image
     }
 
     void emitPath(const QPainterPath& rawPath, bool allowFill) {
@@ -5953,12 +6649,15 @@ void IoChemBridge::paintSceneToPainter(QPainter& painter,
                                        bool transparentBackground,
                                        bool outlineTextAsPaths,
                                        bool globalAutoSubscript,
-                                       const VectorSceneSkipFilter& skip) {
-    paintVectorScene(painter, graph, style, originOffsetPt, transparentBackground, outlineTextAsPaths, globalAutoSubscript, skip);
+                                       const VectorSceneSkipFilter& skip,
+                                       int maxImageDecodeDimPx) {
+    paintVectorScene(painter, graph, style, originOffsetPt, transparentBackground, outlineTextAsPaths,
+                     globalAutoSubscript, skip, maxImageDecodeDimPx);
 }
 
 QByteArray IoChemBridge::renderToSvgBytes(const ChemGraph& graph, const StyleSheet& style, const Rect2D& boundsPt,
-                                          bool autoFormulaSubscript, float physicalScale) {
+                                          bool autoFormulaSubscript, float physicalScale,
+                                          const std::string& embeddedCdxml, int maxImageDecodeDimPx) {
     QByteArray svgBytes;
     float w = std::max(16.0f, boundsPt.width());
     float h = std::max(16.0f, boundsPt.height());
@@ -5969,37 +6668,99 @@ QByteArray IoChemBridge::renderToSvgBytes(const ChemGraph& graph, const StyleShe
         paintVectorScene(painter, graph, style, {boundsPt.minX, boundsPt.minY},
                          /*transparentBackground=*/true,
                          /*outlineTextAsPaths=*/true,
-                         autoFormulaSubscript);
+                         autoFormulaSubscript,
+                         {},
+                         maxImageDecodeDimPx);
         painter.end();
+    }
+    if (!embeddedCdxml.empty() && !svgBytes.isEmpty()) {
+        svgBytes = ClipboardCodec::embedCdxmlInSvg(svgBytes, embeddedCdxml);
     }
     return svgBytes;
 }
 
-QImage IoChemBridge::renderToHiDpiImage(const ChemGraph& graph, const StyleSheet& style, const Rect2D& boundsPt,
-                                        int dpi, bool transparentBackground,
-                                        bool autoFormulaSubscript, int minLongEdgePx) {
-    int clampedDpi = std::clamp(dpi, 72, 2400);
-    float bw = std::max(8.0f, boundsPt.width());
-    float bh = std::max(8.0f, boundsPt.height());
-    float maxSidePt = std::max(bw, bh);
+namespace {
+
+struct HiDpiRenderPlan {
+    int imgW = 64;
+    int imgH = 64;
+    float scale = 1.0f;
+};
+
+HiDpiRenderPlan planHiDpiRender(const Rect2D& boundsPt, int dpi, int minLongEdgePx, int maxLongEdgePx) {
+    const int clampedDpi = std::clamp(dpi, 72, 2400);
+    const int clampedMaxEdge = std::clamp(maxLongEdgePx, 64, 6000);
+    const float bw = std::max(8.0f, boundsPt.width());
+    const float bh = std::max(8.0f, boundsPt.height());
+    const float maxSidePt = std::max(bw, bh);
 
     float scale = float(clampedDpi) / 72.0f;
-    // Adaptive Ultra-4K boost for clipboard copy (`minLongEdgePx = 4200`) so even a single small molecule
-    // renders at 4200+ px resolution and stays razor-sharp when zoomed/enlarged in PPT / WPS!
     if (minLongEdgePx > 0) {
-        float minScale = float(minLongEdgePx) / maxSidePt;
+        const int effMinEdge = std::min(minLongEdgePx, clampedMaxEdge);
+        const float minScale = float(effMinEdge) / maxSidePt;
         scale = std::max(scale, minScale);
     }
-    // Cap safely so total pixel area never exceeds ~24 MP (`6000 px` max edge)
-    float maxAllowedScale = 6000.0f / maxSidePt;
+    const float maxAllowedScale = float(clampedMaxEdge) / maxSidePt;
     scale = std::min(scale, maxAllowedScale);
 
-    int imgW = std::clamp(int(std::ceil(bw * scale)), 64, 6000);
-    int imgH = std::clamp(int(std::ceil(bh * scale)), 64, 6000);
+    constexpr int64_t kMaxPixelAreaInt = 16000000LL;
+    const double areaAtScale = double(bw) * double(bh) * double(scale) * double(scale);
+    if (areaAtScale > double(kMaxPixelAreaInt)) {
+        scale = float(double(scale) * std::sqrt(double(kMaxPixelAreaInt) / areaAtScale));
+    }
+
+    int imgW = std::clamp(int(std::ceil(bw * scale)), 1, clampedMaxEdge);
+    int imgH = std::clamp(int(std::ceil(bh * scale)), 1, clampedMaxEdge);
+    // Guarantee minimum 64px on longest side only when it stays within clampedMaxEdge and 16 MP.
+    if (std::max(imgW, imgH) < 64) {
+        const double up = 64.0 / double(std::max(imgW, imgH));
+        imgW = std::clamp(int(std::ceil(imgW * up)), 1, clampedMaxEdge);
+        imgH = std::clamp(int(std::ceil(imgH * up)), 1, clampedMaxEdge);
+        scale = float(std::min(double(imgW) / double(bw), double(imgH) / double(bh)));
+    }
+
+    // Enforce exact integer pixel-area cap (<= 16,000,000 pixels) after ceil rounding.
+    if (int64_t(imgW) * int64_t(imgH) > kMaxPixelAreaInt) {
+        const double shrink = std::sqrt(double(kMaxPixelAreaInt) / double(int64_t(imgW) * int64_t(imgH)));
+        imgW = std::max(1, int(std::floor(double(imgW) * shrink)));
+        imgH = std::max(1, int(std::floor(double(imgH) * shrink)));
+        while (int64_t(imgW) * int64_t(imgH) > kMaxPixelAreaInt) {
+            if (imgW >= imgH && imgW > 1) --imgW;
+            else if (imgH > 1) --imgH;
+            else break;
+        }
+        scale = float(std::min(double(imgW) / double(bw), double(imgH) / double(bh)));
+    }
+    return HiDpiRenderPlan{imgW, imgH, std::max(scale, 1e-4f)};
+}
+
+} // namespace
+
+QSize IoChemBridge::computeHiDpiImageSize(const Rect2D& boundsPt, int dpi, int minLongEdgePx, int maxLongEdgePx) {
+    const HiDpiRenderPlan p = planHiDpiRender(boundsPt, dpi, minLongEdgePx, maxLongEdgePx);
+    return QSize(p.imgW, p.imgH);
+}
+
+QImage IoChemBridge::renderToHiDpiImage(const ChemGraph& graph, const StyleSheet& style, const Rect2D& boundsPt,
+                                        int dpi, bool transparentBackground,
+                                        bool autoFormulaSubscript, int minLongEdgePx,
+                                        int maxLongEdgePx, Rect2D* outRenderBoundsPt,
+                                        int maxImageDecodeDimPx) {
+    const HiDpiRenderPlan plan = planHiDpiRender(boundsPt, dpi, minLongEdgePx, maxLongEdgePx);
+    const int imgW = plan.imgW;
+    const int imgH = plan.imgH;
+    const float scale = plan.scale;
+
+    if (outRenderBoundsPt) {
+        outRenderBoundsPt->minX = boundsPt.minX;
+        outRenderBoundsPt->minY = boundsPt.minY;
+        outRenderBoundsPt->maxX = boundsPt.minX + float(double(imgW) / double(scale));
+        outRenderBoundsPt->maxY = boundsPt.minY + float(double(imgH) / double(scale));
+    }
 
     QImage img(imgW, imgH, QImage::Format_ARGB32_Premultiplied);
-    // Set presentation physical DPI metadata so pasting into PPT/WPS lands at a crisp, generous slide size
-    // with high internal pixel density when enlarged!
+    // Set presentation physical DPI metadata so pasting into slides lands at a crisp, generous size
+    // with high internal pixel density when enlarged.
     double effectiveDpi = double(scale) * 72.0 / 2.2;
     int presentationDpm = int(std::round(effectiveDpi * 39.3700787));
     img.setDotsPerMeterX(presentationDpm);
@@ -6011,33 +6772,72 @@ QImage IoChemBridge::renderToHiDpiImage(const ChemGraph& graph, const StyleSheet
     paintVectorScene(painter, graph, style, {boundsPt.minX, boundsPt.minY},
                      transparentBackground,
                      /*outlineTextAsPaths=*/true,
-                     autoFormulaSubscript);
+                     autoFormulaSubscript,
+                     {},
+                     maxImageDecodeDimPx);
     painter.end();
     return img;
 }
 
 bool IoChemBridge::exportSvg(const ChemGraph& graph, const StyleSheet& style, const PageGrid& pages,
-                             const std::string& filePath, bool cropToContent, bool autoFormulaSubscript) {
-    bool hasAnyContent = !graph.atoms().empty() || !graph.arrows().empty() || !graph.curves().empty() ||
-                         !graph.boxes().empty() || !graph.brackets().empty() || !graph.captions().empty() ||
-                         !graph.orbitals().empty() || !graph.tlcPlates().empty() ||
-                         !graph.stoichiometryTables().empty() || !graph.symbols().empty();
+                             const std::string& filePath, bool cropToContent, bool autoFormulaSubscript,
+                             bool* outMetadataOmitted) {
+    if (outMetadataOmitted) *outMetadataOmitted = false;
+    const bool hasAnyContent = graph.hasAnyDrawableContent();
     Rect2D bounds = (cropToContent && hasAnyContent)
         ? graph.computeBounds()
         : pages.totalDocumentRect();
-    QByteArray bytes = renderToSvgBytes(graph, style, bounds, autoFormulaSubscript, /*physicalScale=*/1.0f);
-    QFile f(QString::fromStdString(filePath));
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
-    f.write(bytes);
-    return true;
+    std::string embeddedCdxml;
+    if (hasAnyContent) {
+        bool writeOk = false;
+        std::string xml = writeCdxmlString(graph, style, pages, false, &writeOk);
+        if (writeOk && !xml.empty() && xml.size() <= 8u * 1024u * 1024u) {
+            embeddedCdxml = std::move(xml);
+        } else if (outMetadataOmitted) {
+            *outMetadataOmitted = true;
+        }
+    }
+    QByteArray bytes = renderToSvgBytes(graph, style, bounds, autoFormulaSubscript, /*physicalScale=*/1.0f, embeddedCdxml);
+    if (bytes.isEmpty()) return false;
+    QSaveFile f(QString::fromStdString(filePath));
+    if (!f.open(QIODevice::WriteOnly)) return false;
+    if (f.write(bytes) != bytes.size()) return false;
+    return f.commit();
 }
 
 bool IoChemBridge::exportRasterImage(const ChemGraph& graph, const StyleSheet& style, const std::string& filePath,
-                                     const std::string& format, int dpi, bool transparentPng, bool autoFormulaSubscript) {
+                                     const std::string& format, int dpi, bool transparentPng, bool autoFormulaSubscript,
+                                     const PageGrid* pages) {
     Rect2D bounds = graph.computeBounds();
     bool isJpg = (format == "JPG" || format == "JPEG" || format == "jpg" || format == "jpeg");
-    QImage img = renderToHiDpiImage(graph, style, bounds, dpi, isJpg ? false : transparentPng, autoFormulaSubscript, 3200);
-    return img.save(QString::fromStdString(filePath), isJpg ? "JPG" : "PNG", isJpg ? 96 : -1);
+    Rect2D renderedBounds = bounds;
+    QImage img = renderToHiDpiImage(graph, style, bounds, dpi, isJpg ? false : transparentPng,
+                                    autoFormulaSubscript, 3200, 6000, &renderedBounds);
+    if (isJpg) {
+        return img.save(QString::fromStdString(filePath), "JPG", 96);
+    }
+    QByteArray pngBytes;
+    QBuffer buf(&pngBytes);
+    if (!buf.open(QIODevice::WriteOnly) || !img.save(&buf, "PNG") || pngBytes.isEmpty()) {
+        return false;
+    }
+    const bool hasChemContent = !graph.atoms().empty() || !graph.arrows().empty() || !graph.curves().empty() ||
+                                !graph.boxes().empty() || !graph.brackets().empty() || !graph.captions().empty() ||
+                                !graph.orbitals().empty() || !graph.tlcPlates().empty() ||
+                                !graph.stoichiometryTables().empty() || !graph.symbols().empty();
+    if (hasChemContent) {
+        PageGrid defaultPages;
+        const PageGrid& effPages = pages ? *pages : defaultPages;
+        std::string xml = writeCdxmlString(graph, style, effPages);
+        if (xml.size() <= 8u * 1024u * 1024u) {
+            xml = ClipboardCodec::attachRenderRectHint(xml, renderedBounds);
+            pngBytes = ClipboardCodec::embedCdxmlInPng(pngBytes, xml);
+        }
+    }
+    QSaveFile f(QString::fromStdString(filePath));
+    if (!f.open(QIODevice::WriteOnly)) return false;
+    if (f.write(pngBytes) != pngBytes.size()) return false;
+    return f.commit();
 }
 
 bool IoChemBridge::exportMultiPagePdf(const ChemGraph& graph,
@@ -6045,7 +6845,27 @@ bool IoChemBridge::exportMultiPagePdf(const ChemGraph& graph,
                                       const PageGrid& pages,
                                       const std::string& filePath,
                                       bool autoFormulaSubscript) {
-    QPdfWriter pdf(QString::fromStdString(filePath));
+    const QString qPath = QString::fromStdString(filePath);
+    const QFileInfo fi(qPath);
+    const bool isSpecialDevice = fi.exists() && !fi.isFile();
+
+    std::unique_ptr<QSaveFile> saveFile;
+    std::unique_ptr<QFile> rawFile;
+    QIODevice* outDev = nullptr;
+    QFileDevice* fileDev = nullptr;
+    if (isSpecialDevice) {
+        rawFile = std::make_unique<QFile>(qPath);
+        if (!rawFile->open(QIODevice::WriteOnly)) return false;
+        outDev = rawFile.get();
+        fileDev = rawFile.get();
+    } else {
+        saveFile = std::make_unique<QSaveFile>(qPath);
+        if (!saveFile->open(QIODevice::WriteOnly)) return false;
+        outDev = saveFile.get();
+        fileDev = saveFile.get();
+    }
+
+    QPdfWriter pdf(outDev);
     pdf.setResolution(72);
     QPageSize ps = (pages.paperSize() == PaperSize::A4)
         ? QPageSize(QPageSize::A4)
@@ -6061,17 +6881,27 @@ bool IoChemBridge::exportMultiPagePdf(const ChemGraph& graph,
     bool firstPage = true;
     for (uint32_t r = 0; r < pages.rows(); ++r) {
         for (uint32_t c = 0; c < pages.cols(); ++c) {
-            if (!firstPage) pdf.newPage();
+            if (!firstPage && !pdf.newPage()) {
+                painter.end();
+                return false;
+            }
             firstPage = false;
             Rect2D pr = pages.pageRect(r, c);
             painter.save();
             painter.setClipRect(QRectF(0.0, 0.0, pr.width(), pr.height()));
             paintVectorScene(painter, graph, style, {pr.minX, pr.minY}, false, false, autoFormulaSubscript);
             painter.restore();
+            if (fileDev->error() != QFileDevice::NoError) {
+                painter.end();
+                return false;
+            }
         }
     }
-    painter.end();
-    return true;
+    if (!painter.end()) return false;
+    if (!fileDev->flush() || fileDev->error() != QFileDevice::NoError) return false;
+    if (saveFile) return saveFile->commit();
+    rawFile->close();
+    return rawFile->error() == QFileDevice::NoError;
 }
 
 namespace {

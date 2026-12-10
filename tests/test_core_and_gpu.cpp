@@ -3,6 +3,7 @@
 
 #include "core/CdxmlCompat.hpp"
 #include "core/ChemGraph.hpp"
+#include "core/ClipboardCodec.hpp"
 #include "core/IoOpenBabel.hpp"
 #include "core/IupacNomenclature.hpp"
 #include "core/PageGrid.hpp"
@@ -10,26 +11,43 @@
 #include "core/SpatialIndex.hpp"
 #include "core/Stoichiometry.hpp"
 #include "core/StyleSheet.hpp"
+#include "core/UpdateChecker.hpp"
 #include "gpu/SceneBatchBuilder.hpp"
 #include "gpu/SdfGlyphAtlas.hpp"
 #include "gpu/VulkanChemWindow.hpp"
 #include "gpu/VulkanDeviceSelector.hpp"
 #include "ui/ChemCanvasController.hpp"
 #include "ui/I18n.hpp"
+#include "ui/MainWindow.hpp"
+#include "ui/ModernWidgets.hpp"
 
 #include <QApplication>
+#include <QBuffer>
 #include <QClipboard>
+#include <QCloseEvent>
+#include <QEventLoop>
 #include <QFileInfo>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QRegularExpression>
+#include <QScrollBar>
+#include <QSettings>
 #include <QStandardPaths>
+#include <QStyle>
+#include <QStyleOptionSlider>
 #include <QTemporaryDir>
+#include <QTest>
+#include <QTimer>
+#include <QUuid>
+#include <QVBoxLayout>
 #include <QXmlStreamReader>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <set>
+#include <zlib.h>
 
 #define XDC_CHECK(cond)                                                                      \
     do {                                                                                     \
@@ -321,11 +339,14 @@ int main(int argc, char* argv[]) {
     ChemCanvasController stressCtrl;
     stressCtrl.generateMultiPageStressBenchmark(4, 5);
     std::vector<SdfInstance> instances;
+    std::vector<GpuImageDrawItem> gpuImages;
+    size_t bgCount = 0, overlayStart = 0;
     CameraUBO ubo{};
     uint32_t culled = 0, threadsUsed = 0;
     stressCtrl.fitPageInView(QSize(1600, 1000));
     auto b0 = std::chrono::steady_clock::now();
-    stressCtrl.buildGpuFrame(QSize(1600, 1000), 1.0f, 256ULL * 1024ULL * 1024ULL, atlas, ubo, instances, culled, threadsUsed);
+    stressCtrl.buildGpuFrame(QSize(1600, 1000), 1.0f, 256ULL * 1024ULL * 1024ULL, atlas, ubo,
+                             instances, bgCount, overlayStart, gpuImages, culled, threadsUsed);
     auto b1 = std::chrono::steady_clock::now();
     double batchMs = std::chrono::duration<double, std::milli>(b1 - b0).count();
     XDC_CHECK(!instances.empty() && threadsUsed >= 2);
@@ -783,17 +804,24 @@ int main(int argc, char* argv[]) {
         XDC_CHECK(std::abs(c.graph().captions()[0].fontSizePt - 11.5f) < 0.05f);
         XDC_CHECK(c.graph().captions()[0].color.toHexRGB() == 0x0369A1);
 
-        // Oxygen atom clicked with T tool MUST report "O" (not ""), and committing "O" unchanged MUST NOT clobber Z=8!
+        // Isolated oxygen atom clicked with T tool opens showing rendered "OH2" (including auto-H);
+        // committing "OH2" unchanged is a zero-Undo no-op, and deleting the H ("OH2" -> "O") strips auto-H!
         uint32_t oxId = c.graph().addAtom({140.0f, 80.0f}, 8);
         QPointF oxPx = c.docToScreenPx({140.0f, 80.0f});
         c.onMouseMoved(oxPx, Qt::NoButton, Qt::NoModifier);
         c.onMousePressed(oxPx, Qt::LeftButton, Qt::NoModifier);
         c.onMouseReleased(oxPx, Qt::LeftButton, Qt::NoModifier);
-        XDC_CHECK(atomSigCount == 1 && capturedAtomInit == "O");
+        XDC_CHECK(atomSigCount == 1 && capturedAtomInit == "OH2");
         size_t undoBeforeNoop = c.undoStack().undoDepth();
+        c.commitInlineAtomLabel(oxId, "OH2");
+        XDC_CHECK(c.graph().findAtom(oxId)->atomicNumber == 8);
+        XDC_CHECK(c.graph().findAtom(oxId)->customLabel.empty());
+        XDC_CHECK(c.undoStack().undoDepth() == undoBeforeNoop);
         c.commitInlineAtomLabel(oxId, "O");
         XDC_CHECK(c.graph().findAtom(oxId)->atomicNumber == 8);
-        XDC_CHECK(c.undoStack().undoDepth() == undoBeforeNoop);
+        XDC_CHECK(c.graph().implicitHydrogens(oxId) == 0);
+        std::string oxShown;
+        XDC_CHECK(c.graph().formatAtomLabel(oxId, oxShown) && oxShown == "O");
 
         // Functional group direction & anchor alignment: right-attached vs left-attached NHBoc!
         ChemGraph fgG;
@@ -3826,6 +3854,1880 @@ int main(int argc, char* argv[]) {
         std::cout << "  PASS: v0.9.0 Reaction Stoichiometry Table, Reagent Library, Progressive Units, Vulkan GPU SDF & Strict CDXML Interop verified!\n";
     }
 
-    std::cout << "ALL 14 VERIFICATION SUITES PASSED!\n";
+    // =========================================================================
+    // [15/15] v1.0.0 Regression Suite:
+    //   15.1 Right Sidebar Overflow Fix (giant Hill formula wrapping & fixed viewport width)
+    //   15.2 Network UpdateChecker (SemVer 2.0, GitHub Releases JSON, URL validation, mock transport & cancel)
+    //   15.3 Reduce Pages (- Right / - Below), Non-Destructive Content Warning & Unified Undo/Redo
+    //   15.4 Canvas Scrollbars Bidirectional Sync & Scrollable Bounds Cache
+    //   15.5 Embedded Canvas Images (SpatialIndex, GPU Batching, CDXML <embeddedobject> Hex, SVG 1.1 <image>, 16 MP Cap)
+    //   15.6 Cross-Window Clipboard, Image Transform/Crop/Cut, CW/CCW Pushers, Universal Mirror & Explicit Auto-H
+    // =========================================================================
+    std::cout << "=== [15/15] Testing v1.0.0 Sidebar, UpdateChecker, Reduce Pages, Scrollbars, GPU Images, Transforms, Arrows, Mirror & Explicit H ===\n";
+    {
+        // 15.1 Right Sidebar Wrapping & FixedWidthScrollArea (huge multi-page formula must NEVER clip buttons)
+        {
+            const std::string hugeFormula = "C3578H4418Br27Cl1F1I44LiN175O672P7Pd7S38Si104";
+            const QString wrappedHtml = formatWrappableFormulaHtml(hugeFormula);
+            XDC_CHECK(wrappedHtml.contains(QChar(0x200B)));
+            XDC_CHECK(wrappedHtml.contains("C3578") && wrappedHtml.contains("Si104"));
+
+            auto* drawer = new QWidget();
+            auto* v = new QVBoxLayout(drawer);
+            auto* card = new WrappingCardLabel("", drawer);
+            card->setText(QString("<b>Formula:</b> %1<br><b>Exact mass:</b> 70866.2767").arg(wrappedHtml));
+            v->addWidget(card);
+            auto* btn = new QPushButton("+ Right", drawer);
+            btn->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+            v->addWidget(btn);
+
+            QScrollArea* sa = scrollablePalette(drawer, 196);
+            sa->resize(196, 600);
+            sa->show();
+            QApplication::processEvents();
+            XDC_CHECK(card->hasHeightForWidth());
+            XDC_CHECK(card->minimumSizeHint().width() == 0);
+            XDC_CHECK(drawer->width() <= sa->viewport()->width() + 1);
+            XDC_CHECK(card->width() <= sa->viewport()->width() + 1);
+            const int neededH = card->heightForWidth(card->width());
+            XDC_CHECK(neededH > 20 && card->height() >= neededH - 2);
+            delete sa;
+
+            // Production MainWindow right drawer with a giant multi-element Hill formula stays wrapped & unclipped
+            {
+                QSettings savedUi(QStringLiteral("Jimmy"), QStringLiteral("JChemDraft"));
+                const bool hadPref = savedUi.contains(QStringLiteral("ui/rightDrawerVisible"));
+                const QVariant origPref = savedUi.value(QStringLiteral("ui/rightDrawerVisible"));
+                MainWindow mwSide(nullptr);
+                mwSide.resize(1280, 760);
+                mwSide.show();
+                QApplication::processEvents();
+                if (auto* drawerAct = mwSide.findChild<QAction*>(QStringLiteral("toggleRightDrawerAction"))) {
+                    if (!drawerAct->isChecked()) drawerAct->trigger();
+                }
+                QApplication::processEvents();
+                const uint8_t heavyElems[] = {6, 7, 8, 9, 15, 16, 17, 35, 53, 14, 5, 11, 19, 26, 46, 78};
+                for (int k = 0; k < 16; ++k) {
+                    mwSide.controller()->graph().addAtom({80.0f + float(k) * 12.0f, 100.0f}, heavyElems[k]);
+                }
+                mwSide.controller()->selectAll();
+                emit mwSide.controller()->sceneChanged();
+                QApplication::processEvents();
+                QApplication::processEvents();
+                auto* prodDrawer = mwSide.findChild<QScrollArea*>(QStringLiteral("rightQuickDrawer"));
+                XDC_CHECK(prodDrawer != nullptr && prodDrawer->isVisible());
+                WrappingCardLabel* prodCard = nullptr;
+                for (QLabel* lbl : prodDrawer->findChildren<QLabel*>()) {
+                    if (auto* wc = dynamic_cast<WrappingCardLabel*>(lbl)) {
+                        prodCard = wc;
+                        break;
+                    }
+                }
+                XDC_CHECK(prodCard != nullptr && prodCard->isVisible());
+                XDC_CHECK(prodCard->width() <= prodDrawer->viewport()->width() + 1);
+                const int prodNeededH = prodCard->heightForWidth(prodCard->width());
+                XDC_CHECK(prodNeededH > 50 && prodCard->height() >= prodNeededH - 2);
+                if (hadPref) savedUi.setValue(QStringLiteral("ui/rightDrawerVisible"), origPref);
+                else savedUi.remove(QStringLiteral("ui/rightDrawerVisible"));
+            }
+        }
+
+        // 15.2 UpdateChecker: SemVer, GitHub Releases JSON, Endpoint Validation, Real Deadline Timeout & Endpoint Switch
+        {
+            XDC_CHECK(SemVer::compare(SemVer::parse("v0.9.1"), SemVer::parse("0.9.2")) < 0);
+            XDC_CHECK(SemVer::compare(SemVer::parse("0.9.1-rc.1"), SemVer::parse("0.9.1")) < 0);
+            XDC_CHECK(SemVer::compare(SemVer::parse("v0.10.0"), SemVer::parse("0.9.9")) > 0);
+            XDC_CHECK(SemVer::compare(SemVer::parse("0.9.1+build42"), SemVer::parse("0.9.1")) == 0);
+            XDC_CHECK(!SemVer::parse("not-a-version").valid);
+
+            XDC_CHECK(UpdateChecker::isValidApiEndpointUrl(QUrl("https://api.github.com/repos/JimmyChen-chem/JChemDraft/releases/latest")));
+            XDC_CHECK(UpdateChecker::isValidApiEndpointUrl(QUrl("http://127.0.0.1:8080/releases/latest")));
+            XDC_CHECK(!UpdateChecker::isValidApiEndpointUrl(QUrl("http://example.com/releases/latest")));
+            XDC_CHECK(!UpdateChecker::isValidApiEndpointUrl(QUrl("file:///etc/passwd")));
+            XDC_CHECK(UpdateChecker::isSafeReleaseOpenUrl(QUrl("https://github.com/JimmyChen-chem/JChemDraft/releases/tag/v0.9.2")));
+            XDC_CHECK(!UpdateChecker::isSafeReleaseOpenUrl(QUrl("http://github.com/JimmyChen-chem/JChemDraft/releases")));
+            XDC_CHECK(!UpdateChecker::isSafeReleaseOpenUrl(QUrl("javascript:alert(1)")));
+
+            const QByteArray releaseObj = R"({
+                "tag_name": "v0.9.2",
+                "name": "JChemDraft v0.9.2",
+                "draft": false,
+                "prerelease": false,
+                "html_url": "https://github.com/JimmyChen-chem/JChemDraft/releases/tag/v0.9.2",
+                "body": "Bug fixes and refinements."
+            })";
+            UpdateCheckResult rAvail = UpdateChecker::parseReleasePayload(releaseObj, "0.9.1");
+            XDC_CHECK(rAvail.status == UpdateCheckStatus::UpdateAvailable);
+            XDC_CHECK(rAvail.latestVersion == "0.9.2");
+            XDC_CHECK(rAvail.releasePageUrl.toString().contains("v0.9.2"));
+
+            UpdateCheckResult rCur = UpdateChecker::parseReleasePayload(releaseObj, "0.9.2");
+            XDC_CHECK(rCur.status == UpdateCheckStatus::UpToDate);
+
+            // Release list with older stable entry FIRST, invalid tag, prerelease, draft, and newer stable LATER -> picks highest stable!
+            const QByteArray releaseList = R"([
+                {"tag_name": "v0.9.1", "draft": false, "prerelease": false, "html_url": "https://github.com/a/b/releases/tag/v0.9.1"},
+                {"tag_name": "not-semver", "draft": false, "prerelease": false, "html_url": "https://github.com/a/b/releases/tag/bad"},
+                {"tag_name": "v0.9.9-beta.1", "draft": false, "prerelease": true, "html_url": "https://github.com/a/b/releases/tag/v0.9.9-beta.1"},
+                {"tag_name": "v0.9.5", "draft": true, "prerelease": false, "html_url": "https://github.com/a/b/releases/tag/v0.9.5"},
+                {"tag_name": "v0.9.4", "draft": false, "prerelease": false, "html_url": "https://github.com/a/b/releases/tag/v0.9.4"},
+                {"tag_name": "v0.9.3", "draft": false, "prerelease": false, "html_url": "https://github.com/a/b/releases/tag/v0.9.3"}
+            ])";
+            UpdateCheckResult rArr = UpdateChecker::parseReleasePayload(releaseList, "0.9.1");
+            XDC_CHECK(rArr.status == UpdateCheckStatus::UpdateAvailable && rArr.latestVersion == "0.9.4");
+
+            // Async mock transport + REAL monotonic wall-clock timeout + endpoint switching + cancel suppression
+            UpdateChecker checker;
+            checker.setCurrentVersion("0.9.1");
+            UpdateCheckResult captured{};
+            int finishedCount = 0;
+            QObject::connect(&checker, &UpdateChecker::checkFinished, &checker, [&](const UpdateCheckResult& r) {
+                captured = r;
+                ++finishedCount;
+            });
+
+            checker.setTransportForTesting([&](const QUrl&, const QString&, int, std::function<void(HttpFetchResult)> done) {
+                HttpFetchResult f;
+                f.ok = true;
+                f.httpStatus = 200;
+                f.body = releaseObj;
+                done(std::move(f));
+            });
+            checker.checkForUpdates(true, "https://api.github.com/repos/JimmyChen-chem/JChemDraft/releases/latest");
+            QApplication::processEvents();
+            XDC_CHECK(finishedCount == 1 && captured.status == UpdateCheckStatus::UpdateAvailable);
+
+            // Real wall-clock deadline timeout (transport NEVER invokes `done` until after deadline expires)
+            std::function<void(HttpFetchResult)> stalledDone;
+            checker.setTimeoutMs(120);
+            checker.setTransportForTesting([&](const QUrl&, const QString&, int, std::function<void(HttpFetchResult)> done) {
+                stalledDone = std::move(done);
+            });
+            checker.checkForUpdates(true, "https://api.github.com/repos/JimmyChen-chem/JChemDraft/releases/latest");
+            XDC_CHECK(checker.isChecking());
+            const auto tWaitEnd = std::chrono::steady_clock::now() + std::chrono::milliseconds(800);
+            while (finishedCount < 2 && std::chrono::steady_clock::now() < tWaitEnd) {
+                QApplication::processEvents(QEventLoop::AllEvents, 20);
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            XDC_CHECK(finishedCount == 2 && captured.status == UpdateCheckStatus::TimedOut && !checker.isChecking());
+            // Stale completion after deadline MUST be ignored (completed exactly once)
+            if (stalledDone) {
+                HttpFetchResult late; late.ok = true; late.httpStatus = 200; late.body = releaseObj;
+                stalledDone(std::move(late));
+            }
+            QApplication::processEvents();
+            XDC_CHECK(finishedCount == 2);
+
+            // Strict SemVer validation & stable release filtering (reject 2-part tags, leading zeros & unflagged prereleases)
+            XDC_CHECK(!SemVer::parse("v99.0").valid);
+            XDC_CHECK(!SemVer::parse("99.00.0").valid);
+            XDC_CHECK(!SemVer::parse("1.2.3-01").valid);
+            XDC_CHECK(!SemVer::parse("1.2.3+bad!").valid);
+            XDC_CHECK(SemVer::parse("1.2.3-rc.1+build.42").valid);
+            {
+                const QByteArray mixedReleases = R"([
+                    {"tag_name":"v99.0","prerelease":false,"draft":false,"html_url":"https://github.com/JimmyChen-chem/JChemDraft/releases/tag/v99.0"},
+                    {"tag_name":"v99.00.0","prerelease":false,"draft":false,"html_url":"https://github.com/JimmyChen-chem/JChemDraft/releases/tag/v99.00.0"},
+                    {"tag_name":"v99.0.0-rc.1","prerelease":false,"draft":false,"html_url":"https://github.com/JimmyChen-chem/JChemDraft/releases/tag/v99.0.0-rc.1"},
+                    {"tag_name":"v2.0.0","prerelease":false,"draft":false,"html_url":"https://github.com/JimmyChen-chem/JChemDraft/releases/tag/v2.0.0"}
+                ])";
+                UpdateCheckResult parsedMix = UpdateChecker::parseReleasePayload(mixedReleases, "0.9.1", "https://api.github.com/repos/JimmyChen-chem/JChemDraft/releases");
+                XDC_CHECK(parsedMix.status == UpdateCheckStatus::UpdateAvailable && parsedMix.latestVersion == "2.0.0");
+            }
+
+            // Overdue queued success AND overdue transport error submitted AFTER deadline MUST both resolve as TimedOut!
+            {
+                std::function<void(HttpFetchResult)> overdueDone;
+                checker.setTimeoutMs(50);
+                checker.setTransportForTesting([&](const QUrl&, const QString&, int, std::function<void(HttpFetchResult)> done) {
+                    overdueDone = std::move(done);
+                });
+                const uint64_t overdueId = checker.checkForUpdates(true, "https://overdue.example.org/releases/latest");
+                XDC_CHECK(overdueId != 0 && checker.isChecking());
+                std::this_thread::sleep_for(std::chrono::milliseconds(120));
+                if (overdueDone) {
+                    HttpFetchResult lateOk; lateOk.ok = true; lateOk.httpStatus = 200; lateOk.body = releaseObj;
+                    overdueDone(std::move(lateOk));
+                }
+                const auto waitLim = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
+                while (finishedCount < 3 && std::chrono::steady_clock::now() < waitLim) {
+                    QApplication::processEvents(QEventLoop::AllEvents, 20);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                XDC_CHECK(finishedCount == 3 && captured.requestId == overdueId && captured.status == UpdateCheckStatus::TimedOut);
+
+                overdueDone = nullptr;
+                const uint64_t overdueErrId = checker.checkForUpdates(true, "https://overdue-err.example.org/releases/latest");
+                XDC_CHECK(overdueErrId != 0 && checker.isChecking());
+                std::this_thread::sleep_for(std::chrono::milliseconds(120));
+                if (overdueDone) {
+                    HttpFetchResult lateErr; lateErr.ok = false; lateErr.timedOut = false; lateErr.errorMessage = "late reset";
+                    overdueDone(std::move(lateErr));
+                }
+                const auto waitLim2 = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
+                while (finishedCount < 4 && std::chrono::steady_clock::now() < waitLim2) {
+                    QApplication::processEvents(QEventLoop::AllEvents, 20);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                XDC_CHECK(finishedCount == 4 && captured.requestId == overdueErrId && captured.status == UpdateCheckStatus::TimedOut);
+            }
+
+            // Different endpoint cancels prior non-interactive request, AND delayed non-interactive check
+            // MUST NOT cancel an active interactive request!
+            checker.setTimeoutMs(5000);
+            std::function<void(HttpFetchResult)> activeInteractiveDone;
+            checker.setTransportForTesting([&](const QUrl& u, const QString&, int, std::function<void(HttpFetchResult)> done) {
+                if (u.toString().contains("mirror-b")) {
+                    activeInteractiveDone = std::move(done);
+                }
+            });
+            checker.checkForUpdates(false, "https://mirror-a.example.org/releases/latest");
+            XDC_CHECK(checker.isChecking());
+            const uint64_t bId = checker.checkForUpdates(true, "https://mirror-b.example.org/releases/latest");
+            XDC_CHECK(bId != 0 && checker.isChecking());
+            // Delayed background startup check for mirror-a must be rejected (returns 0) and leave mirror-b intact
+            XDC_CHECK(checker.checkForUpdates(false, "https://mirror-a.example.org/releases/latest") == 0);
+            XDC_CHECK(checker.isChecking() && activeInteractiveDone);
+            {
+                HttpFetchResult f; f.ok = true; f.httpStatus = 200; f.body = releaseObj;
+                activeInteractiveDone(std::move(f));
+            }
+            QApplication::processEvents();
+            XDC_CHECK(finishedCount == 5 && captured.requestId == bId && captured.endpointUsed.contains("mirror-b") && captured.interactive);
+
+            std::function<void(HttpFetchResult)> deferredDone;
+            checker.setTransportForTesting([&](const QUrl&, const QString&, int, std::function<void(HttpFetchResult)> done) {
+                deferredDone = std::move(done);
+            });
+            checker.checkForUpdates(true, "https://api.github.com/repos/JimmyChen-chem/JChemDraft/releases/latest");
+            XDC_CHECK(checker.isChecking());
+            checker.cancel();
+            XDC_CHECK(!checker.isChecking());
+            if (deferredDone) {
+                HttpFetchResult f; f.ok = true; f.httpStatus = 200; f.body = releaseObj;
+                deferredDone(std::move(f));
+            }
+            QApplication::processEvents();
+            XDC_CHECK(finishedCount == 5); // Cancelled request NEVER delivers stale callback!
+        }
+
+        // 15.3 Reduce Pages, Rendered TLC Content Warning, 100-Page Cap Guard & Unified Undo/Redo
+        {
+            ChemCanvasController pgCtrl;
+            XDC_CHECK(pgCtrl.pages().rows() == 1 && pgCtrl.pages().cols() == 1);
+            XDC_CHECK(!pgCtrl.removePageColumnRight());
+            XDC_CHECK(!pgCtrl.removePageRowBottom());
+
+            XDC_CHECK(pgCtrl.addPageColumnRight());
+            XDC_CHECK(pgCtrl.pages().cols() == 2);
+            XDC_CHECK(pgCtrl.addPageRowBottom());
+            XDC_CHECK(pgCtrl.pages().rows() == 2 && pgCtrl.pages().cols() == 2);
+
+            // Bond crossing into column 2 without either endpoint strictly inside column 2
+            const Rect2D col2 = pgCtrl.pages().pageRect(0, 1);
+            const Rect2D total = pgCtrl.pages().totalDocumentRect();
+            const Rect2D col2Strip{col2.minX, total.minY, total.maxX, total.maxY};
+            XDC_CHECK(!pgCtrl.graph().hasContentInRect(col2Strip, &pgCtrl.style()));
+
+            uint32_t aL = pgCtrl.graph().addAtom({col2.minX - 20.0f, 120.0f}, 6);
+            uint32_t aR = pgCtrl.graph().addAtom({col2.minX + 30.0f, 120.0f}, 6);
+            pgCtrl.graph().addBond(aL, aR, BondOrder::Single);
+            XDC_CHECK(pgCtrl.graph().hasContentInRect(col2Strip, &pgCtrl.style()));
+
+            // TLC plate just inside row 1 whose lane caption crosses into row 2 (> 6pt below plate bottom!)
+            const Rect2D row2 = pgCtrl.pages().pageRect(1, 0);
+            const Rect2D row2Strip{total.minX, row2.minY, total.maxX, total.maxY};
+            TlcPlateAnnotation tlc;
+            tlc.rect = {100.0f, row2.minY - 70.0f, 160.0f, row2.minY - 8.0f};
+            tlc.numLanes = 2;
+            tlc.laneCaptions = {"SM", "Prod"};
+            pgCtrl.graph().addTlcPlate(tlc);
+            XDC_CHECK(pgCtrl.graph().hasContentInRect(row2Strip, &pgCtrl.style()));
+
+            // Reducing column is non-destructive (atoms stay in graph) and undoable/redoable
+            const size_t atomsBefore = pgCtrl.graph().atoms().size();
+            XDC_CHECK(pgCtrl.removePageColumnRight());
+            XDC_CHECK(pgCtrl.pages().cols() == 1 && pgCtrl.pages().rows() == 2);
+            XDC_CHECK(pgCtrl.graph().atoms().size() == atomsBefore);
+
+            XDC_CHECK(pgCtrl.performUndo());
+            XDC_CHECK(pgCtrl.pages().cols() == 2 && pgCtrl.pages().rows() == 2);
+            XDC_CHECK(pgCtrl.performRedo());
+            XDC_CHECK(pgCtrl.pages().cols() == 1 && pgCtrl.pages().rows() == 2);
+
+            // Orientation-only undo emits pageGridChanged
+            int gridSignalCount = 0;
+            QObject::connect(&pgCtrl, &ChemCanvasController::pageGridChanged, &pgCtrl, [&]() { ++gridSignalCount; });
+            const PageOrientation origOrient = pgCtrl.pages().orientation();
+            pgCtrl.pushPageGridUndoState();
+            pgCtrl.pages().toggleOrientation();
+            XDC_CHECK(pgCtrl.pages().orientation() != origOrient);
+            XDC_CHECK(pgCtrl.performUndo());
+            XDC_CHECK(pgCtrl.pages().orientation() == origOrient && gridSignalCount == 1);
+            XDC_CHECK(pgCtrl.undoStack().canRedo());
+
+            // Wide TLC eluent header crossing into column 2 triggers Reduce Pages warning via real QFontMetricsF
+            {
+                ChemGraph wideTlcG;
+                TlcPlateAnnotation wideTlc;
+                wideTlc.rect = {col2.minX - 65.0f, 100.0f, col2.minX - 5.0f, 190.0f};
+                wideTlc.eluentText = "WWWWWWWWWWWWWWWWWWWW";
+                wideTlcG.addTlcPlate(wideTlc);
+                XDC_CHECK(wideTlcG.hasContentInRect(col2Strip, &pgCtrl.style()));
+            }
+
+            // At 100-total-page product cap (10x10), neither addPageColumnRight() nor addPageRowBottom()
+            // succeeds, and neither discards redo history!
+            pgCtrl.pages().setGrid(10, 10);
+            XDC_CHECK(pgCtrl.pages().totalPages() == 100);
+            XDC_CHECK(!pgCtrl.addPageColumnRight());
+            XDC_CHECK(!pgCtrl.addPageRowBottom());
+            XDC_CHECK(pgCtrl.undoStack().canRedo());
+            pgCtrl.pages().setGrid(20, 20);
+            XDC_CHECK(pgCtrl.pages().totalPages() <= 100);
+
+            // newEmptyDocument() snapshots BOTH graph and pages so Undo restores multi-page layout too
+            pgCtrl.pages().setGrid(2, 2);
+            const size_t atomsBeforeClear = pgCtrl.graph().atoms().size();
+            pgCtrl.newEmptyDocument();
+            XDC_CHECK(pgCtrl.graph().atoms().empty() && pgCtrl.pages().rows() == 1 && pgCtrl.pages().cols() == 1);
+            XDC_CHECK(pgCtrl.performUndo());
+            XDC_CHECK(pgCtrl.graph().atoms().size() == atomsBeforeClear &&
+                      pgCtrl.pages().rows() == 2 && pgCtrl.pages().cols() == 2);
+        }
+
+        // 15.4 Canvas Scrollbars: Real Mouse Thumb Drag (isSliderDown) & Unconditional Post-Resize Camera Movement
+        {
+            MainWindow mw(nullptr); // Software canvas mode in headless test
+            mw.resize(1000, 720);
+            mw.show();
+            QApplication::processEvents();
+
+            auto scrollBars = mw.findChildren<QScrollBar*>(QStringLiteral("canvasScrollBar"));
+            XDC_CHECK(scrollBars.size() == 2);
+            QScrollBar* hBar = nullptr;
+            QScrollBar* vBar = nullptr;
+            for (QScrollBar* sb : scrollBars) {
+                if (sb->orientation() == Qt::Horizontal) hBar = sb;
+                else vBar = sb;
+            }
+            XDC_CHECK(hBar != nullptr && vBar != nullptr);
+            // Zoom in so both horizontal and vertical scroll ranges are strictly positive
+            mw.controller()->setZoom(3.0f);
+            QApplication::processEvents();
+            XDC_CHECK(hBar->maximum() > hBar->minimum());
+            XDC_CHECK(vBar->maximum() > vBar->minimum());
+
+            auto sliderThumbCenter = [](QScrollBar* sb) -> QPoint {
+                QStyleOptionSlider opt;
+                opt.initFrom(sb);
+                opt.orientation = sb->orientation();
+                opt.minimum = sb->minimum();
+                opt.maximum = sb->maximum();
+                opt.sliderPosition = sb->sliderPosition();
+                opt.sliderValue = sb->value();
+                opt.singleStep = sb->singleStep();
+                opt.pageStep = sb->pageStep();
+                opt.subControls = QStyle::SC_All;
+                opt.activeSubControls = QStyle::SC_None;
+                const QRect r = sb->style()->subControlRect(QStyle::CC_ScrollBar, &opt, QStyle::SC_ScrollBarSlider, sb);
+                return r.isValid() ? r.center() : sb->rect().center();
+            };
+
+            const Vec2 cam0 = mw.controller()->camTopLeftPt();
+            const QPoint hStart = sliderThumbCenter(hBar);
+            const QPoint hEnd(std::min(hBar->width() - 4, hStart.x() + 60), hStart.y());
+            QTest::mousePress(hBar, Qt::LeftButton, Qt::NoModifier, hStart);
+            XDC_CHECK(hBar->isSliderDown());
+            QTest::mouseMove(hBar, hEnd);
+            QTest::mouseRelease(hBar, Qt::LeftButton, Qt::NoModifier, hEnd);
+            XDC_CHECK(!hBar->isSliderDown());
+
+            const QPoint vStart = sliderThumbCenter(vBar);
+            const QPoint vEnd(vStart.x(), std::min(vBar->height() - 4, vStart.y() + 60));
+            QTest::mousePress(vBar, Qt::LeftButton, Qt::NoModifier, vStart);
+            XDC_CHECK(vBar->isSliderDown());
+            QTest::mouseMove(vBar, vEnd);
+            QTest::mouseRelease(vBar, Qt::LeftButton, Qt::NoModifier, vEnd);
+            XDC_CHECK(!vBar->isSliderDown());
+            QApplication::processEvents();
+
+            const Vec2 cam1 = mw.controller()->camTopLeftPt();
+            XDC_CHECK(cam1.x > cam0.x + 2.0f);
+            XDC_CHECK(cam1.y > cam0.y + 2.0f);
+
+            // Resize window and unconditionally verify scrollbar thumb drag still drives camera cleanly
+            mw.resize(780, 560);
+            QApplication::processEvents();
+            XDC_CHECK(vBar->maximum() > vBar->minimum());
+            const Vec2 cam2 = mw.controller()->camTopLeftPt();
+            const QPoint vStart2 = sliderThumbCenter(vBar);
+            const bool dragDown = (vStart2.y() + 40 < vBar->height() - 4);
+            const QPoint vEnd2(vStart2.x(), dragDown ? (vStart2.y() + 40) : std::max(4, vStart2.y() - 40));
+            QTest::mousePress(vBar, Qt::LeftButton, Qt::NoModifier, vStart2);
+            XDC_CHECK(vBar->isSliderDown());
+            QTest::mouseMove(vBar, vEnd2);
+            QTest::mouseRelease(vBar, Qt::LeftButton, Qt::NoModifier, vEnd2);
+            QApplication::processEvents();
+            const Vec2 cam3 = mw.controller()->camTopLeftPt();
+            XDC_CHECK(std::abs(cam3.y - cam2.y) > 1.0f);
+        }
+
+        // 15.5 Embedded Images: Aspect Ratio, Stacking Hit-Test, Copy Order, Opacity [0,1],
+        //      <objecttag> Namespace/Whitespace/ID Fidelity, 16 MP Strict Cap, Fast Digest & .mol Close Guard
+        {
+            QImage sample(48, 32, QImage::Format_ARGB32_Premultiplied);
+            sample.fill(QColor(24, 144, 255, 220));
+            QByteArray samplePng;
+            {
+                QBuffer b(&samplePng);
+                b.open(QIODevice::WriteOnly);
+                XDC_CHECK(sample.save(&b, "PNG"));
+            }
+
+            ChemCanvasController imgCtrl;
+            uint32_t imgId = imgCtrl.insertImageFromBytes(samplePng, Vec2{180.0f, 150.0f});
+            XDC_CHECK(imgId != 0 && imgCtrl.graph().images().size() == 1);
+            const CanvasImageAnnotation* im = imgCtrl.graph().findImage(imgId);
+            XDC_CHECK(im != nullptr && im->zOrder == -1 && im->blob && im->blob->format == "PNG");
+            XDC_CHECK(im->blob->pixelWidth == 48 && im->blob->pixelHeight == 32);
+
+            // Extreme aspect ratio (4000x100) uses one uniform scale -> 320x8 (40:1 preserved, not 320x24!)
+            {
+                QImage banner(4000, 100, QImage::Format_ARGB32_Premultiplied);
+                banner.fill(QColor(180, 30, 30, 255));
+                QByteArray bannerPng;
+                QBuffer bb(&bannerPng);
+                bb.open(QIODevice::WriteOnly);
+                XDC_CHECK(banner.save(&bb, "PNG"));
+                ChemCanvasController aspectCtrl;
+                uint32_t bid = aspectCtrl.insertImageFromBytes(bannerPng, Vec2{200.0f, 200.0f});
+                XDC_CHECK(bid != 0);
+                const CanvasImageAnnotation* bim = aspectCtrl.graph().findImage(bid);
+                XDC_CHECK(bim != nullptr);
+                const float ratio = bim->rect.width() / std::max(0.1f, bim->rect.height());
+                XDC_CHECK(std::abs(ratio - 40.0f) < 0.5f && bim->rect.height() < 12.0f);
+            }
+
+            // SpatialIndex: ImageCorner wins when selected; atom on top of background (z<=0) wins;
+            // foreground (z>0) image wins over atom hidden underneath!
+            SpatialIndex spImg;
+            spImg.syncWithGraph(imgCtrl.graph());
+            HitResult cornerHit = spImg.hitTest(imgCtrl.graph(), {im->rect.minX, im->rect.minY}, 6.0f, 0, 0, 0, true, 0.6f, imgId);
+            XDC_CHECK(cornerHit.kind == HitKind::ImageCorner && cornerHit.id == imgId && cornerHit.subIndex == 0);
+            HitResult bodyHit = spImg.hitTest(imgCtrl.graph(), im->rect.center(), 6.0f, 0, 0, 0, true, 0.6f, 0);
+            XDC_CHECK(bodyHit.kind == HitKind::ImageBody && bodyHit.id == imgId);
+
+            uint32_t topAtom = imgCtrl.graph().addAtom(im->rect.center(), 7); // N on top of background image
+            spImg.syncWithGraph(imgCtrl.graph());
+            HitResult topHit = spImg.hitTest(imgCtrl.graph(), im->rect.center(), 6.0f, 0, 0, 0, true, 0.6f, 0);
+            XDC_CHECK(topHit.kind == HitKind::Atom && topHit.id == topAtom);
+
+            // Elevate image to foreground zOrder > 0 -> image now shadows atom underneath
+            imgCtrl.graph().findImageMutable(imgId)->zOrder = 2;
+            spImg.syncWithGraph(imgCtrl.graph());
+            HitResult fgHit = spImg.hitTest(imgCtrl.graph(), im->rect.center(), 6.0f, 0, 0, 0, true, 0.6f, 0);
+            XDC_CHECK(fgHit.kind == HitKind::ImageBody && fgHit.id == imgId);
+            // Transparent foreground image (opacity == 0) MUST NOT intercept atom underneath!
+            imgCtrl.graph().findImageMutable(imgId)->opacity = 0.0f;
+            HitResult transpHit = spImg.hitTest(imgCtrl.graph(), im->rect.center(), 6.0f, 0, 0, 0, true, 0.6f, 0);
+            XDC_CHECK(transpHit.kind == HitKind::Atom && transpHit.id == topAtom);
+            imgCtrl.graph().findImageMutable(imgId)->opacity = 1.0f;
+            imgCtrl.graph().findImageMutable(imgId)->zOrder = -1;
+
+            // Foreground tag-only <embeddedobject> (empty encodedBytes) MUST NOT block clicking atom underneath
+            {
+                ChemGraph tagHitG;
+                uint32_t aId = tagHitG.addAtom({50.0f, 50.0f}, 8);
+                CanvasImageAnnotation tagOnlyIm;
+                tagOnlyIm.rect = {20.0f, 20.0f, 80.0f, 80.0f};
+                tagOnlyIm.zOrder = 5;
+                auto tb = std::make_shared<CanvasImageBlob>();
+                tb->preservedObjectTagsXml.push_back("<objecttag Name=\"Meta\"/>");
+                tagOnlyIm.blob = tb;
+                tagHitG.addImage(tagOnlyIm);
+                SpatialIndex spTag;
+                spTag.syncWithGraph(tagHitG);
+                HitResult h = spTag.hitTest(tagHitG, {50.0f, 50.0f}, 6.0f, 0, 0, 0, true, 0.6f, 0);
+                XDC_CHECK(h.kind == HitKind::Atom && h.id == aId);
+            }
+
+            // Copying overlapping equal-Z images preserves exact source insertion order
+            {
+                ChemGraph orderG;
+                CanvasImageAnnotation imA = *imgCtrl.graph().findImage(imgId);
+                imA.zOrder = 0; imA.rect = {10.0f, 10.0f, 60.0f, 60.0f};
+                CanvasImageAnnotation imB = imA;
+                imB.rect = {20.0f, 20.0f, 70.0f, 70.0f};
+                uint32_t idA = orderG.addImage(imA);
+                uint32_t idB = orderG.addImage(imB);
+                GraphSelectionSet selAB;
+                selAB.images.insert(idB);
+                selAB.images.insert(idA);
+                ChemGraph subAB = orderG.extractSubgraph(selAB);
+                XDC_CHECK(subAB.images().size() == 2);
+                XDC_CHECK(std::abs(subAB.images()[0].rect.minX - 10.0f) < 0.01f);
+                XDC_CHECK(std::abs(subAB.images()[1].rect.minX - 20.0f) < 0.01f);
+            }
+
+            // GPU batching: emits image item and valid bgInstanceCount / overlayStartInstance boundaries
+            std::vector<SdfInstance> imgInst;
+            std::vector<GpuImageDrawItem> imgDraws;
+            size_t bgCnt = 0, ovStart = 0;
+            uint32_t culledImg = 0, thImg = 0;
+            CameraUBO imgUbo{};
+            imgCtrl.buildGpuFrame(QSize(800, 600), 1.0f, 64ULL * 1024ULL * 1024ULL, atlas, imgUbo,
+                                  imgInst, bgCnt, ovStart, imgDraws, culledImg, thImg);
+            XDC_CHECK(imgDraws.size() == 1 && imgDraws[0].id == imgId);
+            XDC_CHECK(bgCnt <= ovStart && ovStart <= imgInst.size());
+
+            // CDXML <embeddedobject> hex round-trip + rotation + full [0,1] opacity round-trip including 0.9995f
+            for (float testOp : {0.0f, 0.01f, 0.9995f, 0.72f}) {
+                if (CanvasImageAnnotation* mutIm = imgCtrl.graph().findImageMutable(imgId)) {
+                    mutIm->rotationDeg = 15.0f;
+                    mutIm->opacity = testOp;
+                }
+                const std::string cdxmlOp = IoChemBridge::writeCdxmlString(imgCtrl.graph(), imgCtrl.style(), imgCtrl.pages());
+                ChemGraph reloadedOp;
+                XDC_CHECK(IoChemBridge::readCdxmlString(cdxmlOp, reloadedOp));
+                XDC_CHECK(reloadedOp.images().size() == 1);
+                XDC_CHECK(std::abs(reloadedOp.images()[0].opacity - testOp) < 0.0002f);
+            }
+
+            const std::string cdxmlWithImg = IoChemBridge::writeCdxmlString(imgCtrl.graph(), imgCtrl.style(), imgCtrl.pages());
+            XDC_CHECK(cdxmlWithImg.find("<embeddedobject") != std::string::npos);
+            XDC_CHECK(cdxmlWithImg.find("PNG=\"89504E47") != std::string::npos);
+            XDC_CHECK(cdxmlWithImg.find("Z=\"-1\"") != std::string::npos);
+
+            ChemGraph reloadedImg;
+            XDC_CHECK(IoChemBridge::readCdxmlString(cdxmlWithImg, reloadedImg));
+            XDC_CHECK(reloadedImg.images().size() == 1);
+            const auto& rIm = reloadedImg.images()[0];
+            XDC_CHECK(rIm.zOrder == -1);
+            XDC_CHECK(std::abs(rIm.rotationDeg - 15.0f) < 0.05f);
+            XDC_CHECK(std::abs(rIm.opacity - 0.72f) < 0.02f);
+            XDC_CHECK(rIm.blob && rIm.blob->pixelWidth == 48 && rIm.blob->pixelHeight == 32);
+
+            // Tag-only <embeddedobject> + nested <objecttag> with INHERITED root xmlns:e, QName-in-value xmlns:v,
+            // distinct a:kind/b:kind prefixed attrs, foreign ext:id untouched, whitespace & nested CDXML IDs remapped cleanly
+            const std::string tagOnlyXml =
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                "<CDXML xmlns:e=\"https://example.org/inherited\" xmlns:a=\"https://example.org/a\" xmlns:b=\"https://example.org/b\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:v=\"https://example.org/vendor\"><page id=\"1\">"
+                "<embeddedobject id=\"50\" BoundingBox=\"10 20 110 90\" Z=\"2\" a:kind=\"alpha\" b:kind=\"beta\" xsi:type=\"v:Diagram\">"
+                "<objecttag id=\"51\" xmlns:ext=\"https://example.org/ext\" TagType=\"String\" Name=\"ExternalTag\">"
+                "<ext:note id=\"1\" ext:id=\"vendor-key\"><e:info id=\"99\">inherited-ns</e:info><s id=\"2\">   keep spaces   </s><ref ObjectID=\"2\"/></ext:note>"
+                "</objecttag>"
+                "</embeddedobject>"
+                "</page></CDXML>\n";
+            ChemGraph tagOnlyG;
+            XDC_CHECK(IoChemBridge::readCdxmlString(tagOnlyXml, tagOnlyG));
+            XDC_CHECK(tagOnlyG.images().size() == 1 && tagOnlyG.images()[0].zOrder == 2);
+            tagOnlyG.addAtom({200.0f, 200.0f}, 6); // Ensures document emits its own IDs too
+            bool tagWriteOk = false;
+            const std::string tagResave = IoChemBridge::writeCdxmlString(tagOnlyG, StyleSheet{}, PageGrid{}, false, &tagWriteOk);
+            XDC_CHECK(tagWriteOk && !tagResave.empty());
+            XDC_CHECK(tagResave.find("Name=\"ExternalTag\"") != std::string::npos);
+            XDC_CHECK(tagResave.find("   keep spaces   ") != std::string::npos);
+            XDC_CHECK(tagResave.find("ext:id=\"vendor-key\"") != std::string::npos);
+            XDC_CHECK(tagResave.find("xmlns:v=\"https://example.org/vendor\"") != std::string::npos);
+            XDC_CHECK(tagResave.find("xsi:type=\"v:Diagram\"") != std::string::npos);
+            // Save-and-reopen assertion: surviving tag-only object AND its expanded inherited namespace MUST survive!
+            ChemGraph tagReopened;
+            XDC_CHECK(IoChemBridge::readCdxmlString(tagResave, tagReopened));
+            XDC_CHECK(tagReopened.images().size() == 1 && !tagReopened.images()[0].blob->preservedObjectTagsXml.empty());
+            // Verify EVERY unprefixed document object id="..." (excluding <fonttable><font id="3">) is globally unique,
+            // internal <ref ObjectID="..."> remapped, ext:id="vendor-key" untouched, a:kind & b:kind preserved,
+            // and <e:info> resolves to https://example.org/inherited!
+            {
+                QXmlStreamReader xr(QByteArray::fromStdString(tagResave));
+                std::set<QString> seenIds;
+                QString remappedSId;
+                QString remappedRefId;
+                bool sawInheritedInfo = false;
+                bool sawAKind = false;
+                bool sawBKind = false;
+                bool sawVendorExtId = false;
+                while (!xr.atEnd()) {
+                    xr.readNext();
+                    if (xr.isStartElement()) {
+                        for (const auto& attr : xr.attributes()) {
+                            if (xr.name() != u"font" && attr.namespaceUri().isEmpty() && attr.name() == u"id") {
+                                const QString idVal = attr.value().toString();
+                                XDC_CHECK(seenIds.insert(idVal).second);
+                                if (xr.name() == u"s") remappedSId = idVal;
+                            }
+                            if (attr.namespaceUri() == u"https://example.org/ext" && attr.name() == u"id" &&
+                                attr.value() == u"vendor-key") {
+                                sawVendorExtId = true;
+                            }
+                            if (xr.name() == u"embeddedobject" && attr.namespaceUri() == u"https://example.org/a" &&
+                                attr.name() == u"kind" && attr.value() == u"alpha") {
+                                sawAKind = true;
+                            }
+                            if (xr.name() == u"embeddedobject" && attr.namespaceUri() == u"https://example.org/b" &&
+                                attr.name() == u"kind" && attr.value() == u"beta") {
+                                sawBKind = true;
+                            }
+                        }
+                        if (xr.name() == u"ref" && xr.attributes().hasAttribute("ObjectID")) {
+                            remappedRefId = xr.attributes().value("ObjectID").toString();
+                        }
+                        if (xr.name() == u"info" && xr.namespaceUri() == u"https://example.org/inherited") {
+                            sawInheritedInfo = true;
+                        }
+                    }
+                }
+                XDC_CHECK(!xr.hasError() && seenIds.size() >= 7 && sawInheritedInfo && sawVendorExtId && sawAKind && sawBKind);
+                XDC_CHECK(!remappedSId.isEmpty() && remappedSId == remappedRefId && remappedSId != "2");
+            }
+            // Corrupt preserved tag XML MUST fail writeStrictCdxmlString rather than silently dropping data
+            {
+                ChemGraph badTagG;
+                CanvasImageAnnotation badIm;
+                badIm.rect = {10.0f, 10.0f, 40.0f, 40.0f};
+                auto b = std::make_shared<CanvasImageBlob>();
+                b->preservedObjectTagsXml.push_back("<objecttag><unbound:broken/></objecttag>");
+                badIm.blob = b;
+                badTagG.addImage(badIm);
+                bool ok = true;
+                const std::string out = IoChemBridge::writeCdxmlString(badTagG, StyleSheet{}, PageGrid{}, false, &ok);
+                XDC_CHECK(!ok && out.empty());
+            }
+
+            // SVG 1.1 <image> export + STRICT integer 16,000,000 pixel area cap on square render
+            const QByteArray svgImg = IoChemBridge::renderToSvgBytes(reloadedImg, StyleSheet{}, reloadedImg.computeBounds().expanded(10.0f));
+            XDC_CHECK(svgImg.contains("<image") && svgImg.contains("xlink:href=\"data:image/png;base64,"));
+            const QImage capCheck = IoChemBridge::renderToHiDpiImage(reloadedImg, StyleSheet{}, {0.0f, 0.0f, 200.0f, 200.0f}, 2400, true, true, 5000);
+            XDC_CHECK(!capCheck.isNull());
+            XDC_CHECK(int64_t(capCheck.width()) * int64_t(capCheck.height()) <= 16000000LL);
+
+            // MainWindow: fast digest covers image colors & preserved tags; .mol export with images leaves dirty
+            // state and closeEvent() rejects close on Cancel!
+            {
+                QTemporaryDir td;
+                XDC_CHECK(td.isValid());
+                MainWindow mwDirty(nullptr);
+                mwDirty.controller()->graph().addStandaloneRing({120.0f, 120.0f}, 6, true, 14.4f);
+                uint32_t mid = mwDirty.controller()->insertImageFromBytes(samplePng, Vec2{220.0f, 120.0f});
+                XDC_CHECK(mid != 0 && mwDirty.hasUnsavedChanges());
+
+                const QByteArray d0 = mwDirty.currentDocumentDigest();
+                mwDirty.controller()->graph().findImageMutable(mid)->opacity = 0.45f;
+                const QByteArray dOpA = mwDirty.currentDocumentDigest();
+                mwDirty.controller()->graph().findImageMutable(mid)->opacity = 0.45001f;
+                const QByteArray dOpB = mwDirty.currentDocumentDigest();
+                XDC_CHECK(dOpA != dOpB); // Full-precision float digest (0.45f vs 0.45001f)!
+                mwDirty.controller()->graph().findImageMutable(mid)->customColor = ColorRGBA::fromHex(0xDC2626);
+                const QByteArray d1 = mwDirty.currentDocumentDigest();
+                XDC_CHECK(d0 != d1);
+                mwDirty.controller()->graph().findImageMutable(mid)->customBgColor = ColorRGBA::fromHex(0xFDE047);
+                const QByteArray d2 = mwDirty.currentDocumentDigest();
+                XDC_CHECK(d1 != d2);
+
+                const QString molPath = td.filePath("only_chem.mol");
+                XDC_CHECK(mwDirty.saveDocumentToPath(molPath));
+                XDC_CHECK(mwDirty.hasUnsavedChanges()); // Images were NOT saved in .mol -> still dirty!
+
+                // Trigger closeEvent while dirty and auto-click Cancel on the modal Save/Discard/Cancel prompt
+                QTimer::singleShot(0, []() {
+                    if (auto* mb = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                        mb->reject();
+                    }
+                });
+                QCloseEvent ce;
+                QCoreApplication::sendEvent(&mwDirty, &ce);
+                XDC_CHECK(!ce.isAccepted());
+
+                // Saving as .cdxml clears unsaved-changes state and allows clean close without prompt
+                const QString cdxmlPath = td.filePath("full_doc.cdxml");
+                XDC_CHECK(mwDirty.saveDocumentToPath(cdxmlPath));
+                XDC_CHECK(!mwDirty.hasUnsavedChanges());
+
+                // Lossy .mol save with molecule + reaction arrow (NO images) must ALSO remain dirty!
+                MainWindow mwAnnot(nullptr);
+                mwAnnot.controller()->graph().addStandaloneRing({120.0f, 120.0f}, 6, true, 14.4f);
+                ReactionArrow ar;
+                ar.p0 = {160.0f, 120.0f}; ar.p3 = {230.0f, 120.0f};
+                ar.p1 = {180.0f, 120.0f}; ar.p2 = {210.0f, 120.0f};
+                mwAnnot.controller()->graph().addArrow(ar);
+                XDC_CHECK(mwAnnot.hasUnsavedChanges());
+                const QString molAnnotPath = td.filePath("annot_only_chem.mol");
+                XDC_CHECK(mwAnnot.saveDocumentToPath(molAnnotPath));
+                XDC_CHECK(mwAnnot.hasUnsavedChanges()); // Arrow omitted by .mol -> still dirty!
+
+                // Lossy .mol save with a special attachment node (MultiAttachment) must ALSO remain dirty!
+                MainWindow mwSpec(nullptr);
+                auto ringIds = mwSpec.controller()->graph().addStandaloneRing({120.0f, 120.0f}, 6, true, 14.4f);
+                uint32_t specId = mwSpec.controller()->graph().addAtom({120.0f, 120.0f}, 0);
+                if (Atom* sa = mwSpec.controller()->graph().findAtomMutable(specId)) {
+                    sa->nodeKind = SpecialNodeKind::MultiAttachment;
+                    sa->attachmentAtomIds = ringIds;
+                }
+                const QString molSpecPath = td.filePath("spec_node.mol");
+                XDC_CHECK(mwSpec.saveDocumentToPath(molSpecPath));
+                XDC_CHECK(mwSpec.hasUnsavedChanges());
+
+                // Lossy .mol save with a PartialDouble bond (non-V2000 stereo style) must ALSO remain dirty!
+                MainWindow mwPart(nullptr);
+                uint32_t pa = mwPart.controller()->graph().addAtom({100.0f, 100.0f}, 6);
+                uint32_t pb = mwPart.controller()->graph().addAtom({120.0f, 100.0f}, 6);
+                mwPart.controller()->graph().addBond(pa, pb, BondOrder::Single, BondStereo::PartialDouble);
+                const QString molPartPath = td.filePath("partial_double.mol");
+                XDC_CHECK(mwPart.saveDocumentToPath(molPartPath));
+                XDC_CHECK(mwPart.hasUnsavedChanges());
+
+                // Pending spline with 2 clicked anchors + 1 live hover point commits ONLY the 2 clicked anchors!
+                MainWindow mwSpl(nullptr);
+                mwSpl.controller()->setActiveTool(ActiveTool::PenControlSpline);
+                mwSpl.controller()->onMousePressed(mwSpl.controller()->docToScreenPx({100.0f, 100.0f}), Qt::LeftButton, Qt::NoModifier);
+                mwSpl.controller()->onMousePressed(mwSpl.controller()->docToScreenPx({180.0f, 120.0f}), Qt::LeftButton, Qt::NoModifier);
+                mwSpl.controller()->onMouseMoved(mwSpl.controller()->docToScreenPx({260.0f, 220.0f}), Qt::NoButton, Qt::NoModifier);
+                XDC_CHECK(mwSpl.controller()->hasSaveablePendingSpline());
+                mwSpl.controller()->commitPendingSplineCurve();
+                XDC_CHECK(mwSpl.controller()->graph().curves().size() == 1);
+                XDC_CHECK(mwSpl.controller()->graph().curves()[0].anchors.size() == 2);
+            }
+        }
+
+        // 15.6 Seamless Cross-Window Clipboard (UUID Tokens), PNG/SVG Recovery, Rotated/Boxed Unpack, MDLCT & Background Lane
+        {
+            // (a) Copy in Controller A -> destroy Controller A -> Paste into Controller B (UUID token)
+            QByteArray capturedPngOnly;
+            QByteArray capturedSvgOnly;
+            QString token1;
+            {
+                auto ctrlA = std::make_unique<ChemCanvasController>();
+                auto r = ctrlA->graph().addStandaloneRing({140.0f, 140.0f}, 6, true, 14.4f);
+                uint32_t oh = ctrlA->graph().sproutBond(r[0], BondOrder::Single, 14.4f);
+                ctrlA->graph().findAtomMutable(oh)->atomicNumber = 8;
+                FrameBox fb;
+                fb.rect = {110.0f, 110.0f, 185.0f, 185.0f};
+                ctrlA->graph().addBox(fb);
+                ctrlA->selectAll();
+                ctrlA->copySelectionToClipboard();
+
+                const QMimeData* md = QApplication::clipboard()->mimeData();
+                XDC_CHECK(md != nullptr);
+                XDC_CHECK(md->hasFormat("application/x-jchemdraft-token"));
+                token1 = QString::fromUtf8(md->data("application/x-jchemdraft-token")).trimmed();
+                XDC_CHECK(!QUuid::fromString(token1).isNull());
+                XDC_CHECK(md->hasFormat("chemical/x-cdxml"));
+                XDC_CHECK(md->hasFormat("application/vnd.chemdraw+xml"));
+                XDC_CHECK(md->hasFormat("image/png"));
+                XDC_CHECK(md->hasFormat("image/svg+xml"));
+                capturedPngOnly = md->data("image/png");
+                capturedSvgOnly = md->data("image/svg+xml");
+                XDC_CHECK(ClipboardCodec::extractCdxmlFromPng(capturedPngOnly).has_value());
+                XDC_CHECK(ClipboardCodec::extractCdxmlFromSvg(capturedSvgOnly).has_value());
+                // Second copy yields a distinct UUID token
+                ctrlA->copySelectionToClipboard();
+                const QString token2 = QString::fromUtf8(QApplication::clipboard()->mimeData()->data("application/x-jchemdraft-token")).trimmed();
+                XDC_CHECK(!QUuid::fromString(token2).isNull() && token2 != token1);
+            } // ctrlA destroyed BEFORE paste!
+
+            ChemCanvasController ctrlB;
+            XDC_CHECK(ctrlB.pasteFromClipboard());
+            XDC_CHECK(ctrlB.graph().atoms().size() == 7 && ctrlB.graph().bonds().size() == 7 && ctrlB.graph().boxes().size() == 1);
+
+            // (b) PNG-only clipboard recovery + bad-chunk continuation (corrupt matching iTXt before valid iTXt!)
+            {
+                auto* pngOnlyMime = new QMimeData();
+                pngOnlyMime->setData("image/png", capturedPngOnly);
+                QApplication::clipboard()->setMimeData(pngOnlyMime);
+                ChemCanvasController ctrlPng;
+                XDC_CHECK(ctrlPng.pasteFromClipboard());
+                XDC_CHECK(ctrlPng.graph().atoms().size() == 7 && ctrlPng.graph().images().empty());
+
+                // Splice BOTH a valid-CRC invalid-flag (compFlag=9) iTXt chunk AND a bad-CRC iTXt chunk
+                // BEFORE the valid chunk -> extractor must reject both and continue to recover the valid chunk!
+                const int itxtPos = capturedPngOnly.indexOf("iTXt");
+                XDC_CHECK(itxtPos >= 4);
+                auto makeChunk = [](const QByteArray& payload, bool validCrc) {
+                    QByteArray c;
+                    uint32_t blen = uint32_t(payload.size());
+                    c.append(char((blen >> 24) & 0xFF));
+                    c.append(char((blen >> 16) & 0xFF));
+                    c.append(char((blen >> 8) & 0xFF));
+                    c.append(char(blen & 0xFF));
+                    c.append("iTXt", 4);
+                    c.append(payload);
+                    uLong crc = crc32(0L, Z_NULL, 0);
+                    crc = crc32(crc, reinterpret_cast<const Bytef*>(c.constData() + 4), static_cast<uInt>(4 + payload.size()));
+                    uint32_t c32 = validCrc ? uint32_t(crc) : uint32_t(crc ^ 0xFFFFFFFFu);
+                    c.append(char((c32 >> 24) & 0xFF));
+                    c.append(char((c32 >> 16) & 0xFF));
+                    c.append(char((c32 >> 8) & 0xFF));
+                    c.append(char(c32 & 0xFF));
+                    return c;
+                };
+                QByteArray badFlagPayload("JChemDraft-CDXML\0", 17);
+                badFlagPayload.append(char(9)); // invalid compressionFlag (even with valid CRC!)
+                badFlagPayload.append(char(0));
+                badFlagPayload.append(char(0));
+                badFlagPayload.append(char(0));
+                badFlagPayload.append("<CDXML>should-never-accept</CDXML>");
+                QByteArray badFlagChunk = makeChunk(badFlagPayload, /*validCrc=*/true);
+                QByteArray badCrcChunk = makeChunk(badFlagPayload, /*validCrc=*/false);
+                QByteArray badXmlPayload("JChemDraft-CDXML\0", 17);
+                badXmlPayload.append(char(0)); // valid uncompressed flag
+                badXmlPayload.append(char(0)); // valid method
+                badXmlPayload.append(char(0)); // empty language
+                badXmlPayload.append(char(0)); // empty translated keyword
+                badXmlPayload.append("<CDXML><broken"); // malformed XML with valid CRC!
+                QByteArray badXmlChunk = makeChunk(badXmlPayload, /*validCrc=*/true);
+                // Standalone invalid-flag and malformed-XML chunks MUST be rejected!
+                QByteArray onlyBadFlagPng = capturedPngOnly.left(itxtPos - 4) + badFlagChunk +
+                    capturedPngOnly.mid(capturedPngOnly.indexOf("IDAT") - 4);
+                XDC_CHECK(!ClipboardCodec::extractCdxmlFromPng(onlyBadFlagPng).has_value());
+                QByteArray onlyBadXmlPng = capturedPngOnly.left(itxtPos - 4) + badXmlChunk +
+                    capturedPngOnly.mid(capturedPngOnly.indexOf("IDAT") - 4);
+                XDC_CHECK(!ClipboardCodec::extractCdxmlFromPng(onlyBadXmlPng).has_value());
+                // Stitched before the valid chunk -> skips bad flag, bad CRC, AND malformed XML to recover valid CDXML!
+                QByteArray stitchedPng = capturedPngOnly.left(itxtPos - 4) + badFlagChunk + badCrcChunk + badXmlChunk + capturedPngOnly.mid(itxtPos - 4);
+                XDC_CHECK(ClipboardCodec::extractCdxmlFromPng(stitchedPng).has_value());
+            }
+
+            // (c) SVG-only clipboard recovery + namespace prefix / single-quote / '>' in attribute robustness + image-only SVG
+            {
+                auto* svgOnlyMime = new QMimeData();
+                svgOnlyMime->setData("image/svg+xml", capturedSvgOnly);
+                QApplication::clipboard()->setMimeData(svgOnlyMime);
+                ChemCanvasController ctrlSvg;
+                XDC_CHECK(ctrlSvg.pasteFromClipboard());
+                XDC_CHECK(ctrlSvg.graph().atoms().size() == 7 && ctrlSvg.graph().images().empty());
+
+                // Rewrite prefix jchemdraft -> ns9, single quotes, and add data-expr="a>b" on <svg>
+                QByteArray variantSvg = capturedSvgOnly;
+                variantSvg.replace("<svg ", "<svg data-expr=\"a>b\" ");
+                variantSvg.replace("xmlns:jchemdraft=\"", "xmlns:ns9='");
+                variantSvg.replace("https://www.hajimmy.top/jchemdraft/ns/v1\"", "https://www.hajimmy.top/jchemdraft/ns/v1'");
+                variantSvg.replace("<jchemdraft:payload", "<ns9:payload");
+                variantSvg.replace("</jchemdraft:payload>", "</ns9:payload>");
+                variantSvg.replace("version=\"1\"", "version='1'");
+                variantSvg.replace("encoding=\"zlib+base64\"", "encoding='zlib+base64'");
+                auto extVar = ClipboardCodec::extractCdxmlFromSvg(variantSvg);
+                XDC_CHECK(extVar.has_value() && extVar->find("<CDXML") != std::string::npos);
+
+                // Re-embedding on a <svg data-expr="a>b"> cleanly replaces the payload without breaking the root tag
+                const QByteArray reEmbedded = ClipboardCodec::embedCdxmlInSvg(variantSvg, *extVar);
+                XDC_CHECK(ClipboardCodec::extractCdxmlFromSvg(reEmbedded).has_value());
+                {
+                    QXmlStreamReader rx(reEmbedded);
+                    bool sawRoot = false;
+                    while (!rx.atEnd()) {
+                        rx.readNext();
+                        if (rx.isStartElement() && rx.name() == u"svg") {
+                            sawRoot = true;
+                            XDC_CHECK(rx.attributes().value("data-expr") == u"a>b");
+                            break;
+                        }
+                    }
+                    XDC_CHECK(sawRoot && !rx.hasError());
+                }
+                // Fresh embedding into an SVG whose root tag contains '>' inside an attribute value
+                const QByteArray freshAttrGt = "<svg xmlns=\"http://www.w3.org/2000/svg\" data-expr=\"a>b\" width=\"10\" height=\"10\"></svg>";
+                const QByteArray freshEmbedded = ClipboardCodec::embedCdxmlInSvg(freshAttrGt, *extVar);
+                XDC_CHECK(ClipboardCodec::extractCdxmlFromSvg(freshEmbedded).has_value());
+                XDC_CHECK(freshEmbedded.contains("data-expr=\"a>b\""));
+
+                // Prefixed <svg:svg> root embeds <metadata> in the explicit SVG namespace (NOT empty namespace!)
+                const QByteArray prefixedSvg = "<svg:svg xmlns:svg=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"></svg:svg>";
+                const QByteArray prefixedEmbedded = ClipboardCodec::embedCdxmlInSvg(prefixedSvg, *extVar);
+                XDC_CHECK(ClipboardCodec::extractCdxmlFromSvg(prefixedEmbedded).has_value());
+                {
+                    QXmlStreamReader pxr(prefixedEmbedded);
+                    bool sawSvgNsMeta = false;
+                    while (!pxr.atEnd()) {
+                        pxr.readNext();
+                        if (pxr.isStartElement() && pxr.name() == u"metadata" &&
+                            pxr.namespaceUri() == u"http://www.w3.org/2000/svg") {
+                            sawSvgNsMeta = true;
+                            break;
+                        }
+                    }
+                    XDC_CHECK(sawSvgNsMeta && !pxr.hasError());
+                }
+
+                // Image-only Copy As SVG also embeds recoverable CDXML metadata
+                ChemCanvasController imgOnlyCtrl;
+                QImage tiny(16, 16, QImage::Format_ARGB32_Premultiplied);
+                tiny.fill(Qt::blue);
+                XDC_CHECK(imgOnlyCtrl.insertImageFromQImage(tiny, Vec2{100.0f, 100.0f}) != 0);
+                imgOnlyCtrl.selectAll();
+                imgOnlyCtrl.copySelectionAs(ClipboardCopyFormat::SvgVectorOnly);
+                const QByteArray imgOnlySvg = QApplication::clipboard()->mimeData()->data("image/svg+xml");
+                XDC_CHECK(ClipboardCodec::extractCdxmlFromSvg(imgOnlySvg).has_value());
+            }
+
+            // (d) Double-click unpack: preserves rotated image when non-rotatable FrameBox is inside,
+            //     unpacks resized non-rotated FrameBox cleanly, AND unpacks rotated pure chemistry in 1 undo step!
+            {
+                ChemCanvasController ctrlUnpack;
+                uint32_t iid = ctrlUnpack.insertImageFromBytes(capturedPngOnly, Vec2{300.0f, 260.0f});
+                XDC_CHECK(iid != 0 && ctrlUnpack.graph().images().size() == 1 && ctrlUnpack.graph().atoms().empty());
+                if (CanvasImageAnnotation* mut = ctrlUnpack.graph().findImageMutable(iid)) {
+                    const Vec2 ctr = mut->rect.center();
+                    const float nw = mut->rect.width() * 2.0f;
+                    const float nh = mut->rect.height() * 2.0f;
+                    mut->rect = {ctr.x - nw * 0.5f, ctr.y - nh * 0.5f, ctr.x + nw * 0.5f, ctr.y + nh * 0.5f};
+                    mut->rotationDeg = 90.0f;
+                }
+                // Rotated image (even at 0.4°!) containing axis-aligned-only FrameBox MUST preserve original image untouched
+                ctrlUnpack.graph().findImageMutable(iid)->rotationDeg = 0.4f;
+                XDC_CHECK(!ctrlUnpack.unpackEmbeddedCdxmlFromImage(iid));
+                XDC_CHECK(ctrlUnpack.graph().images().size() == 1 && ctrlUnpack.graph().atoms().empty());
+
+                // Reset rotation to 0° -> resized FrameBox + chemistry unpack cleanly in 1 undo step
+                ctrlUnpack.graph().findImageMutable(iid)->rotationDeg = 0.0f;
+                const Rect2D targetImRect = ctrlUnpack.graph().findImage(iid)->rect;
+                XDC_CHECK(ctrlUnpack.unpackEmbeddedCdxmlFromImage(iid));
+                XDC_CHECK(ctrlUnpack.graph().images().empty() && ctrlUnpack.graph().atoms().size() == 7 &&
+                          ctrlUnpack.graph().boxes().size() == 1);
+                const Vec2 boxCtr = ctrlUnpack.graph().boxes()[0].rect.center();
+                XDC_CHECK(distance(boxCtr, targetImRect.center()) < 30.0f);
+                XDC_CHECK(ctrlUnpack.graph().boxes()[0].rect.width() > 90.0f);
+                XDC_CHECK(ctrlUnpack.performUndo());
+                XDC_CHECK(ctrlUnpack.graph().images().size() == 1 && ctrlUnpack.graph().atoms().empty());
+
+                // Pure-chemistry PNG (no boxes/brackets/TLC/tables) DOES unpack cleanly even when rotated 90°!
+                ChemCanvasController ctrlPure;
+                ctrlPure.graph().addStandaloneRing({140.0f, 140.0f}, 6, true, 14.4f);
+                ctrlPure.selectAll();
+                ctrlPure.copySelectionToClipboard();
+                const QByteArray purePng = QApplication::clipboard()->mimeData()->data("image/png");
+                ChemCanvasController ctrlRotPure;
+                uint32_t pid = ctrlRotPure.insertImageFromBytes(purePng, Vec2{240.0f, 200.0f});
+                XDC_CHECK(pid != 0);
+                ctrlRotPure.graph().findImageMutable(pid)->rotationDeg = 90.0f;
+                XDC_CHECK(ctrlRotPure.unpackEmbeddedCdxmlFromImage(pid));
+                XDC_CHECK(ctrlRotPure.graph().images().empty() && ctrlRotPure.graph().atoms().size() == 6);
+            }
+
+            // (e) Malformed preferred CDXML falls through to valid alias; Copy As Molfile V2000 & MDLCT paste cleanly
+            {
+                ChemGraph tmpG;
+                tmpG.addStandaloneRing({100.0f, 100.0f}, 6, true, 14.4f);
+                const std::string validXml = IoChemBridge::writeCdxmlString(tmpG, StyleSheet{}, PageGrid{});
+                auto* fallbackMime = new QMimeData();
+                fallbackMime->setData("chemical/x-cdxml", QByteArray("<CDXML><broken"));
+                fallbackMime->setData("application/vnd.chemdraw+xml", QByteArray::fromStdString(validXml));
+                QApplication::clipboard()->setMimeData(fallbackMime);
+                ChemCanvasController ctrlFb;
+                XDC_CHECK(ctrlFb.pasteFromClipboard() && ctrlFb.graph().atoms().size() == 6);
+
+                // V2000 Molfile text paste & MDLCT length-prefixed record paste
+                const std::string molTxt = IoChemBridge::exportChemTextFormat(tmpG, "mol", 14.4f);
+                XDC_CHECK(!molTxt.empty());
+                auto* molTextMime = new QMimeData();
+                molTextMime->setText(QString::fromStdString(molTxt));
+                QApplication::clipboard()->setMimeData(molTextMime);
+                ChemCanvasController ctrlMol;
+                XDC_CHECK(ctrlMol.pasteFromClipboard() && ctrlMol.graph().atoms().size() == 6);
+
+                // Encode molTxt into MDLCT length-prefixed binary records
+                QByteArray mdlct;
+                const QStringList lines = QString::fromStdString(molTxt).split('\n');
+                for (const QString& ln : lines) {
+                    QByteArray utf = ln.toUtf8();
+                    if (utf.size() > 255) utf.truncate(255);
+                    mdlct.append(char(uint8_t(utf.size())));
+                    mdlct.append(utf);
+                }
+                auto decodedMdlct = ClipboardCodec::decodeMdlctBytes(mdlct);
+                XDC_CHECK(decodedMdlct && decodedMdlct->find("M  END") != std::string::npos);
+                auto* mdlctMime = new QMimeData();
+                mdlctMime->setData("MDLCT", mdlct);
+                QApplication::clipboard()->setMimeData(mdlctMime);
+                ChemCanvasController ctrlMdlct;
+                XDC_CHECK(ctrlMdlct.pasteFromClipboard() && ctrlMdlct.graph().atoms().size() == 6);
+
+                // Failed async CDX paste MUST automatically resume with lower-priority Molfile fallback!
+                auto* cdxFallbackMime = new QMimeData();
+                cdxFallbackMime->setData("chemical/x-cdx", QByteArray("VjCD0100_CORRUPT_PAYLOAD"));
+                cdxFallbackMime->setData("chemical/x-mdl-molfile", QByteArray::fromStdString(molTxt));
+                QApplication::clipboard()->setMimeData(cdxFallbackMime);
+                ChemCanvasController ctrlCdxFb;
+                XDC_CHECK(ctrlCdxFb.pasteFromClipboard());
+                const auto fbDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+                while (ctrlCdxFb.graph().atoms().empty() && std::chrono::steady_clock::now() < fbDeadline) {
+                    QApplication::processEvents(QEventLoop::AllEvents, 20);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
+                XDC_CHECK(ctrlCdxFb.graph().atoms().size() == 6);
+            }
+
+            // (f) Plain PNG without metadata pastes as a CanvasImageAnnotation
+            {
+                QImage plainImg(24, 24, QImage::Format_ARGB32_Premultiplied);
+                plainImg.fill(Qt::darkGreen);
+                QByteArray plainPng;
+                QBuffer b(&plainPng);
+                b.open(QIODevice::WriteOnly);
+                XDC_CHECK(plainImg.save(&b, "PNG"));
+                auto* imgMime = new QMimeData();
+                imgMime->setData("image/png", plainPng);
+                QApplication::clipboard()->setMimeData(imgMime);
+                ChemCanvasController ctrlPlainImg;
+                XDC_CHECK(ctrlPlainImg.pasteFromClipboard());
+                XDC_CHECK(ctrlPlainImg.graph().images().size() == 1 && ctrlPlainImg.graph().atoms().empty());
+            }
+
+            // (g) ParallelExecutor foreground, background & coalesced lane isolation (no deadlock, all execute)
+            {
+                std::atomic<int> bgDone{0};
+                constexpr int kBgJobs = 8;
+                for (int i = 0; i < kBgJobs; ++i) {
+                    XDC_CHECK(ParallelExecutor::instance().enqueueBackground([&bgDone]() {
+                        bgDone.fetch_add(1, std::memory_order_relaxed);
+                    }));
+                }
+                std::atomic<int> coalescedVal{0};
+                XDC_CHECK(ParallelExecutor::instance().enqueueBackgroundCoalesced(42, [&coalescedVal]() {
+                    coalescedVal.store(99, std::memory_order_release);
+                }));
+                std::atomic<int> fgSum{0};
+                ParallelExecutor::instance().parallelForRange(1024, 64, [&](size_t s, size_t e, size_t) {
+                    fgSum.fetch_add(int(e - s), std::memory_order_relaxed);
+                });
+                XDC_CHECK(fgSum.load() == 1024);
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                while ((bgDone.load(std::memory_order_acquire) < kBgJobs ||
+                        coalescedVal.load(std::memory_order_acquire) != 99) &&
+                       std::chrono::steady_clock::now() < deadline) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                XDC_CHECK(bgDone.load() == kBgJobs && coalescedVal.load() == 99);
+            }
+            // (h) Editable deletion of auto-added H on dashed transition-state bond (BrH -> Br) + CDXML round-trip
+            {
+                ChemCanvasController tsCtrl;
+                tsCtrl.newEmptyDocument();
+                const uint32_t cId = tsCtrl.graph().addAtom({100.0f, 100.0f}, 6);
+                const uint32_t brId = tsCtrl.graph().addAtom({114.4f, 100.0f}, 35);
+                tsCtrl.graph().addBond(cId, brId, BondOrder::Single, BondStereo::Dashed);
+                // Dashed bond contributes 0 to covalent bond-order sum, so auto-H adds 1 H -> "BrH"
+                XDC_CHECK(tsCtrl.graph().implicitHydrogens(brId) == 1);
+                std::string lbl;
+                XDC_CHECK(tsCtrl.graph().formatAtomLabel(brId, lbl) && lbl == "BrH");
+                XDC_CHECK(tsCtrl.graph().editableAtomInitialMarkup(brId) == "BrH");
+
+                // User edits inline text from "BrH" -> "Br": auto-H must be deleted and stay suppressed!
+                tsCtrl.commitInlineAtomLabel(brId, "Br");
+                XDC_CHECK(tsCtrl.graph().findAtom(brId)->atomicNumber == 35);
+                XDC_CHECK(tsCtrl.graph().implicitHydrogens(brId) == 0);
+                XDC_CHECK(tsCtrl.graph().formatAtomLabel(brId, lbl) && lbl == "Br");
+                // Formula should reflect CH4 + Br (4 H from dashed-bonded C, 0 H on Br)
+                const auto fw = tsCtrl.graph().computeFormulaAndWeight();
+                XDC_CHECK(fw.hillFormula == "CH4Br");
+
+                // Restyling "Br" -> "<b>Br</b>" keeps H suppressed
+                tsCtrl.commitInlineAtomLabel(brId, "<b>Br</b>");
+                XDC_CHECK(tsCtrl.graph().implicitHydrogens(brId) == 0);
+                XDC_CHECK(tsCtrl.graph().formatAtomLabel(brId, lbl) && stripChemMarkup(lbl) == "Br");
+
+                // CDXML round-trip preserves NumHydrogens="0" and bare "Br"
+                const std::string xml = IoChemBridge::writeCdxmlString(tsCtrl.graph(), tsCtrl.style(), tsCtrl.pages());
+                XDC_CHECK(!xml.empty());
+                XDC_CHECK(xml.find("NumHydrogens=\"0\"") != std::string::npos);
+                ChemGraph reloaded;
+                XDC_CHECK(IoChemBridge::readCdxmlString(xml, reloaded));
+                uint32_t reBr = 0;
+                for (const auto& a : reloaded.atoms()) if (a.atomicNumber == 35) reBr = a.id;
+                XDC_CHECK(reBr != 0 && reloaded.implicitHydrogens(reBr) == 0);
+                XDC_CHECK(reloaded.formatAtomLabel(reBr, lbl) && stripChemMarkup(lbl) == "Br");
+
+                // Changing a bare skeletal carbon to "O" still auto-adds H ("OH"); typing "C" on skeletal carbon preserves ethane (C2H6)!
+                const uint32_t c1 = tsCtrl.graph().addAtom({200.0f, 100.0f}, 6);
+                const uint32_t c2 = tsCtrl.graph().addAtom({214.4f, 100.0f}, 6);
+                tsCtrl.graph().addBond(c1, c2, BondOrder::Single, BondStereo::Plain);
+                XDC_CHECK(tsCtrl.graph().editableAtomInitialMarkup(c2).empty());
+                tsCtrl.commitInlineAtomLabel(c2, "C");
+                XDC_CHECK(tsCtrl.graph().findAtom(c2)->atomicNumber == 6 && !tsCtrl.graph().findAtom(c2)->explicitHydrogens.has_value());
+                XDC_CHECK(tsCtrl.graph().implicitHydrogens(c2) == 3);
+                tsCtrl.commitInlineAtomLabel(c2, "O");
+                XDC_CHECK(tsCtrl.graph().findAtom(c2)->atomicNumber == 8);
+                XDC_CHECK(tsCtrl.graph().implicitHydrogens(c2) == 1);
+                XDC_CHECK(tsCtrl.graph().formatAtomLabel(c2, lbl) && lbl == "OH");
+
+                // Comprehensive explicit-H orientation, isotope, charge, style, V2000, and bare external CDXML matrix
+                {
+                    ChemCanvasController hCtrl;
+                    hCtrl.newEmptyDocument();
+                    // 1. Methylamine both orientations: NH2 -> NH (right) AND H2N -> HN (left) keep Z=7 and CH4N!
+                    const uint32_t mcR = hCtrl.graph().addAtom({100.0f, 100.0f}, 6);
+                    const uint32_t mnR = hCtrl.graph().addAtom({114.4f, 100.0f}, 7);
+                    hCtrl.graph().addBond(mcR, mnR, BondOrder::Single);
+                    XDC_CHECK(hCtrl.graph().editableAtomInitialMarkup(mnR) == "NH2");
+                    hCtrl.commitInlineAtomLabel(mnR, "NH");
+                    XDC_CHECK(hCtrl.graph().findAtom(mnR)->atomicNumber == 7 && hCtrl.graph().implicitHydrogens(mnR) == 1);
+                    XDC_CHECK(hCtrl.graph().computeFormulaAndWeight().hillFormula == "CH4N");
+                    // Style-only edit keeps exact element & H
+                    hCtrl.commitInlineAtomLabel(mnR, "<b>NH</b>");
+                    XDC_CHECK(hCtrl.graph().findAtom(mnR)->atomicNumber == 7 && hCtrl.graph().implicitHydrogens(mnR) == 1 && hCtrl.graph().findAtom(mnR)->bold);
+
+                    hCtrl.newEmptyDocument();
+                    const uint32_t mcL = hCtrl.graph().addAtom({114.4f, 100.0f}, 6);
+                    const uint32_t mnL = hCtrl.graph().addAtom({100.0f, 100.0f}, 7);
+                    hCtrl.graph().addBond(mcL, mnL, BondOrder::Single);
+                    XDC_CHECK(hCtrl.graph().editableAtomInitialMarkup(mnL) == "H2N");
+                    hCtrl.commitInlineAtomLabel(mnL, "HN");
+                    XDC_CHECK(hCtrl.graph().findAtom(mnL)->atomicNumber == 7 && hCtrl.graph().implicitHydrogens(mnL) == 1);
+                    XDC_CHECK(hCtrl.graph().computeFormulaAndWeight().hillFormula == "CH4N");
+
+                    // 2. Charged nitrogen: NH3+ -> N+ and NH+ preserve charge rendering!
+                    hCtrl.newEmptyDocument();
+                    const uint32_t cc = hCtrl.graph().addAtom({100.0f, 100.0f}, 6);
+                    const uint32_t cn = hCtrl.graph().addAtom({114.4f, 100.0f}, 7);
+                    hCtrl.graph().findAtomMutable(cn)->charge = 1;
+                    hCtrl.graph().addBond(cc, cn, BondOrder::Single);
+                    XDC_CHECK(hCtrl.graph().editableAtomInitialMarkup(cn) == "NH3");
+                    hCtrl.commitInlineAtomLabel(cn, "N");
+                    XDC_CHECK(hCtrl.graph().findAtom(cn)->atomicNumber == 7 && hCtrl.graph().findAtom(cn)->charge == 1 && hCtrl.graph().implicitHydrogens(cn) == 0);
+                    XDC_CHECK(hCtrl.graph().formatAtomLabel(cn, lbl) && lbl == "N+");
+
+                    // 3. Isotope 15NH2 -> 15NH keeps isotope=15 AND 1 H; styled DH keeps Z=1, iso=2!
+                    hCtrl.newEmptyDocument();
+                    const uint32_t ic = hCtrl.graph().addAtom({100.0f, 100.0f}, 6);
+                    const uint32_t in15 = hCtrl.graph().addAtom({114.4f, 100.0f}, 7);
+                    hCtrl.graph().findAtomMutable(in15)->isotope = 15;
+                    hCtrl.graph().addBond(ic, in15, BondOrder::Single);
+                    hCtrl.commitInlineAtomLabel(in15, "15NH");
+                    XDC_CHECK(hCtrl.graph().findAtom(in15)->atomicNumber == 7 && hCtrl.graph().findAtom(in15)->isotope == 15 && hCtrl.graph().implicitHydrogens(in15) == 1);
+                    const uint32_t isoD = hCtrl.graph().addAtom({150.0f, 100.0f}, 1);
+                    hCtrl.graph().findAtomMutable(isoD)->isotope = 2;
+                    hCtrl.commitInlineAtomLabel(isoD, "<b>DH</b>");
+                    XDC_CHECK(hCtrl.graph().findAtom(isoD)->atomicNumber == 1 && hCtrl.graph().findAtom(isoD)->isotope == 2 && hCtrl.graph().findAtom(isoD)->bold);
+
+                    // 4. External CDXML <n Element="35" NumHydrogens="0"/> (NO <t> child!) + V2000 valence field 15 ROUND-TRIP!
+                    const std::string extNoTextCdxml =
+                        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                        "<CDXML BoundingBox=\"0 0 200 200\"><page id=\"1\" BoundingBox=\"0 0 200 200\">"
+                        "<fragment id=\"2\"><n id=\"3\" p=\"100 100\" Element=\"35\" NumHydrogens=\"0\"/></fragment>"
+                        "</page></CDXML>";
+                    ChemGraph extG;
+                    XDC_CHECK(IoChemBridge::readCdxmlString(extNoTextCdxml, extG));
+                    XDC_CHECK(extG.atoms().size() == 1 && extG.atoms()[0].atomicNumber == 35);
+                    XDC_CHECK(extG.implicitHydrogens(extG.atoms()[0].id) == 0);
+                    const std::string molV2 = IoChemBridge::exportChemTextFormat(extG, "mol", 14.4f);
+                    XDC_CHECK(molV2.find("Br  0  0  0  0  0 15") != std::string::npos);
+                    {
+                        QTemporaryDir molDir;
+                        XDC_CHECK(molDir.isValid());
+                        const std::string molPath = molDir.filePath("bare_br.mol").toStdString();
+                        XDC_CHECK(IoChemBridge::saveMolfile(extG, molPath, 14.4f));
+                        ChemGraph molRe;
+                        XDC_CHECK(IoChemBridge::loadMolfile(molRe, molPath, {100.0f, 100.0f}, 14.4f));
+                        XDC_CHECK(molRe.atoms().size() == 1 && molRe.atoms()[0].atomicNumber == 35);
+                        XDC_CHECK(molRe.implicitHydrogens(molRe.atoms()[0].id) == 0);
+                    }
+
+                    // 5. External CDXML isolated <n Element="8" NumHydrogens="2"><t><s>OH2</s></t></n> keeps H2O formula!
+                    const std::string extOh2Cdxml =
+                        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                        "<CDXML BoundingBox=\"0 0 200 200\"><page id=\"1\" BoundingBox=\"0 0 200 200\">"
+                        "<fragment id=\"2\"><n id=\"3\" p=\"100 100\" Element=\"8\" NumHydrogens=\"2\">"
+                        "<t p=\"100 100\"><s>OH2</s></t></n></fragment></page></CDXML>";
+                    ChemGraph oh2G;
+                    XDC_CHECK(IoChemBridge::readCdxmlString(extOh2Cdxml, oh2G));
+                    XDC_CHECK(oh2G.atoms().size() == 1 && oh2G.implicitHydrogens(oh2G.atoms()[0].id) == 2);
+                    XDC_CHECK(oh2G.computeFormulaAndWeight().hillFormula == "H2O");
+
+                    // 6. Bolding "<b>H<sup>34</sup>S</b>" preserves Z=16, isotope=34, 1 H; element hotkey clears explicitH; valence warning counts explicitH!
+                    hCtrl.newEmptyDocument();
+                    const uint32_t sc = hCtrl.graph().addAtom({114.4f, 100.0f}, 6);
+                    const uint32_t s34 = hCtrl.graph().addAtom({100.0f, 100.0f}, 16);
+                    hCtrl.graph().findAtomMutable(s34)->isotope = 34;
+                    hCtrl.graph().addBond(sc, s34, BondOrder::Single);
+                    hCtrl.commitInlineAtomLabel(s34, "<b>H<sup>34</sup>S</b>");
+                    XDC_CHECK(hCtrl.graph().findAtom(s34)->atomicNumber == 16 &&
+                              hCtrl.graph().findAtom(s34)->isotope == 34 &&
+                              hCtrl.graph().implicitHydrogens(s34) == 1 &&
+                              hCtrl.graph().findAtom(s34)->bold);
+                    // Element hotkey 'o' on H-suppressed atom resets explicitHydrogens!
+                    hCtrl.commitInlineAtomLabel(s34, "S");
+                    XDC_CHECK(hCtrl.graph().implicitHydrogens(s34) == 0);
+                    hCtrl.clearSelection();
+                    hCtrl.onMouseMoved(hCtrl.docToScreenPx({100.0f, 100.0f}), Qt::NoButton, Qt::NoModifier);
+                    hCtrl.onKeyPressed(Qt::Key_O, QStringLiteral("o"), Qt::NoModifier);
+                    XDC_CHECK(hCtrl.graph().findAtom(s34)->atomicNumber == 8 && hCtrl.graph().implicitHydrogens(s34) == 1);
+                    // Pentavalent carbon via explicitHydrogens (1 bond + 4 explicit H = 5 > 4) triggers valence warning!
+                    hCtrl.graph().findAtomMutable(sc)->explicitHydrogens = 4;
+                    XDC_CHECK(hCtrl.graph().hasValenceWarning(sc));
+                }
+            }
+
+            // (i) Image Rotation (handle + Shift snap + multi-selection), Edge Stretching (incl. rotated pinning), Crop & Cut
+            {
+                QImage asym(80, 40, QImage::Format_ARGB32_Premultiplied);
+                asym.fill(Qt::white);
+                for (int y = 0; y < 20; ++y) {
+                    for (int x = 0; x < 40; ++x) asym.setPixelColor(x, y, QColor(220, 30, 30)); // Top-left red quadrant
+                }
+                ChemCanvasController imgCtrl;
+                imgCtrl.newEmptyDocument();
+                const uint32_t iid = imgCtrl.insertImageFromQImage(asym, Vec2{160.0f, 140.0f});
+                XDC_CHECK(iid != 0);
+                const CanvasImageAnnotation* im0 = imgCtrl.graph().findImage(iid);
+                XDC_CHECK(im0 && im0->blob && im0->blob->pixelWidth == 80 && im0->blob->pixelHeight == 40);
+                const Rect2D origRect = im0->rect;
+
+                // 1. Edge stretch on unrotated image: drag Right edge (subIndex 1) +20 pt -> width grows, height unchanged!
+                Vec2 cPts[4]{}, ePts[4]{}, rPt{};
+                computeImageHandlesWorld(*im0, imgCtrl.overlay().imageRotateHandleStemPt, cPts, ePts, rPt);
+                QPointF rightEdgePx = imgCtrl.docToScreenPx(ePts[1]);
+                QPointF rightEdgeDstPx = imgCtrl.docToScreenPx({ePts[1].x + 20.0f, ePts[1].y});
+                imgCtrl.onMouseMoved(rightEdgePx, Qt::NoButton, Qt::NoModifier);
+                XDC_CHECK(imgCtrl.overlay().hoverHit.kind == HitKind::ImageEdge && imgCtrl.overlay().hoverHit.subIndex == 1);
+                imgCtrl.onMousePressed(rightEdgePx, Qt::LeftButton, Qt::NoModifier);
+                imgCtrl.onMouseMoved(rightEdgeDstPx, Qt::LeftButton, Qt::NoModifier);
+                imgCtrl.onMouseReleased(rightEdgeDstPx, Qt::LeftButton, Qt::NoModifier);
+                const CanvasImageAnnotation* imStretched = imgCtrl.graph().findImage(iid);
+                XDC_CHECK(std::abs(imStretched->rect.width() - (origRect.width() + 20.0f)) < 0.8f);
+                XDC_CHECK(std::abs(imStretched->rect.height() - origRect.height()) < 0.2f);
+                XDC_CHECK(imgCtrl.resetImageAspectRatio(iid));
+
+                // 2. Rotate via top rotation handle with Shift 15° snap
+                const CanvasImageAnnotation* imBeforeRot = imgCtrl.graph().findImage(iid);
+                computeImageHandlesWorld(*imBeforeRot, imgCtrl.overlay().imageRotateHandleStemPt, cPts, ePts, rPt);
+                QPointF rotHandlePx = imgCtrl.docToScreenPx(rPt);
+                imgCtrl.onMouseMoved(rotHandlePx, Qt::NoButton, Qt::NoModifier);
+                XDC_CHECK(imgCtrl.overlay().hoverHit.kind == HitKind::ImageRotateHandle && imgCtrl.overlay().hoverHit.id == iid);
+                const Vec2 ctr = imBeforeRot->rect.center();
+                QPointF rotDstPx = imgCtrl.docToScreenPx({ctr.x + 40.0f, ctr.y}); // +90° clockwise from top handle
+                imgCtrl.onMousePressed(rotHandlePx, Qt::LeftButton, Qt::ShiftModifier);
+                imgCtrl.onMouseMoved(rotDstPx, Qt::LeftButton, Qt::ShiftModifier);
+                imgCtrl.onMouseReleased(rotDstPx, Qt::LeftButton, Qt::ShiftModifier);
+                const CanvasImageAnnotation* imRot90 = imgCtrl.graph().findImage(iid);
+                XDC_CHECK(std::abs(imRot90->rotationDeg - 90.0f) < 0.2f);
+
+                // 3. Edge stretch on 90°-rotated image keeps opposite edge midpoint pinned in world space!
+                computeImageHandlesWorld(*imRot90, imgCtrl.overlay().imageRotateHandleStemPt, cPts, ePts, rPt);
+                const Vec2 pinnedOppositeWorld = ePts[3]; // Left edge (opposite of Right edge 1)
+                QPointF rotEdgePx = imgCtrl.docToScreenPx(ePts[1]);
+                QPointF rotEdgeDstPx = imgCtrl.docToScreenPx({ePts[1].x, ePts[1].y + 24.0f}); // +24 pt down = +width when rotated 90°!
+                imgCtrl.onMouseMoved(rotEdgePx, Qt::NoButton, Qt::NoModifier);
+                XDC_CHECK(imgCtrl.overlay().hoverHit.kind == HitKind::ImageEdge && imgCtrl.overlay().hoverHit.subIndex == 1);
+                imgCtrl.onMousePressed(rotEdgePx, Qt::LeftButton, Qt::NoModifier);
+                imgCtrl.onMouseMoved(rotEdgeDstPx, Qt::LeftButton, Qt::NoModifier);
+                imgCtrl.onMouseReleased(rotEdgeDstPx, Qt::LeftButton, Qt::NoModifier);
+                const CanvasImageAnnotation* imRotStretched = imgCtrl.graph().findImage(iid);
+                computeImageHandlesWorld(*imRotStretched, imgCtrl.overlay().imageRotateHandleStemPt, cPts, ePts, rPt);
+                XDC_CHECK(distance(ePts[3], pinnedOppositeWorld) < 0.6f);
+
+                // 4. Crop on 90°-rotated image: pixel dimensions cut to 50%x50%, cropped sub-rect stays pixel-locked, Undo restores full image!
+                const Rect2D beforeCropRect = imRotStretched->rect;
+                const Vec2 beforeCropCtr = beforeCropRect.center();
+                // Crop top-left quadrant [0..0.5] x [0..0.5] (all red!)
+                const Vec2 expectedSubLocal = {
+                    beforeCropRect.minX + beforeCropRect.width() * 0.25f,
+                    beforeCropRect.minY + beforeCropRect.height() * 0.25f
+                };
+                const Vec2 dSub = expectedSubLocal - beforeCropCtr;
+                // Rotated 90° CW in Y-down: (dx, dy) -> (-dy, dx)
+                const Vec2 expectedWorldCtr = {beforeCropCtr.x - dSub.y, beforeCropCtr.y + dSub.x};
+                XDC_CHECK(imgCtrl.cropImageNormalized(iid, {0.0f, 0.0f, 0.5f, 0.5f}));
+                const CanvasImageAnnotation* imCropped = imgCtrl.graph().findImage(iid);
+                XDC_CHECK(imCropped && imCropped->blob->pixelWidth == 40 && imCropped->blob->pixelHeight == 20);
+                XDC_CHECK(distance(imCropped->rect.center(), expectedWorldCtr) < 0.8f);
+                QImage croppedPx = ClipboardCodec::decodeImageBlobForPainter(imCropped->blob, 0);
+                XDC_CHECK(!croppedPx.isNull() && croppedPx.pixelColor(20, 10).red() > 180);
+                // Undo restores original 80x40 pixels!
+                XDC_CHECK(imgCtrl.performUndo());
+                const CanvasImageAnnotation* imRestored = imgCtrl.graph().findImage(iid);
+                XDC_CHECK(imRestored && imRestored->blob->pixelWidth == 80 && imRestored->blob->pixelHeight == 40);
+
+                // 5. Cut (Ctrl+X) + Paste (Ctrl+V) of image + atomMapNumber/ignoreValenceWarning preservation!
+                imgCtrl.selectSingleImage(iid);
+                XDC_CHECK(imgCtrl.cutSelectionToClipboard());
+                XDC_CHECK(imgCtrl.graph().images().empty());
+                XDC_CHECK(imgCtrl.pasteFromClipboard());
+                XDC_CHECK(imgCtrl.graph().images().size() == 1);
+                {
+                    ChemCanvasController mapCtrl;
+                    mapCtrl.newEmptyDocument();
+                    const uint32_t ma = mapCtrl.graph().addAtom({100.0f, 100.0f}, 6);
+                    mapCtrl.graph().findAtomMutable(ma)->atomMapNumber = 7;
+                    mapCtrl.graph().findAtomMutable(ma)->ignoreValenceWarning = true;
+                    mapCtrl.selectAll();
+                    XDC_CHECK(mapCtrl.cutSelectionToClipboard());
+                    XDC_CHECK(mapCtrl.graph().atoms().empty());
+                    XDC_CHECK(mapCtrl.pasteFromClipboard());
+                    XDC_CHECK(mapCtrl.graph().atoms().size() == 1 &&
+                              mapCtrl.graph().atoms()[0].atomMapNumber == 7 &&
+                              mapCtrl.graph().atoms()[0].ignoreValenceWarning == true);
+                }
+
+                // 6. Interactive mouse-driven crop mode + embedded chemistry PNG stripping after crop & mirror + Undo restore!
+                {
+                    ChemCanvasController embCtrl;
+                    embCtrl.newEmptyDocument();
+                    embCtrl.graph().addStandaloneRing({120.0f, 120.0f}, 6, true, 14.4f);
+                    const std::string embXml = IoChemBridge::writeCdxmlString(embCtrl.graph(), embCtrl.style(), embCtrl.pages());
+                    QImage chemPng = IoChemBridge::renderToHiDpiImage(embCtrl.graph(), embCtrl.style(), embCtrl.graph().computeBounds(), 300, false, true, 120, 120);
+                    QByteArray pngBytes;
+                    QBuffer pbuf(&pngBytes);
+                    pbuf.open(QIODevice::WriteOnly);
+                    XDC_CHECK(chemPng.save(&pbuf, "PNG"));
+                    pngBytes = ClipboardCodec::embedCdxmlInPng(pngBytes, embXml);
+                    XDC_CHECK(ClipboardCodec::extractCdxmlFromPng(pngBytes).has_value());
+
+                    ChemCanvasController cropUiCtrl;
+                    cropUiCtrl.newEmptyDocument();
+                    const uint32_t cid = cropUiCtrl.insertImageFromBytes(pngBytes, Vec2{180.0f, 160.0f});
+                    XDC_CHECK(cid != 0);
+                    XDC_CHECK(cropUiCtrl.beginImageCrop(cid));
+                    XDC_CHECK(cropUiCtrl.isImageCropActive());
+                    // Ctrl+Z while cropping MUST cancel crop instead of deleting the newly inserted image!
+                    XDC_CHECK(cropUiCtrl.performUndo());
+                    XDC_CHECK(!cropUiCtrl.isImageCropActive() && cropUiCtrl.graph().images().size() == 1);
+
+                    // Re-enter crop mode, drag bottom-right corner handle to 50%x50%, press Enter to commit!
+                    XDC_CHECK(cropUiCtrl.beginImageCrop(cid));
+                    const CanvasImageAnnotation* cim = cropUiCtrl.graph().findImage(cid);
+                    Vec2 cc[4]{}, ce[4]{};
+                    computeImageCropHandlesWorld(*cim, cropUiCtrl.overlay().cropUvRect, cc, ce);
+                    const QPointF brHandlePx = cropUiCtrl.docToScreenPx(cc[2]);
+                    const QPointF midPx = cropUiCtrl.docToScreenPx(cim->rect.center());
+                    cropUiCtrl.onMouseMoved(brHandlePx, Qt::NoButton, Qt::NoModifier);
+                    XDC_CHECK(cropUiCtrl.overlay().hoverCropHandle == 2);
+                    cropUiCtrl.onMousePressed(brHandlePx, Qt::LeftButton, Qt::NoModifier);
+                    cropUiCtrl.onMouseMoved(midPx, Qt::LeftButton, Qt::NoModifier);
+                    cropUiCtrl.onMouseReleased(midPx, Qt::LeftButton, Qt::NoModifier);
+                    cropUiCtrl.onKeyPressed(Qt::Key_Return, QString(), Qt::NoModifier);
+                    XDC_CHECK(!cropUiCtrl.isImageCropActive());
+                    // Embedded chemistry MUST be stripped after crop so double-click cannot unpack out-of-crop atoms!
+                    XDC_CHECK(!cropUiCtrl.unpackEmbeddedCdxmlFromImage(cid));
+                    // Undo restores full image WITH embedded chemistry intact!
+                    XDC_CHECK(cropUiCtrl.performUndo());
+                    XDC_CHECK(cropUiCtrl.unpackEmbeddedCdxmlFromImage(cid));
+                    XDC_CHECK(cropUiCtrl.graph().atoms().size() == 6);
+                }
+            }
+
+            // (j) Clockwise & Counter-Clockwise Circular Arc Arrows + 1e⁻ / 2e⁻ Lone-Pair Pushers
+            {
+                ChemCanvasController arCtrl;
+                arCtrl.newEmptyDocument();
+                auto dragArrow = [&](Vec2 p0, Vec2 p1, Qt::KeyboardModifiers mods) -> ReactionArrow {
+                    arCtrl.clearSelection();
+                    QPointF s0 = arCtrl.docToScreenPx(p0);
+                    QPointF s1 = arCtrl.docToScreenPx(p1);
+                    arCtrl.onMousePressed(s0, Qt::LeftButton, mods);
+                    arCtrl.onMouseMoved(s1, Qt::LeftButton, mods);
+                    arCtrl.onMouseReleased(s1, Qt::LeftButton, mods);
+                    return arCtrl.graph().arrows().back();
+                };
+
+                // CCW 180° arc (defaultFlip=true) arches down (+y); CW 180° arc (defaultFlip=false) arches up (-y); Shift flips each!
+                arCtrl.setArrowArcSubMode(kPi, true, StrokePattern::Solid, /*defaultFlip=*/true);
+                ReactionArrow arcCcw = dragArrow({100.0f, 150.0f}, {180.0f, 150.0f}, Qt::NoModifier);
+                XDC_CHECK(arcCcw.kind == ArrowKind::CircularArc && arcCcw.arcFlip == true);
+                ReactionArrow arcCcwShift = dragArrow({100.0f, 150.0f}, {180.0f, 150.0f}, Qt::ShiftModifier);
+                XDC_CHECK(arcCcwShift.arcFlip == false);
+
+                arCtrl.setArrowArcSubMode(kPi, true, StrokePattern::Solid, /*defaultFlip=*/false);
+                ReactionArrow arcCw = dragArrow({100.0f, 150.0f}, {180.0f, 150.0f}, Qt::NoModifier);
+                XDC_CHECK(arcCw.kind == ArrowKind::CircularArc && arcCw.arcFlip == false);
+                ReactionArrow arcCwShift = dragArrow({100.0f, 150.0f}, {180.0f, 150.0f}, Qt::ShiftModifier);
+                XDC_CHECK(arcCwShift.arcFlip == true);
+
+                // 2e⁻ Lone-Pair Pusher CW vs CCW + Shift flip
+                arCtrl.setArrowPusherSubMode(ArrowKind::BezierFull, 2, /*counterClockwise=*/false);
+                ReactionArrow lpCw = dragArrow({100.0f, 200.0f}, {180.0f, 200.0f}, Qt::NoModifier);
+                XDC_CHECK(lpCw.pusherDots == 2 && lpCw.p1.y < 195.0f);
+                arCtrl.setArrowPusherSubMode(ArrowKind::BezierFull, 2, /*counterClockwise=*/true);
+                ReactionArrow lpCcw = dragArrow({100.0f, 200.0f}, {180.0f, 200.0f}, Qt::NoModifier);
+                XDC_CHECK(lpCcw.pusherDots == 2 && lpCcw.p1.y > 205.0f);
+                ReactionArrow lpCcwShift = dragArrow({100.0f, 200.0f}, {180.0f, 200.0f}, Qt::ShiftModifier);
+                XDC_CHECK(lpCcwShift.p1.y < 195.0f);
+
+                // 1e⁻ Radical Pusher CW (FishhookRight) vs CCW (FishhookLeft) + Shift flips arch AND fishhook barb!
+                arCtrl.setArrowPusherSubMode(ArrowKind::BezierFishhookRight, 1, /*counterClockwise=*/false);
+                ReactionArrow radCw = dragArrow({100.0f, 240.0f}, {180.0f, 240.0f}, Qt::NoModifier);
+                XDC_CHECK(radCw.pusherDots == 1 && radCw.kind == ArrowKind::BezierFishhookRight && radCw.p1.y < 235.0f);
+                ReactionArrow radCwShift = dragArrow({100.0f, 240.0f}, {180.0f, 240.0f}, Qt::ShiftModifier);
+                XDC_CHECK(radCwShift.kind == ArrowKind::BezierFishhookLeft && radCwShift.p1.y > 245.0f);
+                arCtrl.setArrowPusherSubMode(ArrowKind::BezierFishhookLeft, 1, /*counterClockwise=*/true);
+                ReactionArrow radCcw = dragArrow({100.0f, 240.0f}, {180.0f, 240.0f}, Qt::NoModifier);
+                XDC_CHECK(radCcw.kind == ArrowKind::BezierFishhookLeft && radCcw.p1.y > 245.0f);
+
+                // Switching from a fishhook/double-headed arrow to 2e⁻ pusher resets startTip=None, endTip=Full!
+                arCtrl.setActiveStartArrowTip(ArrowTipStyle::Full);
+                arCtrl.setActiveEndArrowTip(ArrowTipStyle::FishhookLeft);
+                arCtrl.setArrowPusherSubMode(ArrowKind::BezierFull, 2, /*counterClockwise=*/false);
+                ReactionArrow lpClean = dragArrow({100.0f, 280.0f}, {180.0f, 280.0f}, Qt::NoModifier);
+                XDC_CHECK(lpClean.startTip == ArrowTipStyle::None && lpClean.endTip == ArrowTipStyle::Full);
+
+                // 180° semicircle arc with fractional endpoints preserves BOTH arcFlip=false and arcFlip=true on CDXML round-trip!
+                {
+                    ChemGraph arcRtG;
+                    arcRtG.addArrow(ReactionArrow::makeCircularArc(0, {10.0f, 100.003f}, {270.0f, 100.008f}, kPi, true, false));
+                    arcRtG.addArrow(ReactionArrow::makeCircularArc(0, {10.0f, 150.003f}, {270.0f, 150.008f}, kPi, true, true));
+                    const std::string arcXml = IoChemBridge::writeCdxmlString(arcRtG, arCtrl.style(), arCtrl.pages());
+                    ChemGraph arcRe;
+                    XDC_CHECK(IoChemBridge::readCdxmlString(arcXml, arcRe) && arcRe.arrows().size() == 2);
+                    XDC_CHECK(arcRe.arrows()[0].arcFlip == false && arcRe.arrows()[1].arcFlip == true);
+                }
+            }
+
+            // (k) Universal Horizontal & Vertical Mirror Flip for Non-Structure Objects (4 distinct RGBA quadrants + double-flip + straight arrow + mixed non-rotatable guard + wide caption page check)
+            {
+                ChemCanvasController flCtrl;
+                flCtrl.newEmptyDocument();
+                const uint32_t arcId = flCtrl.graph().addArrow(
+                    ReactionArrow::makeCircularArc(0, {100.0f, 100.0f}, {160.0f, 100.0f}, kPi, true, false));
+                const uint32_t fhId = flCtrl.graph().addArrow(
+                    ReactionArrow::makeCurved(0, {100.0f, 140.0f}, {160.0f, 140.0f}, -18.0f, ArrowKind::BezierFishhookRight));
+                PenCurve cv;
+                cv.anchors = {{100.0f, 180.0f}, {140.0f, 170.0f}, {160.0f, 190.0f}};
+                cv.endTip = ArrowTipStyle::FishhookLeft;
+                const uint32_t cvId = flCtrl.graph().addCurve(cv);
+                OrbitalAnnotation ob;
+                ob.center = {110.0f, 220.0f};
+                ob.kind = OrbitalKind::DOrbitalClover;
+                ob.angleRad = 0.25f;
+                ob.phaseMask = 0x03; // bits 0 and 1 set -> H-flip swaps bit 1 <-> bit 3 -> 0x09!
+                const uint32_t obId = flCtrl.graph().addOrbital(ob);
+                TlcPlateAnnotation tp;
+                tp.rect = {200.0f, 100.0f, 260.0f, 180.0f};
+                tp.numLanes = 3;
+                tp.laneCaptions = {"SM"}; // Partial lane captions padded cleanly before reverse!
+                tp.spots = {{0, 0.3f, 3.0f, 0.0f, false, true, ColorRGBA::fromHex(0x1D4ED8)}};
+                const uint32_t tlcId = flCtrl.graph().addTlcPlate(tp);
+
+                // 4 distinct saturated quadrant colors (TL=Red, TR=Green, BL=Blue, BR=Yellow) — white cannot false-pass!
+                QImage lrImg(40, 20, QImage::Format_ARGB32_Premultiplied);
+                for (int y = 0; y < 20; ++y) {
+                    for (int x = 0; x < 40; ++x) {
+                        QColor q = (y < 10)
+                            ? ((x < 20) ? QColor(220, 20, 20) : QColor(20, 200, 30))
+                            : ((x < 20) ? QColor(20, 40, 220) : QColor(220, 210, 20));
+                        lrImg.setPixelColor(x, y, q);
+                    }
+                }
+                const uint32_t imgId = flCtrl.insertImageFromQImage(lrImg, Vec2{320.0f, 140.0f});
+                flCtrl.setImageRotationDeg(imgId, 25.0f);
+
+                // Select ALL non-structure objects (includes TLC -> selectionIsRotatable MUST be false!)
+                flCtrl.selectAll();
+                XDC_CHECK(!flCtrl.overlay().selectionIsRotatable());
+                flCtrl.flipSelectionHorizontal();
+                const ReactionArrow* arcH = flCtrl.graph().findArrow(arcId);
+                XDC_CHECK(arcH && arcH->arcFlip == true && arcH->p0.x > arcH->p3.x);
+                const ReactionArrow* fhH = flCtrl.graph().findArrow(fhId);
+                XDC_CHECK(fhH && fhH->kind == ArrowKind::BezierFishhookLeft && fhH->endTip == ArrowTipStyle::FishhookLeft);
+                const PenCurve* cvH = flCtrl.graph().findCurve(cvId);
+                XDC_CHECK(cvH && cvH->endTip == ArrowTipStyle::FishhookRight);
+                const OrbitalAnnotation* obH = flCtrl.graph().findOrbital(obId);
+                XDC_CHECK(obH && obH->phaseMask == 0x09);
+                const TlcPlateAnnotation* tpH = flCtrl.graph().findTlcPlate(tlcId);
+                XDC_CHECK(tpH && tpH->laneCaptions.size() == 3 && tpH->laneCaptions[2] == "SM" && tpH->spots[0].laneIndex == 2);
+                const CanvasImageAnnotation* imgH = flCtrl.graph().findImage(imgId);
+                XDC_CHECK(imgH && std::abs(imgH->rotationDeg - (-25.0f)) < 0.1f);
+                QImage hPx = ClipboardCodec::decodeImageBlobForPainter(imgH->blob, 0);
+                // After H-flip: TR is Red (R>180, G<60, B<60), TL is Green (G>160, R<60, B<60)!
+                XDC_CHECK(!hPx.isNull() &&
+                          hPx.pixelColor(35, 5).red() > 180 && hPx.pixelColor(35, 5).green() < 60 &&
+                          hPx.pixelColor(5, 5).green() > 160 && hPx.pixelColor(5, 5).red() < 60);
+
+                // Applying H-flip a SECOND time restores original Red TL + Green TR + angle +25° + arcFlip false!
+                flCtrl.flipSelectionHorizontal();
+                const CanvasImageAnnotation* imgHH = flCtrl.graph().findImage(imgId);
+                XDC_CHECK(imgHH && std::abs(imgHH->rotationDeg - 25.0f) < 0.1f);
+                QImage hhPx = ClipboardCodec::decodeImageBlobForPainter(imgHH->blob, 0);
+                XDC_CHECK(!hhPx.isNull() && hhPx.pixelColor(5, 5).red() > 180 && hhPx.pixelColor(5, 5).green() < 60);
+
+                // Now flip vertically: Red moves from TL to BL, Blue moves from BL to TL!
+                flCtrl.flipSelectionVertical();
+                const CanvasImageAnnotation* imgV = flCtrl.graph().findImage(imgId);
+                XDC_CHECK(imgV && std::abs(imgV->rotationDeg - (-25.0f)) < 0.1f);
+                QImage vPx = ClipboardCodec::decodeImageBlobForPainter(imgV->blob, 0);
+                XDC_CHECK(!vPx.isNull() &&
+                          vPx.pixelColor(5, 15).red() > 180 && vPx.pixelColor(5, 15).green() < 60 &&
+                          vPx.pixelColor(5, 5).blue() > 180 && vPx.pixelColor(5, 5).red() < 60);
+
+                // Single horizontal straight arrow (0-height bounds) MUST flip cleanly!
+                ChemCanvasController hArCtrl;
+                hArCtrl.newEmptyDocument();
+                const uint32_t sArId = hArCtrl.graph().addArrow(ReactionArrow::makeStraight(0, {100.0f, 120.0f}, {200.0f, 120.0f}));
+                hArCtrl.selectAll();
+                const size_t undoBeforeAr = hArCtrl.undoStack().undoDepth();
+                hArCtrl.flipSelectionHorizontal();
+                const ReactionArrow* flippedAr = hArCtrl.graph().findArrow(sArId);
+                XDC_CHECK(flippedAr && std::abs(flippedAr->p0.x - 200.0f) < 0.1f && std::abs(flippedAr->p3.x - 100.0f) < 0.1f);
+                XDC_CHECK(hArCtrl.undoStack().undoDepth() == undoBeforeAr + 1);
+
+                // Wide Arial 'W' caption extending onto Page 2 (placed between naive 118pt estimate and measured ~189pt width!)
+                PageGrid twoCol;
+                twoCol.setGrid(1, 2);
+                ChemGraph wideG;
+                TextCaption wideCap;
+                wideCap.pos = {twoCol.pageRect(0, 1).minX - 150.0f, 120.0f};
+                wideCap.fontFamily = "Arial";
+                wideCap.fontSizePt = 10.0f;
+                wideCap.text = "WWWWWWWWWWWWWWWWWWWW";
+                wideG.addCaption(wideCap);
+                XDC_CHECK(wideG.hasContentInRect(twoCol.pageRect(0, 1), &flCtrl.style()));
+
+                // Huge numeric SemVer prerelease comparison (overflow-free) + cancelled invalid-URL emits no stale callback!
+                XDC_CHECK(SemVer::compare(SemVer::parse("1.0.0-100000000000000000000"), SemVer::parse("1.0.0-99999999999999999999")) > 0);
+                {
+                    UpdateChecker invChk;
+                    int invFired = 0;
+                    QObject::connect(&invChk, &UpdateChecker::checkFinished, &invChk, [&](const UpdateCheckResult&) { ++invFired; });
+                    invChk.checkForUpdates(true, QStringLiteral("http://insecure.example.com/releases"));
+                    invChk.cancel();
+                    QCoreApplication::processEvents();
+                    XDC_CHECK(invFired == 0);
+                }
+
+                // Loop 2 verification checks:
+                // (1) Cropping a BMP-origin embeddedobject strips old BMP attribute from saved CDXML!
+                {
+                    QImage bmpImg(20, 20, QImage::Format_RGB32);
+                    bmpImg.fill(QColor(40, 120, 220));
+                    QByteArray bmpBytes;
+                    QBuffer bBuf(&bmpBytes);
+                    bBuf.open(QIODevice::WriteOnly);
+                    XDC_CHECK(bmpImg.save(&bBuf, "BMP"));
+                    const std::string bmpCdxml =
+                        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                        "<CDXML BoundingBox=\"0 0 200 200\"><page id=\"1\" BoundingBox=\"0 0 200 200\">"
+                        "<embeddedobject id=\"2\" BoundingBox=\"20 20 80 80\" BMP=\"" +
+                        bmpBytes.toHex().toUpper().toStdString() + "\"/>"
+                        "</page></CDXML>";
+                    ChemCanvasController bmpCtrl;
+                    bmpCtrl.newEmptyDocument();
+                    XDC_CHECK(IoChemBridge::readCdxmlString(bmpCdxml, bmpCtrl.graph()));
+                    XDC_CHECK(bmpCtrl.graph().images().size() == 1);
+                    const uint32_t bid = bmpCtrl.graph().images()[0].id;
+                    XDC_CHECK(bmpCtrl.cropImageNormalized(bid, {0.0f, 0.0f, 0.5f, 1.0f}));
+                    const std::string savedBmpXml = IoChemBridge::writeCdxmlString(bmpCtrl.graph(), bmpCtrl.style(), bmpCtrl.pages());
+                    XDC_CHECK(savedBmpXml.find("BMP=\"") == std::string::npos && savedBmpXml.find("PNG=\"") != std::string::npos);
+
+                    // Opaque non-raster metafile + atom selection refuses partial mirror with zero mutation & zero Undo!
+                    ChemCanvasController opCtrl;
+                    opCtrl.newEmptyDocument();
+                    const uint32_t opAtom = opCtrl.graph().addAtom({100.0f, 100.0f}, 6);
+                    CanvasImageAnnotation opAnn;
+                    opAnn.rect = {140.0f, 80.0f, 190.0f, 120.0f};
+                    auto opBlob = std::make_shared<CanvasImageBlob>();
+                    opBlob->preservedCdxmlRawAttrs.push_back({"WindowsMetafile", "01020304"});
+                    opAnn.blob = opBlob;
+                    opCtrl.graph().addImage(opAnn);
+                    opCtrl.selectAll();
+                    const size_t opUndo = opCtrl.undoStack().undoDepth();
+                    opCtrl.flipSelectionHorizontal();
+                    XDC_CHECK(opCtrl.undoStack().undoDepth() == opUndo &&
+                              std::abs(opCtrl.graph().findAtom(opAtom)->pos.x - 100.0f) < 1e-3f);
+                }
+
+                // (2) Legacy v0.9 CDXML extension (no "sang") respects external native AngularSize flip (-180 -> +180)!
+                {
+                    ChemGraph g180;
+                    g180.addArrow(ReactionArrow::makeCircularArc(0, {10.0f, 100.0f}, {270.0f, 100.0f}, kPi, true, true));
+                    std::string xml180 = IoChemBridge::writeCdxmlString(g180, flCtrl.style(), flCtrl.pages());
+                    // Simulate v0.9 file by stripping XML-escaped "sang" from payload and flipping native AngularSize="-180.00" -> "180.00"
+                    const size_t posNeg = xml180.find("AngularSize=\"-180.00\"");
+                    XDC_CHECK(posNeg != std::string::npos);
+                    xml180.replace(posNeg, 21, "AngularSize=\"180.00\"");
+                    const size_t posSang = xml180.find(",&quot;sang&quot;:");
+                    XDC_CHECK(posSang != std::string::npos);
+                    const size_t endSang = xml180.find_first_of(",}", posSang + 1);
+                    XDC_CHECK(endSang != std::string::npos);
+                    xml180.erase(posSang, endSang - posSang);
+                    XDC_CHECK(xml180.find("sang") == std::string::npos);
+                    ChemGraph re180;
+                    XDC_CHECK(IoChemBridge::readCdxmlString(xml180, re180) && re180.arrows().size() == 1);
+                    XDC_CHECK(re180.arrows()[0].arcFlip == false);
+                }
+
+                // (3) Extended straight arrow + custom caption mirrors cleanly with 0 drift!
+                {
+                    ChemCanvasController acCtrl;
+                    acCtrl.newEmptyDocument();
+                    ReactionArrow sa = ReactionArrow::makeStraight(0, {100.0f, 120.0f}, {200.0f, 120.0f});
+                    sa.p3.x = 300.0f; // Extended endpoint while p1/p2 stay at old cubic fractions (still linear!)
+                    const uint32_t arId = acCtrl.graph().addArrow(sa);
+                    TextCaption cap;
+                    cap.text = "Cat.";
+                    cap.ownerKind = CaptionOwnerKind::ArrowAbove;
+                    cap.ownerId = arId;
+                    cap.pos = {210.0f, 105.0f};
+                    cap.hasCustomOffset = true;
+                    cap.localOffsetPt = cap.pos - ChemGraph::arrowAnchorMidpoint(*acCtrl.graph().findArrow(arId));
+                    const uint32_t capId = acCtrl.graph().addCaption(cap);
+                    acCtrl.selectAll();
+                    acCtrl.flipSelectionHorizontal();
+                    const TextCaption* capAfter = acCtrl.graph().findCaption(capId);
+                    XDC_CHECK(capAfter && std::abs(capAfter->pos.y - 105.0f) < 0.5f);
+                    // Moving the arrow by +20 pt afterward must keep caption strictly locked (zero jump)!
+                    const Vec2 posBeforeMove = capAfter->pos;
+                    acCtrl.graph().translateSelection(acCtrl.overlay().sel, {20.0f, 0.0f});
+                    XDC_CHECK(distance(acCtrl.graph().findCaption(capId)->pos, posBeforeMove + Vec2{20.0f, 0.0f}) < 0.5f);
+                }
+
+                // (4) Bracket repeat count "100" placed 10 pt left of Page 2 boundary (beyond 4.5 pt pad) detected by hasContentInRect!
+                {
+                    ChemGraph brG;
+                    BracketAnnotation br;
+                    br.rect = {twoCol.pageRect(0, 1).minX - 60.0f, 100.0f, twoCol.pageRect(0, 1).minX - 10.0f, 160.0f};
+                    br.bottomRightSubscript = "100";
+                    brG.addBracket(br);
+                    XDC_CHECK(brG.hasContentInRect(twoCol.pageRect(0, 1), &flCtrl.style()));
+                }
+
+                // (5) Bond-only + image mixed selection is rotatable and rotates BOTH bond endpoints AND image!
+                {
+                    ChemCanvasController biCtrl;
+                    biCtrl.newEmptyDocument();
+                    const uint32_t a1 = biCtrl.graph().addAtom({100.0f, 120.0f}, 6);
+                    const uint32_t a2 = biCtrl.graph().addAtom({130.0f, 120.0f}, 6);
+                    const uint32_t b12 = biCtrl.graph().addBond(a1, a2, BondOrder::Single);
+                    QImage biImg(24, 24, QImage::Format_ARGB32);
+                    biImg.fill(QColor(80, 140, 200));
+                    const uint32_t biImId = biCtrl.insertImageFromQImage(biImg, Vec2{180.0f, 120.0f});
+                    XDC_CHECK(biImId != 0 && b12 != 0);
+                    biCtrl.clearSelection();
+                    biCtrl.setActiveTool(ActiveTool::SelectMarquee);
+                    // Click bond midpoint to select bond only, then Shift-click image to build bond+image selection
+                    biCtrl.onMousePressed(biCtrl.docToScreenPx({115.0f, 120.0f}), Qt::LeftButton, Qt::NoModifier);
+                    biCtrl.onMouseReleased(biCtrl.docToScreenPx({115.0f, 120.0f}), Qt::LeftButton, Qt::NoModifier);
+                    biCtrl.onMousePressed(biCtrl.docToScreenPx({180.0f, 120.0f}), Qt::LeftButton, Qt::ShiftModifier);
+                    biCtrl.onMouseReleased(biCtrl.docToScreenPx({180.0f, 120.0f}), Qt::LeftButton, Qt::ShiftModifier);
+                    XDC_CHECK(biCtrl.overlay().sel.atoms.empty() && biCtrl.overlay().sel.bonds.count(b12) == 1 &&
+                              biCtrl.overlay().sel.images.count(biImId) == 1);
+                    XDC_CHECK(biCtrl.overlay().hasSelectionFrame && biCtrl.overlay().selectionIsRotatable());
+                    const Vec2 hPt = biCtrl.overlay().rotationHandlePt;
+                    const Vec2 cPt = biCtrl.overlay().selectionFrameRectPt.center();
+                    const float rDist = distance(hPt, cPt);
+                    const Vec2 a1Before = biCtrl.graph().findAtom(a1)->pos;
+                    biCtrl.onMousePressed(biCtrl.docToScreenPx(hPt), Qt::LeftButton, Qt::NoModifier);
+                    biCtrl.onMouseMoved(biCtrl.docToScreenPx({cPt.x + rDist, cPt.y}), Qt::LeftButton, Qt::NoModifier);
+                    biCtrl.onMouseReleased(biCtrl.docToScreenPx({cPt.x + rDist, cPt.y}), Qt::LeftButton, Qt::NoModifier);
+                    const Vec2 a1After = biCtrl.graph().findAtom(a1)->pos;
+                    XDC_CHECK(distance(a1After, a1Before) > 5.0f);
+                    XDC_CHECK(std::abs(biCtrl.graph().findImage(biImId)->rotationDeg) > 45.0f);
+                }
+
+                // (6) PDF export to /dev/full returns false on Linux!
+#ifdef Q_OS_LINUX
+                if (QFileInfo::exists(QStringLiteral("/dev/full"))) {
+                    XDC_CHECK(!IoChemBridge::exportMultiPagePdf(flCtrl.graph(), flCtrl.style(), flCtrl.pages(), "/dev/full"));
+                }
+#endif
+
+                // (7) Loop 3 checks: 0D multi-atom V2000 valence preservation (C-O with O val=1 -> CH3O)
+                //     & dashed-bond O with explicitH=1 V2000 round-trip!
+                {
+                    const std::string zeroDMol =
+                        "\n  ZeroDTest\n\n"
+                        "  2  1  0  0  0  0  0  0  0  0999 V2000\n"
+                        "    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n"
+                        "    0.0000    0.0000    0.0000 O   0  0  0  0  0  1  0  0  0  0  0  0\n"
+                        "  1  2  1  0  0  0  0\n"
+                        "M  END\n";
+                    QTemporaryDir zDir;
+                    XDC_CHECK(zDir.isValid());
+                    const std::string zPath = zDir.filePath("zero_d_co.mol").toStdString();
+                    {
+                        QFile zf(QString::fromStdString(zPath));
+                        XDC_CHECK(zf.open(QIODevice::WriteOnly));
+                        zf.write(zeroDMol.data(), qsizetype(zeroDMol.size()));
+                        zf.close();
+                    }
+                    ChemGraph zG;
+                    XDC_CHECK(IoChemBridge::loadMolfile(zG, zPath, {120.0f, 120.0f}, 14.4f));
+                    XDC_CHECK(zG.atoms().size() == 2);
+                    XDC_CHECK(zG.computeFormulaAndWeight().hillFormula == "CH3O");
+
+                    // Dashed bond C---O with explicit H=1 round-trips through V2000 with O H=1 (NOT H=0)!
+                    ChemGraph dashG;
+                    const uint32_t dc = dashG.addAtom({100.0f, 100.0f}, 6);
+                    const uint32_t dox = dashG.addAtom({120.0f, 100.0f}, 8);
+                    dashG.addBond(dc, dox, BondOrder::Single, BondStereo::Dashed);
+                    dashG.findAtomMutable(dox)->explicitHydrogens = 1;
+                    const std::string dPath = zDir.filePath("dash_o.mol").toStdString();
+                    XDC_CHECK(IoChemBridge::saveMolfile(dashG, dPath, 14.4f));
+                    ChemGraph dashRe;
+                    XDC_CHECK(IoChemBridge::loadMolfile(dashRe, dPath, {120.0f, 120.0f}, 14.4f));
+                    uint32_t reO = 0;
+                    for (const auto& a : dashRe.atoms()) if (a.atomicNumber == 8) reO = a.id;
+                    XDC_CHECK(reO != 0 && dashRe.implicitHydrogens(reO) == 1);
+                }
+
+                // (8) External CDXML isolated 15NH (Element=7, Isotope=15, NumHydrogens=1) keeps HN formula & 1 H!
+                {
+                    const std::string iso15NhXml =
+                        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                        "<CDXML BoundingBox=\"0 0 200 200\"><page id=\"1\" BoundingBox=\"0 0 200 200\">"
+                        "<fragment id=\"2\"><n id=\"3\" p=\"100 100\" Element=\"7\" Isotope=\"15\" NumHydrogens=\"1\">"
+                        "<t p=\"100 100\"><s>15NH</s></t></n></fragment></page></CDXML>";
+                    ChemGraph isoG;
+                    XDC_CHECK(IoChemBridge::readCdxmlString(iso15NhXml, isoG));
+                    XDC_CHECK(isoG.atoms().size() == 1 && isoG.atoms()[0].isotope == 15);
+                    XDC_CHECK(isoG.atoms()[0].customLabel.empty() && isoG.implicitHydrogens(isoG.atoms()[0].id) == 1);
+                    XDC_CHECK(isoG.computeFormulaAndWeight().hillFormula == "HN");
+                }
+
+                // (9) Cropping embedded object with SVG & CompressedMacPICT strips both alternate payloads!
+                {
+                    QImage pImg(16, 16, QImage::Format_ARGB32);
+                    pImg.fill(QColor(20, 180, 90));
+                    QByteArray pBytes;
+                    QBuffer pBuf(&pBytes);
+                    pBuf.open(QIODevice::WriteOnly);
+                    XDC_CHECK(pImg.save(&pBuf, "PNG"));
+                    const std::string altXml =
+                        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                        "<CDXML BoundingBox=\"0 0 200 200\"><page id=\"1\" BoundingBox=\"0 0 200 200\">"
+                        "<embeddedobject id=\"2\" BoundingBox=\"10 10 90 90\" PNG=\"" +
+                        pBytes.toHex().toUpper().toStdString() +
+                        "\" SVG=\"3C7376672F3E\" CompressedMacPICT=\"AABBCCDD\"/>"
+                        "</page></CDXML>";
+                    ChemCanvasController altCtrl;
+                    altCtrl.newEmptyDocument();
+                    XDC_CHECK(IoChemBridge::readCdxmlString(altXml, altCtrl.graph()) && altCtrl.graph().images().size() == 1);
+                    XDC_CHECK(altCtrl.cropImageNormalized(altCtrl.graph().images()[0].id, {0.0f, 0.0f, 0.5f, 1.0f}));
+                    const std::string savedAlt = IoChemBridge::writeCdxmlString(altCtrl.graph(), altCtrl.style(), altCtrl.pages());
+                    XDC_CHECK(savedAlt.find("SVG=\"") == std::string::npos &&
+                              savedAlt.find("CompressedMacPICT=\"") == std::string::npos &&
+                              savedAlt.find("PNG=\"") != std::string::npos);
+                }
+
+                // (10) Rotating arrow + manually positioned ArrowAbove caption by 180° flips caption below arrow & locks offset!
+                {
+                    ChemCanvasController rotArCtrl;
+                    rotArCtrl.newEmptyDocument();
+                    const uint32_t arId = rotArCtrl.graph().addArrow(ReactionArrow::makeStraight(0, {100.0f, 120.0f}, {200.0f, 120.0f}));
+                    TextCaption cap;
+                    cap.text = "Pd(PPh3)4";
+                    cap.ownerKind = CaptionOwnerKind::ArrowAbove;
+                    cap.ownerId = arId;
+                    cap.pos = {135.0f, 102.0f}; // 18 pt ABOVE arrow (y=120)
+                    cap.hasCustomOffset = true;
+                    cap.localOffsetPt = cap.pos - ChemGraph::arrowAnchorMidpoint(*rotArCtrl.graph().findArrow(arId));
+                    const uint32_t capId = rotArCtrl.graph().addCaption(cap);
+                    rotArCtrl.setActiveTool(ActiveTool::SelectMarquee);
+                    rotArCtrl.selectAll();
+                    XDC_CHECK(rotArCtrl.overlay().hasSelectionFrame && rotArCtrl.overlay().selectionIsRotatable());
+                    const Vec2 hPt = rotArCtrl.overlay().rotationHandlePt;
+                    const Vec2 cPt = rotArCtrl.overlay().selectionFrameRectPt.center();
+                    const float rDist = distance(hPt, cPt);
+                    rotArCtrl.onMousePressed(rotArCtrl.docToScreenPx(hPt), Qt::LeftButton, Qt::NoModifier);
+                    for (int k = 1; k <= 12; ++k) {
+                        const float ang = -0.5f * kPi + kPi * float(k) / 12.0f; // +180 deg
+                        rotArCtrl.onMouseMoved(rotArCtrl.docToScreenPx({cPt.x + rDist * std::cos(ang), cPt.y + rDist * std::sin(ang)}),
+                                               Qt::LeftButton, Qt::NoModifier);
+                    }
+                    rotArCtrl.onMouseReleased(rotArCtrl.docToScreenPx({cPt.x, cPt.y + rDist}), Qt::LeftButton, Qt::NoModifier);
+                    const ReactionArrow* arAfter = rotArCtrl.graph().findArrow(arId);
+                    const TextCaption* capAfter = rotArCtrl.graph().findCaption(capId);
+                    XDC_CHECK(arAfter && capAfter);
+                    const float midY = ChemGraph::arrowAnchorMidpoint(*arAfter).y;
+                    XDC_CHECK(capAfter->pos.y > midY + 5.0f); // Flipped BELOW the 180°-rotated arrow!
+                    const Vec2 posBeforeDrag = capAfter->pos;
+                    rotArCtrl.graph().translateSelection(rotArCtrl.overlay().sel, {15.0f, 5.0f});
+                    XDC_CHECK(distance(rotArCtrl.graph().findCaption(capId)->pos, posBeforeDrag + Vec2{15.0f, 5.0f}) < 0.5f);
+                }
+
+                // (11) ClipboardCodec::publishClipboardMimeData rejects mismatched verifyToken!
+                {
+                    auto* badMime = new QMimeData();
+                    badMime->setData(QStringLiteral("application/x-jchemdraft-token"), QByteArray("token-actual"));
+                    XDC_CHECK(!ClipboardCodec::publishClipboardMimeData(badMime, QByteArray("token-expected-mismatch")));
+                }
+
+                // (12) External CDXML isolated ¹³CH₄ preserves explicitHydrogens=4, formula CH4, and NumHydrogens="4" on re-save!
+                {
+                    const std::string c13Xml =
+                        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                        "<CDXML BoundingBox=\"0 0 200 200\"><page id=\"1\" BoundingBox=\"0 0 200 200\">"
+                        "<fragment id=\"2\"><n id=\"3\" p=\"100 100\" Element=\"6\" Isotope=\"13\" NumHydrogens=\"4\">"
+                        "<t p=\"100 100\"><s>\xC2\xB9\xC2\xB3""CH\xE2\x82\x84</s></t></n></fragment></page></CDXML>";
+                    ChemGraph c13G;
+                    XDC_CHECK(IoChemBridge::readCdxmlString(c13Xml, c13G) && c13G.atoms().size() == 1);
+                    XDC_CHECK(c13G.atoms()[0].isotope == 13 && c13G.atoms()[0].customLabel.empty());
+                    XDC_CHECK(c13G.implicitHydrogens(c13G.atoms()[0].id) == 4);
+                    XDC_CHECK(c13G.computeFormulaAndWeight().hillFormula == "CH4");
+                    const std::string c13Out = IoChemBridge::writeCdxmlString(c13G, flCtrl.style(), flCtrl.pages());
+                    XDC_CHECK(c13Out.find("NumHydrogens=\"4\"") != std::string::npos);
+                }
+
+                // (13) Aromatic pyrrole (5 aromatic bonds + N explicitH=1) exports canonical [nH]1cccc1 (C4H5N) & MOL round-trips!
+                {
+                    ChemGraph pyr;
+                    uint32_t pIds[5]{};
+                    for (int k = 0; k < 5; ++k) {
+                        const float ang = -0.5f * kPi + float(k) * (2.0f * kPi / 5.0f);
+                        pIds[k] = pyr.addAtom({150.0f + 20.0f * std::cos(ang), 150.0f + 20.0f * std::sin(ang)}, k == 0 ? 7 : 6);
+                    }
+                    for (int k = 0; k < 5; ++k) {
+                        pyr.addBond(pIds[k], pIds[(k + 1) % 5], BondOrder::Aromatic);
+                    }
+                    pyr.findAtomMutable(pIds[0])->explicitHydrogens = 1;
+                    XDC_CHECK(pyr.computeFormulaAndWeight().hillFormula == "C4H5N");
+                    const std::string pyrSmi = IoChemBridge::exportSmiles(pyr);
+                    XDC_CHECK(pyrSmi.find("[nH]") != std::string::npos || pyrSmi.find("c1cc[nH]c1") != std::string::npos);
+                    QTemporaryDir pyrDir;
+                    XDC_CHECK(pyrDir.isValid());
+                    const std::string pyrMol = pyrDir.filePath("pyrrole.mol").toStdString();
+                    XDC_CHECK(IoChemBridge::saveMolfile(pyr, pyrMol, 14.4f));
+                    ChemGraph pyrRe;
+                    XDC_CHECK(IoChemBridge::loadMolfile(pyrRe, pyrMol, {150.0f, 150.0f}, 14.4f));
+                    XDC_CHECK(pyrRe.computeFormulaAndWeight().hillFormula == "C4H5N");
+
+                    // External pyrrole MOL with explicit N-H bond AND nitrogen V2000 valence=3 also imports as C4H5N!
+                    const std::string extPyrVal3 =
+                        "\n  ExtPyrroleVal3\n\n"
+                        "  6  6  0  0  0  0  0  0  0  0999 V2000\n"
+                        "    0.0000    1.0000    0.0000 N   0  0  0  0  0  3  0  0  0  0  0  0\n"
+                        "   -0.9511    0.3090    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n"
+                        "   -0.5878   -0.8090    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n"
+                        "    0.5878   -0.8090    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n"
+                        "    0.9511    0.3090    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n"
+                        "    0.0000    2.0000    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0\n"
+                        "  1  2  4  0  0  0  0\n"
+                        "  2  3  4  0  0  0  0\n"
+                        "  3  4  4  0  0  0  0\n"
+                        "  4  5  4  0  0  0  0\n"
+                        "  5  1  4  0  0  0  0\n"
+                        "  1  6  1  0  0  0  0\n"
+                        "M  END\n";
+                    const std::string extPyrPath = pyrDir.filePath("ext_pyr_val3.mol").toStdString();
+                    {
+                        QFile pf(QString::fromStdString(extPyrPath));
+                        XDC_CHECK(pf.open(QIODevice::WriteOnly));
+                        pf.write(extPyrVal3.data(), qsizetype(extPyrVal3.size()));
+                        pf.close();
+                    }
+                    ChemGraph extPyrG;
+                    XDC_CHECK(IoChemBridge::loadMolfile(extPyrG, extPyrPath, {150.0f, 150.0f}, 14.4f));
+                    XDC_CHECK(extPyrG.computeFormulaAndWeight().hillFormula == "C4H5N");
+
+                    // V2000 save rejects > 999 atoms cleanly rather than writing a corrupt 4-digit count header!
+                    ChemGraph bigMol;
+                    for (int k = 0; k < 1000; ++k) bigMol.addAtom({float(k), 0.0f}, 6);
+                    XDC_CHECK(!IoChemBridge::saveMolfile(bigMol, pyrDir.filePath("too_big.mol").toStdString(), 14.4f));
+                }
+
+                // (14) SdfGlyphAtlas::markDirtyRowSpan restores failed dirty span for next-frame retry!
+                {
+                    SdfGlyphAtlas retryAtlas;
+                    retryAtlas.build("Arial");
+                    int mY = 0, mH = 0;
+                    retryAtlas.consumeDirtyRowSpan(mY, mH);
+                    XDC_CHECK(!retryAtlas.consumeDirtyRowSpan(mY, mH));
+                    retryAtlas.markDirtyRowSpan(64, 128);
+                    XDC_CHECK(retryAtlas.consumeDirtyRowSpan(mY, mH) && mY == 64 && mH == 128);
+                }
+            }
+        }
+
+        std::cout << "  PASS: v1.0.0 Sidebar, UpdateChecker, Reduce Pages, Scrollbars, GPU Images, Transform/Crop, CW/CCW Pushers, Universal Flip & Auto-H Editing verified!\n";
+    }
+
+    std::cout << "ALL 15 VERIFICATION SUITES PASSED!\n";
     return 0;
 }

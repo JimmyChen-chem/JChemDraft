@@ -6,12 +6,15 @@
 #include "ChemTypes.hpp"
 #include "StoichiometryTypes.hpp"
 #include <atomic>
+#include <cmath>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace xdc {
@@ -68,6 +71,7 @@ struct Atom {
     uint8_t atomicNumber = 6;
     uint8_t isotope = 0; // 0 = natural; Z=1,isotope=2 -> D; Z=1,isotope=3 -> T
     int8_t charge = 0;
+    std::optional<int8_t> explicitHydrogens; // std::nullopt = automatic valence-based H; 0..8 = explicit H count override
     SpecialNodeKind nodeKind = SpecialNodeKind::StandardAtom;
     std::vector<uint32_t> attachmentAtomIds; // Host ring/π atoms for MultiAttachment / VariableAttachment
     std::string customLabel;
@@ -343,7 +347,72 @@ struct TlcPlateAnnotation {
     std::vector<TlcSpot> spots;
 };
 
-// Unified Multi-Object Selection Set (Atoms, Bonds, Arrows, Curves, Boxes, Brackets, Captions, Symbols, Orbitals, TLC)
+// Immutable shared raster payload for embedded canvas images (zero-copy across Undo snapshots).
+struct CanvasImageBlob {
+    std::string format;                 // Primary encoded format: "PNG" or "JPEG" (empty if opaque external-only blob)
+    std::vector<uint8_t> encodedBytes;  // Complete encoded file bytes
+    uint32_t pixelWidth = 0;
+    uint32_t pixelHeight = 0;
+    uint64_t contentHash = 0;           // 64-bit FNV-1a fast key
+    std::string sha256Hex;              // Collision-free strong digest of primary image bytes
+    std::string metadataDigestHex;      // Cached SHA-256 over format + sha256Hex + preserved raw attrs + preserved tags
+    std::vector<std::pair<std::string, std::string>> preservedCdxmlNamespaces; // (prefix, uri) needed by prefixed attrs
+    std::vector<std::pair<std::string, std::string>> preservedCdxmlRawAttrs; // Alternate binary attrs (GIF/TIFF/BMP/EMF/PICT/OLE)
+    std::vector<std::string> preservedObjectTagsXml;
+};
+
+struct CanvasImageAnnotation {
+    uint32_t id = 0;
+    Rect2D rect{};                      // BoundingBox in document pt (left, top, right, bottom)
+    float rotationDeg = 0.0f;           // Clockwise degrees (CDXML RotationAngle / 65536.0)
+    float opacity = 1.0f;               // 0..1
+    int16_t zOrder = -1;                // <= 0 renders behind chemistry (above page sheets); > 0 renders above chemistry
+    bool lockAspectRatio = true;
+    std::shared_ptr<const CanvasImageBlob> blob;
+    std::optional<ColorRGBA> customColor;
+    std::optional<ColorRGBA> customBgColor;
+
+    // Shared visibility predicate used by QPainter, Vulkan batching, and SpatialIndex hit-testing.
+    bool isVisuallyDrawable() const {
+        return blob && !blob->encodedBytes.empty() && rect.isValid() &&
+               std::clamp(opacity, 0.0f, 1.0f) > 1e-4f;
+    }
+
+    Rect2D rotatedWorldBounds() const {
+        if (!rect.isValid()) return rect;
+        if (std::abs(rotationDeg) < 1e-3f) return rect;
+        const Vec2 c = rect.center();
+        const float rad = rotationDeg * 3.1415926535f / 180.0f;
+        const float cs = std::cos(rad);
+        const float sn = std::sin(rad);
+        const Vec2 corners[4] = {
+            {rect.minX, rect.minY}, {rect.maxX, rect.minY},
+            {rect.maxX, rect.maxY}, {rect.minX, rect.maxY}
+        };
+        Rect2D out{1e9f, 1e9f, -1e9f, -1e9f};
+        for (const Vec2& p : corners) {
+            Vec2 d = p - c;
+            out.include({c.x + d.x * cs - d.y * sn, c.y + d.x * sn + d.y * cs});
+        }
+        return out;
+    }
+
+    bool containsWorldPoint(Vec2 pt, float marginPt = 0.0f) const {
+        if (!rect.isValid()) return false;
+        Vec2 local = pt;
+        if (std::abs(rotationDeg) >= 1e-3f) {
+            const Vec2 c = rect.center();
+            const float rad = -rotationDeg * 3.1415926535f / 180.0f;
+            const float cs = std::cos(rad);
+            const float sn = std::sin(rad);
+            Vec2 d = pt - c;
+            local = {c.x + d.x * cs - d.y * sn, c.y + d.x * sn + d.y * cs};
+        }
+        return rect.expanded(marginPt).contains(local);
+    }
+};
+
+// Unified Multi-Object Selection Set (Atoms, Bonds, Arrows, Curves, Boxes, Brackets, Captions, Symbols, Orbitals, TLC, Images)
 struct GraphSelectionSet {
     std::unordered_set<uint32_t> atoms;
     std::unordered_set<uint32_t> bonds;
@@ -356,17 +425,20 @@ struct GraphSelectionSet {
     std::unordered_set<uint32_t> orbitals;
     std::unordered_set<uint32_t> tlcPlates;
     std::unordered_set<uint32_t> stoichiometryTables;
+    std::unordered_set<uint32_t> images;
 
     bool empty() const {
         return atoms.empty() && bonds.empty() && arrows.empty() && curves.empty() &&
                boxes.empty() && brackets.empty() && captions.empty() && symbols.empty() &&
-               orbitals.empty() && tlcPlates.empty() && stoichiometryTables.empty();
+               orbitals.empty() && tlcPlates.empty() && stoichiometryTables.empty() &&
+               images.empty();
     }
 
     void clear() {
         atoms.clear(); bonds.clear(); arrows.clear(); curves.clear();
         boxes.clear(); brackets.clear(); captions.clear(); symbols.clear();
         orbitals.clear(); tlcPlates.clear(); stoichiometryTables.clear();
+        images.clear();
     }
 };
 
@@ -446,6 +518,7 @@ public:
     const std::vector<OrbitalAnnotation>& orbitals() const { return orbitals_; }
     const std::vector<TlcPlateAnnotation>& tlcPlates() const { return tlcPlates_; }
     const std::vector<StoichiometryTableAnnotation>& stoichiometryTables() const { return stoichiometryTables_; }
+    const std::vector<CanvasImageAnnotation>& images() const { return images_; }
 
     const Atom* findAtom(uint32_t id) const;
     Atom* findAtomMutable(uint32_t id);
@@ -471,6 +544,8 @@ public:
     TlcPlateAnnotation* findTlcPlateMutable(uint32_t id);
     const StoichiometryTableAnnotation* findStoichiometryTable(uint32_t id) const;
     StoichiometryTableAnnotation* findStoichiometryTableMutable(uint32_t id);
+    const CanvasImageAnnotation* findImage(uint32_t id) const;
+    CanvasImageAnnotation* findImageMutable(uint32_t id);
 
     const Bond* findBondBetween(uint32_t atomA, uint32_t atomB) const;
     Bond* findBondBetweenMutable(uint32_t atomA, uint32_t atomB);
@@ -491,6 +566,7 @@ public:
     uint32_t addOrbital(const OrbitalAnnotation& orbTemplate);
     uint32_t addTlcPlate(const TlcPlateAnnotation& tlcTemplate);
     uint32_t addStoichiometryTable(const StoichiometryTableAnnotation& tableTemplate);
+    uint32_t addImage(const CanvasImageAnnotation& imageTemplate);
 
     bool removeAtom(uint32_t atomId);
     bool removeBond(uint32_t bondId);
@@ -504,6 +580,7 @@ public:
     bool removeOrbital(uint32_t orbId);
     bool removeTlcPlate(uint32_t tlcId);
     bool removeStoichiometryTable(uint32_t tableId);
+    bool removeImage(uint32_t imageId);
 
     std::vector<uint32_t> neighborAtoms(uint32_t atomId) const;
     std::vector<uint32_t> incidentBonds(uint32_t atomId) const;
@@ -565,6 +642,7 @@ public:
     void translateAtoms(const std::vector<uint32_t>& atomIds, Vec2 delta);
     void translateSelection(const GraphSelectionSet& sel, Vec2 delta);
     void scaleSelection(const GraphSelectionSet& sel, Vec2 pivot, float scaleFactor);
+    void transformAllObjects(Vec2 srcCenter, float scaleX, float scaleY, float rotRad, Vec2 dstCenter);
     void rotateAtoms(const std::vector<uint32_t>& atomIds, Vec2 pivot, float radians);
     void scaleAtoms(const std::vector<uint32_t>& atomIds, Vec2 pivot, float scaleFactor);
     void tiltPerspectiveY(const std::vector<uint32_t>& atomIds, float yScaleFactor);
@@ -579,6 +657,8 @@ public:
     GraphSelectionSet mergeSubgraphWithSelection(const ChemGraph& sub, Vec2 offsetPt);
     std::vector<uint32_t> mergeSubgraph(const ChemGraph& sub, Vec2 offsetPt);
     Rect2D computeBounds() const;
+    bool hasAnyDrawableContent() const;
+    bool hasContentInRect(const Rect2D& rect, const StyleSheet* style = nullptr) const;
 
     std::vector<uint32_t> findSmallestRingContainingPoint(Vec2 posPt) const;
     std::vector<uint32_t> findSmallestRingForBond(uint32_t bondId) const;
@@ -721,6 +801,7 @@ private:
     std::vector<OrbitalAnnotation> orbitals_;
     std::vector<TlcPlateAnnotation> tlcPlates_;
     std::vector<StoichiometryTableAnnotation> stoichiometryTables_;
+    std::vector<CanvasImageAnnotation> images_;
 
     std::unordered_map<uint32_t, size_t> atomIndexById_;
     std::unordered_map<uint32_t, size_t> bondIndexById_;
@@ -734,6 +815,7 @@ private:
     std::unordered_map<uint32_t, size_t> orbitalIndexById_;
     std::unordered_map<uint32_t, size_t> tlcPlateIndexById_;
     std::unordered_map<uint32_t, size_t> stoichiometryTableIndexById_;
+    std::unordered_map<uint32_t, size_t> imageIndexById_;
     std::unordered_map<uint32_t, std::vector<uint32_t>> adjBonds_;
     uint32_t nextTlcSpotId_ = 1;
 

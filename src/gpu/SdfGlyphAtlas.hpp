@@ -55,8 +55,10 @@ public:
     const std::vector<uint16_t>& pixels16() const { return pixels16_; }
     size_t vramBytes() const { return pixels16_.size() * sizeof(uint16_t); }
 
+    bool hasPendingUpload() const { return gpuUploadNeeded_.load(std::memory_order_acquire); }
     bool consumeGpuUploadNeeded() const { return gpuUploadNeeded_.exchange(false); }
     bool consumeDirtyRowSpan(int& outMinY, int& outHeight) const;
+    void markDirtyRowSpan(int minY, int rowHeight) const;
 
     // Thread-safe on-demand Unicode + per-object font/bold/italic SDF glyph lookup & baking!
     GlyphMetric ensureGlyph(char32_t codepoint,

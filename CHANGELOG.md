@@ -2,6 +2,21 @@
 
 All notable changes to **JChemDraft** are documented in this file.
 
+## [1.0.0] - 2026-12-11
+
+### Added
+- **Interactive Image Insertion, GPU Rendering & Transform/Crop Tools:** Drag-and-drop or insert PNG/JPG/BMP/GIF/SVG/TIFF images onto the canvas (`File → Insert Image…`), rendered via the instanced Vulkan GPU pipeline (with software fallback and CDXML `<embeddedobject>` / SVG / PDF export). Supports top-handle free rotation (with `Shift` 15° snap and right-click quick angles), 4-corner resize & 4-edge independent stretching (opposite-edge pinning when rotated), interactive on-canvas crop mode (`Enter` to apply, `Esc` to cancel, full Undo), and `Ctrl+X` cut/copy/paste.
+- **Seamless Cross-Window & External Clipboard Interoperability:** Preserves editable chemistry across windows (via app-owned lossless snapshots), external CDXML/CDX/MDL clipboard formats, and embedded PNG `iTXt` / SVG `<metadata>` recovery (double-click embedded-chemistry PNGs to unpack in place), with background multi-core clipboard staging.
+- **Clockwise & Counter-Clockwise Arc Arrows and 1e⁻ / 2e⁻ Pushers:** Expanded the Arrow & Atom Mapping palette (`3×6`) with dedicated clockwise and counter-clockwise `270°/180°/120°/90°` circular arc arrows as well as clockwise and counter-clockwise single-electron (`•`) and lone-pair (`••`) curved electron-pushing arrows, all supporting live `Shift` direction flipping.
+- **Universal Horizontal & Vertical Mirror Flip (`Ctrl+Shift+H` / `Ctrl+Shift+V`):** Extended horizontal and vertical mirror flipping across all canvas objects—atoms/bonds (including explicit double-bond alignment), reaction arrows (`arcFlip` and fishhook handedness), pen curves, boxes, brackets, orbitals (including `d`/`f` phase masks), symbols, captions, TLC plates (reversing lanes horizontally), stoichiometry tables, and rotated images.
+- **Editable Explicit Hydrogen Overrides:** Kept automatic implicit-hydrogen addition intact while allowing users to freely edit or delete displayed auto-added hydrogens in the inline atom text editor (e.g., dashed transition-state `BrH → Br`, `OH/HO → O`, `NH2/H2N → NH/N`, `15NH2 → 15NH`, charged `NH3+ → N+`), persisted natively via CDXML `NumHydrogens` and V2000 explicit valence.
+- **Reduce Pages & Bidirectional Canvas Scrollbars:** Added `- Right` and `- Below` page-reduction controls (with content-protection confirmation and 100-page total cap) alongside synchronized horizontal and vertical canvas scrollbars.
+- **Configurable Update Checker:** Added startup and manual (`Edit → Settings…`) update checks against a configurable HTTPS GitHub Releases API endpoint, with network/proxy guidance for users in restricted regions.
+
+### Fixed
+- **Right Sidebar Overflow:** Fixed multi-page `.cdxml` loading overflowing or compressing the right quick-access drawer.
+- **CDXML, Clipboard & Export Hardening:** Fixed 180° semicircle arc direction round-tripping, preserved `atomMapNumber` and `ignoreValenceWarning` across cut/copy/paste, aligned Windows PE version resources to `PROJECT_VERSION`, and tightened VRAM budget, font-metrics page-content detection, and PDF/SVG/PNG export validation.
+
 ## [0.9.0] - 2026-12-09
 
 ### Added

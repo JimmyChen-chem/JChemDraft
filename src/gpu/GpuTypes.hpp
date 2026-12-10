@@ -6,10 +6,35 @@
 #include "../core/ChemTypes.hpp"
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
 namespace xdc {
+
+struct CanvasImageBlob;
+
+struct GpuImageDrawItem {
+    uint32_t id = 0;
+    Rect2D rect{};
+    float rotationRad = 0.0f;
+    float opacity = 1.0f;
+    int16_t zOrder = -1;
+    std::shared_ptr<const CanvasImageBlob> blob;
+};
+
+struct alignas(16) ImagePushConstants {
+    float minX = 0.0f;
+    float minY = 0.0f;
+    float maxX = 0.0f;
+    float maxY = 0.0f;
+    float rotationRad = 0.0f;
+    float opacity = 1.0f;
+    float pad0 = 0.0f;
+    float pad1 = 0.0f;
+};
+
+static_assert(sizeof(ImagePushConstants) == 32, "ImagePushConstants must match 32-byte shader push_constant layout");
 
 enum class SdfKind : uint8_t {
     Segment = 0,

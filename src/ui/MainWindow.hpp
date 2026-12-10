@@ -5,6 +5,7 @@
 
 #include "ChemCanvasController.hpp"
 #include "ModernWidgets.hpp"
+#include "../core/UpdateChecker.hpp"
 #include "../gpu/VulkanChemWindow.hpp"
 
 #include <QButtonGroup>
@@ -17,12 +18,14 @@
 #include <QMainWindow>
 #include <QMenu>
 #include <QPointer>
-#include <optional>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QStackedWidget>
 #include <QTimer>
 #include <QToolButton>
+#include <QUrl>
 #include <QVulkanInstance>
+#include <optional>
 
 class QMessageBox;
 
@@ -48,18 +51,32 @@ public:
     static MainWindow* activeDocumentWindow();
     static QList<MainWindow*> documentWindows();
     bool isPristineDocument() const;
+    bool hasUnsavedChanges() const;
+    bool saveDocumentToPath(const QString& path);
+    QByteArray currentDocumentDigest() const { return documentDigest(); }
+    ChemCanvasController* controller() const { return controller_; }
     QString currentFilePath() const { return currentFilePath_; }
+    void scheduleStartupUpdateCheck();
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
     void showEvent(QShowEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
+    void dragEnterEvent(QDragEnterEvent* event) override;
+    void dragMoveEvent(QDragMoveEvent* event) override;
+    void dropEvent(QDropEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private slots:
     void onOpenDocument();
     void onSaveCdxmlDocument();
+    void onInsertImageFromFile();
     void onExportCustomFormat();
+    void onAddPageRight();
+    void onRemovePageRight();
+    void onAddPageBelow();
+    void onRemovePageBelow();
+    void onCheckForUpdatesManual();
     void onImportSmilesPrompt();
     void onGenerateIupacCaptionBelowSelection();
     void onOpenChemDoodleTemplatesDialog();
@@ -104,6 +121,11 @@ private:
     void syncUiFromStyle();
     void updateWindowTitleFromPath();
     void updateUndoRedoButtons();
+    void updatePageControlsState();
+    void syncCanvasScrollBars();
+    void handleDroppedUrls(const QList<QUrl>& urls, std::optional<QPointF> canvasLocalPx = std::nullopt);
+    void handleDroppedImageData(const QByteArray& rawBytes, const QImage& img, std::optional<QPointF> canvasLocalPx = std::nullopt);
+    void presentUpdateCheckResult(const UpdateCheckResult& result);
     void rebuildWindowMenu();
     void commitActiveInlineEditor();
     void restoreCanvasKeyboardFocus();
@@ -133,6 +155,24 @@ private:
 
     CanvasRulerWidget* topRuler_ = nullptr;
     CanvasRulerWidget* leftRuler_ = nullptr;
+    QScrollBar* hScrollBar_ = nullptr;
+    QScrollBar* vScrollBar_ = nullptr;
+    Rect2D lastScrollBounds_{};
+    float lastScrollScale_ = 10.0f;
+    Rect2D frozenScrollBounds_{};
+    float frozenScrollScale_ = 10.0f;
+    bool scrollDragFrozen_ = false;
+
+    QAction* actAddPageRight_ = nullptr;
+    QAction* actRemovePageRight_ = nullptr;
+    QAction* actAddPageBelow_ = nullptr;
+    QAction* actRemovePageBelow_ = nullptr;
+    QPushButton* btnAddPageRight_ = nullptr;
+    QPushButton* btnRemovePageRight_ = nullptr;
+    QPushButton* btnAddPageBelow_ = nullptr;
+    QPushButton* btnRemovePageBelow_ = nullptr;
+    UpdateChecker* updateChecker_ = nullptr;
+    uint64_t settingsUpdateReqId_ = 0;
 
     // Row 1 Top: Stroke, Start/End Arrowhead, Arrowhead Scale, Thickness, Ink Color & Fluorescent Marker
     QComboBox* startArrowCombo_ = nullptr;
@@ -174,6 +214,7 @@ private:
     ExpandableToolButton* btnRing_ = nullptr;
     ExpandableToolButton* btnRingFill_ = nullptr;
     ExpandableToolButton* btnArrow2e_ = nullptr;
+    std::function<void()> lastArrowPaletteAction_;
     ExpandableToolButton* btnShapesAndArcs_ = nullptr;
     ExpandableToolButton* btnBracket_ = nullptr;
     BracketStyle lastBracketStyle_ = BracketStyle::Square;
@@ -185,7 +226,7 @@ private:
     ActiveTool lastLabTool_ = ActiveTool::DrawTlcPlate;
 
     // Right Drawer Live HRMS & Elemental Analysis Card
-    QLabel* hrmsCardLabel_ = nullptr;
+    WrappingCardLabel* hrmsCardLabel_ = nullptr;
 
     // Bottom Status Bar
     QComboBox* zoomCombo_ = nullptr;

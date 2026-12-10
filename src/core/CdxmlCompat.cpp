@@ -9,6 +9,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStringList>
+#include <QXmlStreamReader>
 #include <QXmlStreamWriter>
 
 #include <algorithm>
@@ -264,7 +265,9 @@ void writeStyledTextElement(QXmlStreamWriter& xml,
 
 } // namespace
 
-std::string writeStrictCdxmlString(const ChemGraph& graph, const StyleSheet& style, const PageGrid& pages) {
+std::string writeStrictCdxmlString(const ChemGraph& graph, const StyleSheet& style, const PageGrid& pages,
+                                   bool omitImages, bool* outOk) {
+    if (outOk) *outOk = true;
     QByteArray buf;
     QXmlStreamWriter xml(&buf);
     xml.setAutoFormatting(true);
@@ -316,6 +319,12 @@ std::string writeStrictCdxmlString(const ChemGraph& graph, const StyleSheet& sty
     for (const auto& st : graph.stoichiometryTables()) {
         registerColor(st.borderColor);
         registerColor(st.textColor);
+    }
+    if (!omitImages) {
+        for (const auto& im : graph.images()) {
+            if (im.customColor) registerColor(*im.customColor);
+            if (im.customBgColor) registerColor(*im.customBgColor);
+        }
     }
     paletteFrozen = true;
 
@@ -549,7 +558,7 @@ std::string writeStrictCdxmlString(const ChemGraph& graph, const StyleSheet& sty
         .arg(docBounds.width(), 0, 'f', 2).arg(docBounds.height(), 0, 'f', 2));
 
     // Lossless extension JSON containers (keyed by XML ID, stored in ONE hidden persistent <objecttag> on <CDXML>)
-    QJsonObject extAtoms, extBonds, extArrows, extCurves, extBoxes, extBrackets, extCaptions, extTlcs, extRingFills;
+    QJsonObject extAtoms, extBonds, extArrows, extCurves, extBoxes, extBrackets, extCaptions, extTlcs, extRingFills, extImages;
     QJsonArray extSymbols, extOrbitals;
 
     // 6. Emit ONE <fragment> per chemical molecule (including attachment centers with host atoms!)
@@ -602,13 +611,21 @@ std::string writeStrictCdxmlString(const ChemGraph& graph, const StyleSheet& sty
                 }
             } else {
                 if (a.atomicNumber != 6) xml.writeAttribute("Element", QString::number(a.atomicNumber));
+                if (a.customLabel.empty() && a.explicitHydrogens.has_value()) {
+                    xml.writeAttribute("NumHydrogens", QString::number(std::clamp(int(*a.explicitHydrogens), 0, 8)));
+                }
                 if (!a.customLabel.empty()) {
                     const auto npIt = nicknamePlans.find(a.id);
                     const bool hasExpandedFrag = (npIt != nicknamePlans.end() && npIt->second.expanded);
-                    // Only emit NodeType="Nickname" when backed by an actual expanded fragment (or bonded nickname);
-                    // isolated non-expanded custom labels use standard Element + <t> so stripping metadata never destroys the node!
+                    // Detect explicit bare element label used to suppress auto-added hydrogens (e.g. "Br" on a dashed bond).
+                    const std::string plainLbl = stripChemMarkup(a.customLabel);
+                    const bool isBareSelfElement = (a.atomicNumber > 0 && plainLbl == elementInfo(a.atomicNumber).symbol);
+                    // Only emit NodeType="Nickname" when backed by an actual expanded fragment (or bonded non-element nickname);
+                    // explicit bare elements emit NumHydrogens="0" so external CDXML editors also suppress auto-H!
                     const bool hasNeighbors = !graph.neighborAtoms(a.id).empty();
-                    if (hasExpandedFrag || hasNeighbors) {
+                    if (isBareSelfElement && !hasExpandedFrag) {
+                        xml.writeAttribute("NumHydrogens", "0");
+                    } else if (hasExpandedFrag || hasNeighbors) {
                         xml.writeAttribute("NodeType", "Nickname");
                     }
                     if (hasExpandedFrag) {
@@ -671,6 +688,10 @@ std::string writeStrictCdxmlString(const ChemGraph& graph, const StyleSheet& sty
             if (a.italic) ao.insert("i", true);
             if (a.scriptMode != TextScriptMode::Normal) ao.insert("sc", int(a.scriptMode));
             if (a.autoSubscriptOverride.has_value()) ao.insert("as", *a.autoSubscriptOverride);
+            if (a.customLabel.empty() && a.explicitHydrogens.has_value()) {
+                ao.insert("eh", int(*a.explicitHydrogens));
+                ao.insert("ez", int(a.atomicNumber));
+            }
             if (!a.customLabel.empty()) {
                 ao.insert("lbl", QString::fromStdString(a.customLabel));
                 ao.insert("slbl", QString::fromStdString(stripChemMarkup(a.customLabel)));
@@ -929,7 +950,8 @@ std::string writeStrictCdxmlString(const ChemGraph& graph, const StyleSheet& sty
         aro.insert("et", int(ar.endTip));
         if (ar.arcAngleRad > 1e-4f) {
             aro.insert("ang", double(ar.arcAngleRad));
-            if (ar.arcFlip) aro.insert("fl", true);
+            aro.insert("fl", ar.arcFlip);
+            aro.insert("sang", double(ar.arcFlip ? -ar.arcAngleRad : ar.arcAngleRad));
         }
         if (ar.pusherDots > 0) aro.insert("pd", int(ar.pusherDots));
         if (std::abs(ar.headScale - 1.0f) > 1e-3f) aro.insert("hs", double(ar.headScale));
@@ -1309,6 +1331,194 @@ std::string writeStrictCdxmlString(const ChemGraph& graph, const StyleSheet& sty
         xml.writeEndElement(); // group
     }
 
+    // 12b. Standard CDXML 1.0 <embeddedobject> elements for raster images (hex-encoded PNG/JPEG + preserved alternate blobs)
+    auto bytesToUpperHex = [](const std::vector<uint8_t>& bytes) -> QString {
+        static constexpr char kHex[] = "0123456789ABCDEF";
+        QString out;
+        out.resize(qsizetype(bytes.size() * 2));
+        QChar* dst = out.data();
+        for (size_t i = 0; i < bytes.size(); ++i) {
+            const uint8_t b = bytes[i];
+            dst[i * 2]     = QChar::fromLatin1(kHex[(b >> 4) & 0x0Fu]);
+            dst[i * 2 + 1] = QChar::fromLatin1(kHex[b & 0x0Fu]);
+        }
+        return out;
+    };
+    auto replayPreservedObjectTagXml = [&](const std::string& rawXml) -> bool {
+        if (rawXml.empty()) return false;
+        const QByteArray bytes = QByteArray::fromStdString(rawXml);
+        // Pass 1: allocate fresh document-unique IDs for the root <objecttag> and every nested element ID.
+        std::unordered_map<std::string, std::string> idRemap;
+        {
+            QXmlStreamReader scan(bytes);
+            int depth = 0;
+            bool sawRoot = false;
+            while (!scan.atEnd()) {
+                scan.readNext();
+                if (scan.hasError()) return false;
+                if (scan.isStartElement()) {
+                    if (!sawRoot) {
+                        if (scan.name() != QLatin1String("objecttag")) return false;
+                        sawRoot = true;
+                    }
+                    for (const QXmlStreamAttribute& attr : scan.attributes()) {
+                        if (attr.namespaceUri().isEmpty() && attr.name() == QLatin1String("id")) {
+                            const std::string oldId = attr.value().toString().trimmed().toStdString();
+                            if (!oldId.empty() && idRemap.find(oldId) == idRemap.end()) {
+                                idRemap.emplace(oldId, std::to_string(allocId()));
+                            }
+                        }
+                    }
+                    ++depth;
+                } else if (scan.isEndElement() && depth > 0) {
+                    --depth;
+                }
+            }
+            if (scan.hasError() || !sawRoot || depth != 0) return false;
+        }
+
+        auto isSingleIdRefAttr = [](QStringView name) -> bool {
+            return name == u"B" || name == u"E" || name == u"SupersededBy" ||
+                   name == u"ObjectID" || name == u"BondID" || name == u"NodeID" ||
+                   name == u"GraphicID" || name == u"AtomID" || name == u"TextID" ||
+                   name == u"TargetID" || name == u"SourceID" || name == u"ParentID";
+        };
+        auto isIdListRefAttr = [](QStringView name) -> bool {
+            return name == u"BracketedObjectIDs" || name == u"ReferencedObjects" ||
+                   name == u"BondOrdering" || name == u"Attachments";
+        };
+
+        // Pass 2: replay qualified names, namespaces, remapped IDs/references, CDATA, and significant whitespace.
+        QXmlStreamReader xr(bytes);
+        int depth = 0;
+        bool sawRoot = false;
+        while (!xr.atEnd()) {
+            xr.readNext();
+            if (xr.hasError()) return false;
+            if (xr.isStartElement()) {
+                if (!sawRoot) {
+                    if (xr.name() != QLatin1String("objecttag")) return false;
+                    sawRoot = true;
+                }
+                xml.writeStartElement(xr.qualifiedName().toString());
+                for (const auto& ns : xr.namespaceDeclarations()) {
+                    if (ns.prefix().isEmpty()) {
+                        xml.writeDefaultNamespace(ns.namespaceUri().toString());
+                    } else {
+                        xml.writeNamespace(ns.namespaceUri().toString(), ns.prefix().toString());
+                    }
+                }
+                for (const QXmlStreamAttribute& attr : xr.attributes()) {
+                    const QString qAttrName = attr.qualifiedName().toString();
+                    const QString rawVal = attr.value().toString();
+                    const bool isUnprefixed = attr.namespaceUri().isEmpty();
+                    if (isUnprefixed && attr.name() == QLatin1String("id")) {
+                        const std::string oldId = rawVal.trimmed().toStdString();
+                        auto it = idRemap.find(oldId);
+                        xml.writeAttribute(qAttrName, it != idRemap.end()
+                            ? QString::fromStdString(it->second)
+                            : QString::number(allocId()));
+                    } else if (isUnprefixed && isSingleIdRefAttr(attr.name())) {
+                        auto it = idRemap.find(rawVal.trimmed().toStdString());
+                        xml.writeAttribute(qAttrName, it != idRemap.end()
+                            ? QString::fromStdString(it->second)
+                            : rawVal);
+                    } else if (isUnprefixed && isIdListRefAttr(attr.name())) {
+                        const QStringList toks = rawVal.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+                        QStringList remapped;
+                        remapped.reserve(toks.size());
+                        for (const QString& tok : toks) {
+                            auto it = idRemap.find(tok.toStdString());
+                            remapped.push_back(it != idRemap.end() ? QString::fromStdString(it->second) : tok);
+                        }
+                        xml.writeAttribute(qAttrName, remapped.join(QLatin1Char(' ')));
+                    } else {
+                        xml.writeAttribute(qAttrName, rawVal);
+                    }
+                }
+                ++depth;
+            } else if (xr.isCDATA() && depth > 0) {
+                xml.writeCDATA(xr.text().toString());
+            } else if (xr.isCharacters() && depth > 0) {
+                const QString txt = xr.text().toString();
+                if (!txt.isEmpty()) xml.writeCharacters(txt);
+            } else if (xr.isEndElement() && depth > 0) {
+                xml.writeEndElement();
+                --depth;
+            }
+        }
+        if (xr.hasError() || !sawRoot || depth != 0) return false;
+        return true;
+    };
+
+    if (!omitImages) {
+        for (const auto& im : graph.images()) {
+            if (!im.blob) continue;
+            const bool hasPrimary = !im.blob->encodedBytes.empty();
+            const bool hasPreserved = !im.blob->preservedCdxmlRawAttrs.empty();
+            const bool hasTags = !im.blob->preservedObjectTagsXml.empty();
+            if (!hasPrimary && !hasPreserved && !hasTags) continue;
+
+            const uint32_t imgXmlId = allocId();
+            xml.writeStartElement("embeddedobject");
+            for (const auto& [pref, uri] : im.blob->preservedCdxmlNamespaces) {
+                if (!pref.empty() && !uri.empty()) {
+                    xml.writeNamespace(QString::fromStdString(uri), QString::fromStdString(pref));
+                }
+            }
+            xml.writeAttribute("id", QString::number(imgXmlId));
+            xml.writeAttribute("BoundingBox", QString("%1 %2 %3 %4")
+                .arg(im.rect.minX, 0, 'f', 2).arg(im.rect.minY, 0, 'f', 2)
+                .arg(im.rect.maxX, 0, 'f', 2).arg(im.rect.maxY, 0, 'f', 2));
+            if (im.zOrder != 0) {
+                xml.writeAttribute("Z", QString::number(int(im.zOrder)));
+            }
+            if (std::abs(im.rotationDeg) >= 1e-3f) {
+                long rotFixed = std::lround(double(im.rotationDeg) * 65536.0);
+                xml.writeAttribute("RotationAngle", QString::number(rotFixed));
+            }
+            if (im.customColor) {
+                xml.writeAttribute("color", QString::number(registerColor(*im.customColor)));
+            }
+            if (im.customBgColor) {
+                xml.writeAttribute("bgcolor", QString::number(registerColor(*im.customBgColor)));
+            }
+
+            QString primaryAttr;
+            if (hasPrimary) {
+                primaryAttr = (im.blob->format == "JPEG") ? QStringLiteral("JPEG") : QStringLiteral("PNG");
+                xml.writeAttribute(primaryAttr, bytesToUpperHex(im.blob->encodedBytes));
+            }
+
+            std::unordered_set<std::string> emittedAttrKey = {
+                "id", "boundingbox", "z", "rotationangle", "color", "bgcolor"
+            };
+            if (!primaryAttr.isEmpty()) emittedAttrKey.insert(primaryAttr.toLower().toStdString());
+
+            for (const auto& [k, v] : im.blob->preservedCdxmlRawAttrs) {
+                QString qk = QString::fromStdString(k);
+                const std::string dedupKey = qk.contains(QLatin1Char(':'))
+                    ? qk.toStdString()
+                    : qk.toLower().toStdString();
+                if (dedupKey.empty() || !emittedAttrKey.insert(dedupKey).second) continue;
+                xml.writeAttribute(qk, QString::fromStdString(v));
+            }
+            for (const std::string& tagXml : im.blob->preservedObjectTagsXml) {
+                if (!replayPreservedObjectTagXml(tagXml)) {
+                    if (outOk) *outOk = false;
+                    return {};
+                }
+            }
+            xml.writeEndElement(); // embeddedobject
+
+            QJsonObject imo;
+            const float clampedOp = std::clamp(im.opacity, 0.0f, 1.0f);
+            if (clampedOp < 1.0f) imo.insert("op", double(clampedOp));
+            if (!im.lockAspectRatio) imo.insert("la", false);
+            if (!imo.isEmpty()) extImages.insert(QString::number(imgXmlId), imo);
+        }
+    }
+
     // 13. Symbols & Orbitals (persisted inside JChemDraftExtensionV1; also clean DTD compliance!)
     for (const auto& sym : graph.symbols()) {
         QJsonObject so;
@@ -1352,6 +1562,7 @@ std::string writeStrictCdxmlString(const ChemGraph& graph, const StyleSheet& sty
     if (!extCaptions.isEmpty()) extRoot.insert("captions", extCaptions);
     if (!extTlcs.isEmpty()) extRoot.insert("tlcs", extTlcs);
     if (!extRingFills.isEmpty()) extRoot.insert("ringFills", extRingFills);
+    if (!extImages.isEmpty()) extRoot.insert("images", extImages);
     if (!extSymbols.isEmpty()) extRoot.insert("symbols", extSymbols);
     if (!extOrbitals.isEmpty()) extRoot.insert("orbitals", extOrbitals);
 
@@ -1560,6 +1771,12 @@ bool applyCdxmlExtensionPayloadV1(const QString& jsonPayload,
         if (ao.contains("i")) a->italic = ao.value("i").toBool();
         if (ao.contains("sc")) a->scriptMode = static_cast<TextScriptMode>(ao.value("sc").toInt());
         if (ao.contains("as")) a->autoSubscriptOverride = ao.value("as").toBool();
+        if (ao.contains("eh") && a->customLabel.empty() && !a->explicitHydrogens.has_value()) {
+            const bool elemUnchanged = !ao.contains("ez") || (int(a->atomicNumber) == ao.value("ez").toInt(-1));
+            if (elemUnchanged) {
+                a->explicitHydrogens = static_cast<int8_t>(std::clamp(ao.value("eh").toInt(), 0, 8));
+            }
+        }
         if (ao.contains("lbl")) {
             std::string curPlain = stripChemMarkup(a->customLabel);
             std::string expPlain = ao.contains("slbl") ? ao.value("slbl").toString().toStdString()
@@ -1619,19 +1836,30 @@ bool applyCdxmlExtensionPayloadV1(const QString& jsonPayload,
         const bool patUnchanged  = !aro.contains("spat") || (int(ar->pattern) == aro.value("spat").toInt(-1));
         const bool startTipUnchanged = !aro.contains("sst") || (int(ar->startTip) == aro.value("sst").toInt(-1));
         const bool endTipUnchanged   = !aro.contains("set") || (int(ar->endTip) == aro.value("set").toInt(-1));
+        bool arcSweepUnchanged = true;
+        if (aro.contains("sang") || aro.contains("ang")) {
+            const float expSigned = aro.contains("sang")
+                ? float(aro.value("sang").toDouble())
+                : (aro.value("fl").toBool(false) ? -float(aro.value("ang").toDouble())
+                                                 : float(aro.value("ang").toDouble()));
+            const float curSigned = ar->arcFlip ? -ar->arcAngleRad : ar->arcAngleRad;
+            arcSweepUnchanged = (ar->kind == ArrowKind::CircularArc && std::abs(curSigned - expSigned) < 0.05f);
+        }
         if (endpointsUnchanged && kindUnchanged) {
-            QJsonArray bez = aro.value("bez").toArray();
-            if (bez.size() >= 8) {
-                ar->p0 = {float(bez[0].toDouble()), float(bez[1].toDouble())};
-                ar->p1 = {float(bez[2].toDouble()), float(bez[3].toDouble())};
-                ar->p2 = {float(bez[4].toDouble()), float(bez[5].toDouble())};
-                ar->p3 = {float(bez[6].toDouble()), float(bez[7].toDouble())};
+            if (arcSweepUnchanged) {
+                QJsonArray bez = aro.value("bez").toArray();
+                if (bez.size() >= 8) {
+                    ar->p0 = {float(bez[0].toDouble()), float(bez[1].toDouble())};
+                    ar->p1 = {float(bez[2].toDouble()), float(bez[3].toDouble())};
+                    ar->p2 = {float(bez[4].toDouble()), float(bez[5].toDouble())};
+                    ar->p3 = {float(bez[6].toDouble()), float(bez[7].toDouble())};
+                }
+                if (aro.contains("k")) ar->kind = static_cast<ArrowKind>(aro.value("k").toInt());
+                if (aro.contains("ang")) ar->arcAngleRad = float(aro.value("ang").toDouble());
+                if (aro.contains("fl")) ar->arcFlip = aro.value("fl").toBool();
             }
-            if (aro.contains("k")) ar->kind = static_cast<ArrowKind>(aro.value("k").toInt());
             if (startTipUnchanged && aro.contains("st")) ar->startTip = static_cast<ArrowTipStyle>(aro.value("st").toInt());
             if (endTipUnchanged && aro.contains("et")) ar->endTip = static_cast<ArrowTipStyle>(aro.value("et").toInt());
-            if (aro.contains("ang")) ar->arcAngleRad = float(aro.value("ang").toDouble());
-            if (aro.contains("fl")) ar->arcFlip = aro.value("fl").toBool();
         }
         if (patUnchanged && aro.contains("pat")) {
             ar->pattern = static_cast<StrokePattern>(aro.value("pat").toInt());
@@ -1986,6 +2214,19 @@ bool applyCdxmlExtensionPayloadV1(const QString& jsonPayload,
         jsonToRgba(oo.value("neg"), ob.negColor);
         jsonToRgba(oo.value("out"), ob.outlineColor);
         graph.addOrbital(ob);
+    }
+
+    // 11. Embedded Raster Images (opacity & aspect-ratio lock)
+    QJsonObject imgsObj = root.value("images").toObject();
+    for (auto it = imgsObj.begin(); it != imgsObj.end(); ++it) {
+        uint32_t xid = it.key().toUInt();
+        auto mit = maps.imageToImage.find(xid);
+        if (mit == maps.imageToImage.end()) continue;
+        CanvasImageAnnotation* im = graph.findImageMutable(mit->second);
+        if (!im || !it.value().isObject()) continue;
+        QJsonObject imo = it.value().toObject();
+        if (imo.contains("op")) im->opacity = std::clamp(float(imo.value("op").toDouble(1.0)), 0.0f, 1.0f);
+        if (imo.contains("la")) im->lockAspectRatio = imo.value("la").toBool(true);
     }
 
     return true;

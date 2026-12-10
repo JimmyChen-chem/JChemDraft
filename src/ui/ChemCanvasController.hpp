@@ -14,13 +14,16 @@
 #include "../gpu/SceneBatchBuilder.hpp"
 #include "../gpu/SdfGlyphAtlas.hpp"
 
+#include <QByteArray>
 #include <QCursor>
+#include <QImage>
 #include <QObject>
 #include <QPoint>
 #include <QPointF>
 #include <QSize>
 #include <QString>
 #include <Qt>
+#include <optional>
 #include <vector>
 
 namespace xdc {
@@ -74,8 +77,8 @@ enum class RingTemplateKind : uint8_t {
 
 enum class ClipboardCopyFormat : uint8_t {
     SmartTransparentHdAndVector = 0, // Default Ctrl+C: 1200 DPI Transparent PNG + Vector SVG + CDXML
-    SvgVectorOnly = 1,               // Pure image/svg+xml (forces PPT/Impress/Illustrator native vector paste!)
-    PngTransparent1200Dpi = 2,       // Ultra-HD 1200 DPI transparent-background PNG for dark/colored PPT slides
+    SvgVectorOnly = 1,               // Pure image/svg+xml for native vector paste in slide and vector editors
+    PngTransparent1200Dpi = 2,       // Ultra-HD 1200 DPI transparent-background PNG for dark/colored slides
     PngWhite600Dpi = 3,              // Opaque white-background 600 DPI PNG
     JpgWhite600Dpi = 4,              // Opaque white-background 600 DPI JPEG
     SvgSourceText = 5,               // Raw <svg>...</svg> XML text
@@ -102,7 +105,14 @@ public:
     const PageGrid& pages() const { return pages_; }
     UndoStack& undoStack() { return undo_; }
     const CanvasOverlayState& overlay() const { return overlay_; }
-    bool hasUncommittedDrawing() const { return buildingMultiNodeSpline_ || dragAction_ != DragAction::None; }
+    bool hasUncommittedDrawing() const {
+        return buildingMultiNodeSpline_ || overlay_.imageCropActive || dragAction_ != DragAction::None;
+    }
+    bool hasSaveablePendingSpline() const {
+        // Pending spline always keeps one trailing live hover anchor after the clicked points.
+        return buildingMultiNodeSpline_ && overlay_.hasPreviewCurve && overlay_.previewCurve.anchors.size() >= 3;
+    }
+    void commitPendingSplineCurve();
 
     ActiveTool activeTool() const { return tool_; }
     void setActiveTool(ActiveTool t);
@@ -164,11 +174,16 @@ public:
     RingTemplateKind ringTemplateKind() const { return ringTplKind_; }
 
     void setArrowSubKind(ArrowKind k);
-    void setArrowArcSubMode(float sweepRad, bool withArrowHead = true, StrokePattern linePat = StrokePattern::Solid);
-    void setArrowPusherSubMode(ArrowKind k, uint8_t pusherDots);
+    void setArrowArcSubMode(float sweepRad,
+                            bool withArrowHead = true,
+                            StrokePattern linePat = StrokePattern::Solid,
+                            bool defaultFlip = false);
+    void setArrowPusherSubMode(ArrowKind k, uint8_t pusherDots, bool counterClockwise = false);
     ArrowKind arrowSubKind() const { return arrowSubKind_; }
     float arrowArcSweepRad() const { return arrowArcSweepRad_; }
     bool arrowArcHasHead() const { return arrowArcHasHead_; }
+    bool arrowArcFlipDefault() const { return arrowArcFlipDefault_; }
+    bool arrowCurveCounterClockwise() const { return arrowCurveCounterClockwise_; }
 
     void setSelectionOrGlobalArrowHeadScale(float scale);
     float activeOrSelectedArrowHeadScale() const;
@@ -239,13 +254,38 @@ public:
 
     bool performUndo();
     bool performRedo();
+    void pushPageGridUndoState();
+    bool addPageColumnRight();
+    bool removePageColumnRight();
+    bool addPageRowBottom();
+    bool removePageRowBottom();
+    uint32_t insertImageFromBytes(const QByteArray& rawBytes,
+                                  std::optional<Vec2> docCenterPt = std::nullopt,
+                                  QString* outError = nullptr);
+    uint32_t insertImageFromQImage(const QImage& image,
+                                   std::optional<Vec2> docCenterPt = std::nullopt,
+                                   QString* outError = nullptr);
+    uint32_t insertImageFromBlob(std::shared_ptr<const CanvasImageBlob> blob,
+                                 std::optional<Vec2> docCenterPt = std::nullopt);
+    bool unpackEmbeddedCdxmlFromImage(uint32_t imageId);
+    bool beginImageCrop(uint32_t imageId);
+    bool commitImageCrop();
+    void cancelImageCrop();
+    bool isImageCropActive() const { return overlay_.imageCropActive; }
+    bool cropImageNormalized(uint32_t imageId, Rect2D uvRect);
+    bool rotateImageByDeg(uint32_t imageId, float deltaDeg);
+    bool setImageRotationDeg(uint32_t imageId, float deg);
+    bool resetImageAspectRatio(uint32_t imageId);
+    bool setImageLockAspectRatio(uint32_t imageId, bool locked);
+    bool setImageZOrder(uint32_t imageId, int16_t zOrder);
     void selectAll();
     void clearSelection();
+    void selectSingleImage(uint32_t imageId);
     void selectStoichiometryTable(uint32_t tableId);
     void deleteSelectionOrHovered();
-    void cutSelectionToClipboard();
-    void copySelectionToClipboard();
-    void copySelectionAs(ClipboardCopyFormat fmt);
+    bool cutSelectionToClipboard();
+    bool copySelectionToClipboard();
+    bool copySelectionAs(ClipboardCopyFormat fmt);
     std::vector<uint32_t> generateIupacCaptionsBelowSelection(std::string* outPlainSummary = nullptr,
                                                               bool allowFallbackAllMolecules = false);
     bool pasteFromClipboard();
@@ -253,6 +293,8 @@ public:
     float zoom() const { return zoom_; }
     float pixelsPerPt() const { return 1.65f * zoom_; }
     Vec2 camTopLeftPt() const { return camTopLeftPt_; }
+    void setCameraTopLeftPt(Vec2 topLeftPt);
+    Rect2D scrollableBoundsPt() const;
     Vec2 screenToDocPt(QPointF localPx) const;
     QPointF docToScreenPx(Vec2 docPt) const;
     void setZoom(float z, QPointF anchorPx = QPointF(400, 300));
@@ -282,6 +324,9 @@ public:
                        const SdfGlyphAtlas& atlas,
                        CameraUBO& outUbo,
                        std::vector<SdfInstance>& outInstances,
+                       size_t& outBgCount,
+                       size_t& outOverlayStart,
+                       std::vector<GpuImageDrawItem>& outImages,
                        uint32_t& outCulledCount,
                        uint32_t& outCpuThreads);
 
@@ -297,6 +342,7 @@ public slots:
 signals:
     void sceneChanged();
     void viewTransformChanged();
+    void pageGridChanged();
     void toolStateChanged();
     void strokeStateChanged();
     void selectionTypographyChanged();
@@ -347,6 +393,11 @@ private:
         DrawAtomMapDrag,
         DrawBondFormingPusher,
         ResizeBoxCorner,
+        ResizeImageCorner,
+        StretchImageEdge,
+        RotateImage,
+        CropImageHandle,
+        MoveImageCropRect,
         SproutOrDrawBond,
         CreateArrow,
         CreateFrameBox,
@@ -362,7 +413,15 @@ private:
     bool isSelectionTool() const {
         return tool_ == ActiveTool::SelectLasso || tool_ == ActiveTool::SelectMarquee;
     }
-    void commitPendingSplineCurve();
+    struct ClipboardFallbackPayloads {
+        std::vector<QByteArray> mdlctPayloads;
+        std::vector<QByteArray> molPayloads;
+        QString plainText;
+        bool hasPlainText = false;
+        std::vector<QByteArray> rawImages;
+        QImage qtImage;
+    };
+    bool pasteFromFallbackPayloads(const ClipboardFallbackPayloads& fb, Vec2 pasteCenterPt);
     void updateHoverState(Vec2 docPt);
     void recomputeSelectionFrame(bool preserveCustomPivot = false);
     void sproutReactionInDirection(Vec2 dirUnit);
@@ -400,6 +459,8 @@ private:
     ArrowKind arrowSubKind_ = ArrowKind::BezierFull;
     float arrowArcSweepRad_ = 0.0f;
     bool arrowArcHasHead_ = true;
+    bool arrowArcFlipDefault_ = false;
+    bool arrowCurveCounterClockwise_ = false;
     uint8_t arrowPusherDots_ = 0;
     float activeArrowHeadScale_ = 1.0f;
     bool boxSubDashed_ = true;
@@ -441,6 +502,10 @@ private:
     uint32_t dragSourceAtomId_ = 0;
     uint32_t dragTargetId_ = 0;
     int dragSubIndex_ = -1;
+    Rect2D dragImageOrigRect_{};
+    float dragImageOrigRotDeg_ = 0.0f;
+    float dragImageStartAngleRad_ = 0.0f;
+    Rect2D dragCropOrigUv_{0.0f, 0.0f, 1.0f, 1.0f};
     Vec2 dragBarbBaseV0_{};
     Vec2 dragBarbTipPt_{};
     Vec2 dragBarbClickOffset_{};
@@ -469,7 +534,11 @@ private:
     Vec2 prevClickDocPt_{};
     bool hadSelectionOnPress_ = false;
     bool suppressUntilMouseRelease_ = false; // Guarantees touchpad/mouse double-click selection NEVER vanishes on release!
+    bool cropExitedOnCurrentPress_ = false;  // Consumes a rapid double-click that began by dismissing crop mode!
     uint64_t docGeneration_ = 1;
+    mutable uint64_t cachedBoundsRev_ = ~uint64_t(0);
+    mutable bool cachedHasContentBounds_ = false;
+    mutable Rect2D cachedContentBounds_{};
 };
 
 } // namespace xdc

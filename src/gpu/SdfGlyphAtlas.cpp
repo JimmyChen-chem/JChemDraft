@@ -288,6 +288,17 @@ bool SdfGlyphAtlas::consumeDirtyRowSpan(int& outMinY, int& outHeight) const {
     return true;
 }
 
+void SdfGlyphAtlas::markDirtyRowSpan(int minY, int rowHeight) const {
+    if (rowHeight <= 0) return;
+    std::unique_lock<std::shared_mutex> lock(mutex_);
+    const int y0 = std::clamp(minY, 0, kAtlasHeight);
+    const int y1 = std::clamp(minY + rowHeight, y0, kAtlasHeight);
+    if (y1 <= y0) return;
+    dirtyMinY_ = std::min(dirtyMinY_, y0);
+    dirtyMaxY_ = std::max(dirtyMaxY_, y1);
+    gpuUploadNeeded_.store(true, std::memory_order_release);
+}
+
 void SdfGlyphAtlas::build(const std::string& defaultFontFamily) {
     std::unique_lock<std::shared_mutex> lock(mutex_);
     if (!pixels16_.empty() && defaultFontFamily_ == defaultFontFamily) return;

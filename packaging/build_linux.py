@@ -12,11 +12,13 @@ Bundles Qt 6, OpenBabel, ICU, OpenSSL and libstdc++; relies on the system for gl
 drivers, X11/Wayland, fontconfig/freetype and GTK (these must match the user's desktop).
 """
 import glob
+import io
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 PROJECT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 BUILD = os.path.join(PROJECT, "build-linux-x86_64")
@@ -36,8 +38,14 @@ QT_PLUGINS = {
     "platformthemes": ["libqxdgdesktopportal.so", "libqgtk3.so"],
     "platforminputcontexts": ["libcomposeplatforminputcontextplugin.so", "libibusplatforminputcontextplugin.so",
                               "libfcitx5platforminputcontextplugin.so"],
-    "imageformats": ["libqsvg.so", "libqjpeg.so", "libqico.so", "libqgif.so"],
+    "imageformats": ["libqsvg.so", "libqjpeg.so", "libqico.so", "libqgif.so", "libqwebp.so", "libqtiff.so"],
     "iconengines": ["libqsvgicon.so"],
+}
+
+REQUIRED_QT_PLUGINS = {
+    "platforms": {"libqxcb.so", "libqoffscreen.so"},
+    "imageformats": {"libqsvg.so", "libqjpeg.so", "libqico.so", "libqgif.so"},
+    "iconengines": {"libqsvgicon.so"},
 }
 
 ESSENTIAL_OB = [
@@ -64,7 +72,7 @@ SYSTEM_LIB_PATTERNS = [
     r"libasound.*", r"libpulse.*", r"libffi.*", r"libmount.*", r"libblkid.*", r"libuuid.*",
     r"libselinux.*", r"libpcre2-8.*", r"libcap.*", r"libgcrypt.*", r"libgpg-error.*", r"liblzma.*",
     r"libibus-1.*", r"libFcitx5.*", r"libdecor.*", r"libcloudproviders.*", r"libtinysparql.*",
-    r"libsqlite3.*", r"libjpeg.*", r"libtiff.*", r"libwebp.*", r"libsharpyuv.*", r"libjbig.*",
+    r"libsqlite3.*", r"libjbig.*",
     r"libLerc.*", r"libdeflate.*", r"libz\.so.*",
     r"libglycin.*", r"libjson-glib.*", r"libseccomp.*", r"librsvg.*", r"libxml2\.so\.2.*",
 ]
@@ -142,11 +150,14 @@ def stage(version):
     for sub, names in QT_PLUGINS.items():
         d = os.path.join(APPDIR, "plugins", sub)
         os.makedirs(d, exist_ok=True)
+        req_set = REQUIRED_QT_PLUGINS.get(sub, set())
         for n in names:
             src = os.path.join(QT_PLUGIN_DIR, sub, n)
             if os.path.isfile(src):
                 shutil.copy2(src, d)
                 roots.append(os.path.join(d, n))
+            elif n in req_set:
+                sys.exit(f"Required Qt plugin missing: {src}")
 
     bundled, queue = {}, list(roots)
     while queue:
@@ -238,6 +249,43 @@ def stage(version):
     os.chmod(path, 0o755)
 
     print(f"Staged {APPDIR}: {len(bundled)} bundled libraries, requires glibc >= {glibc}")
+    verify_staged_codecs(exe)
+
+
+def verify_staged_codecs(exe):
+    """Verify the staged binary decodes JPEG/GIF and writes PNG using ONLY staged Qt plugins."""
+    from PIL import Image
+    with tempfile.TemporaryDirectory(prefix="jcd_stage_codec_") as td:
+        env = dict(os.environ, QT_QPA_PLATFORM="offscreen",
+                   QT_PLUGIN_PATH=os.path.join(APPDIR, "plugins"),
+                   JCHEMDRAFT_DISABLE_UPDATE_CHECK="1")
+        for fmt, attr, color, label in [
+            ("JPEG", "JPEG", (220, 40, 40), "JPEG"),
+            ("GIF", "GIF", (30, 180, 50), "GIF"),
+        ]:
+            buf = io.BytesIO()
+            Image.new("RGB", (16, 16), color).save(buf, format=fmt)
+            img_hex = buf.getvalue().hex().upper()
+            cdxml_path = os.path.join(td, f"codec_check_{label.lower()}.cdxml")
+            out_png = os.path.join(td, f"codec_out_{label.lower()}.png")
+            with open(cdxml_path, "w", encoding="utf-8") as f:
+                f.write(
+                    '<?xml version="1.0" encoding="UTF-8"?>\n'
+                    '<CDXML CreationProgram="JChemDraft" BoundingBox="0 0 200 200">'
+                    '<page id="1" BoundingBox="0 0 200 200">'
+                    f'<embeddedobject id="2" BoundingBox="20 20 120 120" {attr}="{img_hex}"/>'
+                    '</page></CDXML>\n'
+                )
+            run([exe, cdxml_path, "--export", out_png], env=env)
+            if not os.path.isfile(out_png):
+                sys.exit(f"Staged codec smoke check failed ({label}): output PNG not created")
+            im = Image.open(out_png).convert("RGB")
+            px = im.getpixel((im.width // 2, im.height // 2))
+            if fmt == "JPEG" and not (px[0] > 160 and px[1] < 100 and px[2] < 100):
+                sys.exit(f"Staged JPEG decode verification failed: center pixel was {px}, expected red")
+            if fmt == "GIF" and not (px[1] > 130 and px[0] < 90 and px[2] < 100):
+                sys.exit(f"Staged GIF decode verification failed: center pixel was {px}, expected green")
+    print("Staged codec check OK: bundled JPEG/GIF/PNG plugins decoded & rendered cleanly")
 
 
 def make_tarball(version):

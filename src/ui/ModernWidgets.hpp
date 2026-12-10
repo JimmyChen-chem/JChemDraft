@@ -9,6 +9,10 @@
 #include <QColor>
 #include <QColorDialog>
 #include <QDoubleSpinBox>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
+#include <QFileInfo>
 #include <QFrame>
 #include <QGridLayout>
 #include <QGuiApplication>
@@ -16,11 +20,13 @@
 #include <QHelpEvent>
 #include <QHideEvent>
 #include <QIcon>
+#include <QImage>
 #include <QLabel>
 #include <QInputMethod>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QMetaObject>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -37,6 +43,7 @@
 #include <QTextFragment>
 #include <QToolButton>
 #include <QToolTip>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QWidget>
 #include <algorithm>
@@ -170,15 +177,117 @@ protected:
     }
 };
 
+// Keep rich HTML analysis cards wrapped inside fixed-width sidebars without inflating layout width
+// or letting vertical layout compression clip wrapped lines.
+class WrappingCardLabel : public QLabel {
+public:
+    explicit WrappingCardLabel(const QString& text, QWidget* parent = nullptr) : QLabel(text, parent) {
+        setWordWrap(true);
+        QSizePolicy sp(QSizePolicy::Ignored, QSizePolicy::Minimum);
+        sp.setHeightForWidth(true);
+        setSizePolicy(sp);
+    }
+    QSize minimumSizeHint() const override {
+        const int baseH = QLabel::minimumSizeHint().height();
+        const int w = width();
+        if (w > 20) {
+            const int hfw = heightForWidth(w);
+            if (hfw > 0) return {0, std::max(baseH, hfw)};
+        }
+        return {0, baseH};
+    }
+    QSize sizeHint() const override {
+        const int w = width();
+        if (w > 20) {
+            const int hfw = heightForWidth(w);
+            if (hfw > 0) return {w, hfw};
+        }
+        return {0, QLabel::sizeHint().height()};
+    }
+protected:
+    void resizeEvent(QResizeEvent* event) override {
+        QLabel::resizeEvent(event);
+        if (event && event->oldSize().width() != event->size().width()) {
+            updateGeometry();
+        }
+    }
+};
+
+// Inserts zero-width break opportunities between complete element/count tokens (e.g., C3578 / H4418 / Br27)
+// so long multi-molecule formulas wrap cleanly at element boundaries in narrow sidebars without altering clipboard data.
+inline QString formatWrappableFormulaHtml(const std::string& hillFormula) {
+    QString out;
+    const QString src = QString::fromStdString(hillFormula);
+    out.reserve(src.size() * 2);
+    for (int i = 0; i < src.size(); ++i) {
+        const QChar ch = src[i];
+        if (i > 0 && ch.isUpper()) {
+            out.append(QChar(0x200B));
+        }
+        if (ch == QLatin1Char('&')) out.append(QStringLiteral("&amp;"));
+        else if (ch == QLatin1Char('<')) out.append(QStringLiteral("&lt;"));
+        else if (ch == QLatin1Char('>')) out.append(QStringLiteral("&gt;"));
+        else if (ch == QLatin1Char('"')) out.append(QStringLiteral("&quot;"));
+        else out.append(ch);
+    }
+    return out;
+}
+
+// Fixed-width vertical palette container whose inner content widget is strictly clamped to viewport width,
+// preventing wide rich labels or native button size hints from clipping against the right edge.
+class FixedWidthScrollArea : public QScrollArea {
+public:
+    explicit FixedWidthScrollArea(int fixedW, QWidget* parent = nullptr) : QScrollArea(parent) {
+        setFrameShape(QFrame::NoFrame);
+        setFixedWidth(fixedW);
+        setWidgetResizable(true);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setStyleSheet("QScrollArea { background: white; } QScrollBar:vertical { width: 5px; }");
+        viewport()->installEventFilter(this);
+    }
+
+    void setConstrainedWidget(QWidget* contents) {
+        if (contents) {
+            contents->setMinimumWidth(0);
+        }
+        setWidget(contents);
+        clampContentWidth();
+    }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (watched == viewport() &&
+            (event->type() == QEvent::Resize || event->type() == QEvent::Show || event->type() == QEvent::LayoutRequest)) {
+            clampContentWidth();
+        }
+        return QScrollArea::eventFilter(watched, event);
+    }
+
+    void resizeEvent(QResizeEvent* event) override {
+        QScrollArea::resizeEvent(event);
+        clampContentWidth();
+    }
+
+private:
+    void clampContentWidth() {
+        QWidget* w = widget();
+        if (!w || !viewport()) return;
+        const int vw = std::max(0, viewport()->width());
+        if (vw > 0 && vw != lastClampedWidth_) {
+            lastClampedWidth_ = vw;
+            w->setMinimumWidth(0);
+            w->setMaximumWidth(vw);
+            w->updateGeometry();
+        }
+    }
+
+    int lastClampedWidth_ = -1;
+};
+
 // Keep every tool reachable when a short window cannot show an entire palette.
 inline QScrollArea* scrollablePalette(QWidget* contents, int width) {
-    auto* scroll = new QScrollArea;
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setFixedWidth(width);
-    scroll->setWidgetResizable(true);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scroll->setStyleSheet("QScrollArea { background: white; } QScrollBar:vertical { width: 5px; }");
-    scroll->setWidget(contents);
+    auto* scroll = new FixedWidthScrollArea(width);
+    scroll->setConstrainedWidget(contents);
     return scroll;
 }
 
@@ -1143,9 +1252,10 @@ public:
         return QIcon(pm);
     }
 
-    // Palette 4 (Image 4): 12 Arrow / Pusher / Atom-Mapping Icons (`2x6` Grid)
-    // variant: 0=AtomMap, 1=Arc270, 2=Arc180, 3=Arc120, 4=Arc90, 5=Straight,
-    //          6=Retrosyn, 7=HollowBlock, 8=Equilibrium, 9=Pusher1e, 10=Pusher2e, 11=BondFormingPusher
+    // Palette 4: 18 Arrow / Pusher / Atom-Mapping Icons (`3x6` Grid)
+    // variant: 0=AtomMap, 1=Arc270CCW, 2=Arc180CCW, 3=Arc120CCW, 4=Arc90CCW, 5=Straight,
+    //          6=Retrosyn, 7=HollowBlock, 8=Equilibrium, 9=Pusher1eCW, 10=Pusher2eCW, 11=BondFormingPusher,
+    //          12=Arc270CW, 13=Arc180CW, 14=Arc120CW, 15=Arc90CW, 16=Pusher1eCCW, 17=Pusher2eCCW
     static QIcon makeArrowPaletteIcon(int variant, QColor accent = QColor(0x11, 0x18, 0x27)) {
         QPixmap pm(56, 56);
         pm.setDevicePixelRatio(2.0);
@@ -1189,13 +1299,19 @@ public:
             p.setPen(QPen(accent, 1.6));
             p.drawLine(QPointF(4.0, 19.5), QPointF(21.0, 19.5));
             drawArrowHeadAt(QPointF(24.0, 19.5), QPointF(1.0, 0.0));
-        } else if (variant >= 1 && variant <= 4) {
+        } else if ((variant >= 1 && variant <= 4) || (variant >= 12 && variant <= 15)) {
+            const bool isCw = (variant >= 12);
+            const int idx = isCw ? (variant - 12) : (variant - 1);
             const float sweeps[4] = {1.5f * kPi, kPi, (2.0f * kPi) / 3.0f, 0.5f * kPi};
-            Vec2 a = (variant == 1) ? Vec2{6.8f, 14.8f}
-                   : ((variant == 2) ? Vec2{6.8f, 17.6f} : Vec2{6.2f, 20.5f});
-            Vec2 b = (variant == 1) ? Vec2{14.2f, 6.8f}
-                   : ((variant == 2) ? Vec2{19.6f, 7.8f} : Vec2{21.2f, 8.2f});
-            CircularArcGeom cg = computeChordCircularArc(a, b, sweeps[variant - 1], /*flipSide=*/true);
+            Vec2 a = (idx == 0) ? Vec2{6.8f, 14.8f}
+                   : ((idx == 1) ? Vec2{6.8f, 17.6f} : Vec2{6.2f, 20.5f});
+            Vec2 b = (idx == 0) ? Vec2{14.2f, 6.8f}
+                   : ((idx == 1) ? Vec2{19.6f, 7.8f} : Vec2{21.2f, 8.2f});
+            if (isCw) {
+                a.x = 28.0f - a.x;
+                b.x = 28.0f - b.x;
+            }
+            CircularArcGeom cg = computeChordCircularArc(a, b, sweeps[idx], /*flipSide=*/!isCw);
             if (cg.valid) {
                 // Place arrowhead neck (`4.3 px` behind tip `b`) directly on the circle so shaft meets V-notch with 0 kink!
                 float neckArcRad = std::min(std::abs(cg.signedSweepRad) * 0.42f, 4.3f / std::max(3.0f, cg.radius));
@@ -1234,22 +1350,25 @@ public:
             p.drawLine(QPointF(23.2, 11.6), QPointF(18.2, 8.4));
             p.drawLine(QPointF(4.8, 16.4), QPointF(24.0, 16.4));
             p.drawLine(QPointF(4.8, 16.4), QPointF(9.8, 19.6));
-        } else if (variant == 9 || variant == 10) {
+        } else if (variant == 9 || variant == 10 || variant == 16 || variant == 17) {
+            const bool isCcw = (variant == 16 || variant == 17);
+            const bool isSingleE = (variant == 9 || variant == 16);
+            auto mx = [&](double x) { return isCcw ? (28.0 - x) : x; };
             QPainterPath path;
-            path.moveTo(6.5, 19.5);
-            path.cubicTo(7.5, 4.5, 19.5, 4.5, 21.5, 18.5);
+            path.moveTo(mx(6.5), 19.5);
+            path.cubicTo(mx(7.5), 4.5, mx(19.5), 4.5, mx(21.5), 18.5);
             p.drawPath(path);
             p.setPen(Qt::NoPen);
             p.setBrush(accent);
-            if (variant == 9) {
+            if (isSingleE) {
                 QPolygonF barb;
-                barb << QPointF(21.8, 20.8) << QPointF(24.8, 14.5) << QPointF(20.8, 16.5);
+                barb << QPointF(mx(21.8), 20.8) << QPointF(mx(24.8), 14.5) << QPointF(mx(20.8), 16.5);
                 p.drawPolygon(barb);
-                p.drawEllipse(QPointF(6.5, 23.0), 1.4, 1.4);
+                p.drawEllipse(QPointF(mx(6.5), 23.0), 1.4, 1.4);
             } else {
-                drawArrowHeadAt(QPointF(22.0, 20.8), QPointF(0.22, 0.97));
-                p.drawEllipse(QPointF(4.8, 23.0), 1.35, 1.35);
-                p.drawEllipse(QPointF(8.4, 23.0), 1.35, 1.35);
+                drawArrowHeadAt(QPointF(mx(22.0), 20.8), QPointF(isCcw ? -0.22 : 0.22, 0.97));
+                p.drawEllipse(QPointF(mx(4.8), 23.0), 1.35, 1.35);
+                p.drawEllipse(QPointF(mx(8.4), 23.0), 1.35, 1.35);
             }
         } else if (variant == 11) {
             QPainterPath pL, pR;
@@ -1703,11 +1822,22 @@ struct InlineRichEditResult {
 class CanvasEditBackdropWidget : public QWidget {
 public:
     using ScenePaintFn = std::function<void(QPainter&, const VectorSceneSkipFilter&)>;
+    using UrlsDropFn = std::function<void(const QList<QUrl>&, QPointF)>;
+    using ImageDropFn = std::function<void(const QByteArray&, const QImage&, QPointF)>;
 
-    explicit CanvasEditBackdropWidget(ScenePaintFn paintFn, std::function<void(QPointF)> onOutsideClick, QWidget* parent = nullptr)
-        : QWidget(parent), paintFn_(std::move(paintFn)), onOutsideClick_(std::move(onOutsideClick)) {
+    explicit CanvasEditBackdropWidget(ScenePaintFn paintFn,
+                                      std::function<void(QPointF)> onOutsideClick,
+                                      QWidget* parent = nullptr,
+                                      UrlsDropFn onUrlsDrop = {},
+                                      ImageDropFn onImageDrop = {})
+        : QWidget(parent),
+          paintFn_(std::move(paintFn)),
+          onOutsideClick_(std::move(onOutsideClick)),
+          onUrlsDrop_(std::move(onUrlsDrop)),
+          onImageDrop_(std::move(onImageDrop)) {
         setAttribute(Qt::WA_OpaquePaintEvent, true);
         setFocusPolicy(Qt::NoFocus);
+        setAcceptDrops(true);
     }
 
     void setSkipFilter(const VectorSceneSkipFilter& f) {
@@ -1732,9 +1862,88 @@ protected:
         QWidget::mousePressEvent(ev);
     }
 
+    void dragEnterEvent(QDragEnterEvent* ev) override {
+        if (acceptsDropMime(ev->mimeData())) {
+            ev->setDropAction(Qt::CopyAction);
+            ev->accept();
+            return;
+        }
+        ev->ignore();
+    }
+
+    void dragMoveEvent(QDragMoveEvent* ev) override {
+        if (acceptsDropMime(ev->mimeData())) {
+            ev->setDropAction(Qt::CopyAction);
+            ev->accept();
+            return;
+        }
+        ev->ignore();
+    }
+
+    void dropEvent(QDropEvent* ev) override {
+        const QMimeData* md = ev->mimeData();
+        if (!acceptsDropMime(md)) { ev->ignore(); return; }
+        const QPointF posPx = ev->position();
+        if (md->hasUrls() && onUrlsDrop_) {
+            QList<QUrl> locals;
+            for (const QUrl& u : md->urls()) {
+                if (u.isLocalFile()) locals.push_back(u);
+            }
+            if (!locals.isEmpty()) {
+                ev->setDropAction(Qt::CopyAction);
+                ev->accept();
+                onUrlsDrop_(locals, posPx);
+                return;
+            }
+        }
+        if (onImageDrop_) {
+            QByteArray raw;
+            for (const char* m : {"image/png", "image/jpeg", "image/webp", "image/bmp", "image/gif"}) {
+                if (md->hasFormat(QLatin1String(m))) {
+                    raw = md->data(QLatin1String(m));
+                    if (!raw.isEmpty()) break;
+                }
+            }
+            QImage img;
+            if (raw.isEmpty() && md->hasImage()) img = qvariant_cast<QImage>(md->imageData());
+            if (!raw.isEmpty() || !img.isNull()) {
+                ev->setDropAction(Qt::CopyAction);
+                ev->accept();
+                onImageDrop_(raw, img, posPx);
+                return;
+            }
+        }
+        ev->ignore();
+    }
+
 private:
+    static bool acceptsDropMime(const QMimeData* md) {
+        if (!md) return false;
+        if (md->hasImage() ||
+            md->hasFormat(QStringLiteral("image/png")) || md->hasFormat(QStringLiteral("image/jpeg")) ||
+            md->hasFormat(QStringLiteral("image/webp")) || md->hasFormat(QStringLiteral("image/bmp")) ||
+            md->hasFormat(QStringLiteral("image/gif"))) {
+            return true;
+        }
+        if (md->hasUrls()) {
+            for (const QUrl& u : md->urls()) {
+                if (!u.isLocalFile()) continue;
+                const QString ext = QFileInfo(u.toLocalFile()).suffix().toLower();
+                if (ext == QLatin1String("cdxml") || ext == QLatin1String("mol") || ext == QLatin1String("sdf") ||
+                    ext == QLatin1String("png") || ext == QLatin1String("jpg") || ext == QLatin1String("jpeg") ||
+                    ext == QLatin1String("webp") || ext == QLatin1String("bmp") || ext == QLatin1String("gif") ||
+                    ext == QLatin1String("svg")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     ScenePaintFn paintFn_;
     std::function<void(QPointF)> onOutsideClick_;
+    UrlsDropFn onUrlsDrop_;
+    ImageDropFn onImageDrop_;
     VectorSceneSkipFilter skipFilter_{};
 };
 

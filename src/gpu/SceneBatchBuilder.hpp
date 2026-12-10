@@ -33,11 +33,24 @@ struct CanvasOverlayState {
     uint32_t singleSelectedArrowId() const { return (sel.arrows.size() == 1) ? *sel.arrows.begin() : 0; }
     uint32_t singleSelectedCurveId() const { return (sel.curves.size() == 1) ? *sel.curves.begin() : 0; }
     uint32_t singleSelectedBoxId() const   { return (sel.boxes.size() == 1) ? *sel.boxes.begin() : 0; }
-    // Objects the top rotation handle can turn (pen curves / pen-drawn arrows and reaction arrows since 0.6.0)
+    uint32_t singleSelectedImageId() const { return (sel.images.size() == 1) ? *sel.images.begin() : 0; }
+    // Objects the top rotation handle can turn (molecules, curves, arrows, captions, symbols, orbitals, images);
+    // disabled when the selection includes axis-aligned-only annotations (boxes, brackets, TLC plates, tables).
     bool selectionIsRotatable() const {
-        return !sel.atoms.empty() || !sel.orbitals.empty() || !sel.captions.empty() || !sel.symbols.empty() ||
-               !sel.curves.empty() || !sel.arrows.empty();
+        if (!sel.boxes.empty() || !sel.brackets.empty() ||
+            !sel.tlcPlates.empty() || !sel.stoichiometryTables.empty()) {
+            return false;
+        }
+        return !sel.atoms.empty() || !sel.bonds.empty() || !sel.orbitals.empty() || !sel.captions.empty() ||
+               !sel.symbols.empty() || !sel.curves.empty() || !sel.arrows.empty() || !sel.images.empty();
     }
+
+    // Interactive Image Transform & Crop Mode Overlay State (GPU + software parity)
+    float imageRotateHandleStemPt = 14.0f;
+    bool imageCropActive = false;
+    uint32_t cropImageId = 0;
+    Rect2D cropUvRect{0.0f, 0.0f, 1.0f, 1.0f};
+    int hoverCropHandle = -1; // 0..3 corners, 4..7 edges, 8 interior move
 
     // Interactive Selection Bounding Box + Top Rotation Handle + Movable Rotation Pivot Anchor (⊕)!
     bool hasSelectionFrame = false;
@@ -108,6 +121,8 @@ struct BatchBuildStats {
     uint32_t culledPrimitives = 0;
     uint32_t cpuThreadsUsed = 1;
     bool hitVramCap = false;
+    size_t bgInstanceCount = 0;
+    size_t overlayStartInstance = 0;
 };
 
 class SceneBatchBuilder {
@@ -120,7 +135,8 @@ public:
                                           const Rect2D& visibleViewportPt,
                                           const CanvasOverlayState& overlay,
                                           uint64_t vramCapBytes,
-                                          std::vector<SdfInstance>& outInstances);
+                                          std::vector<SdfInstance>& outInstances,
+                                          std::vector<GpuImageDrawItem>* outImages = nullptr);
 };
 
 } // namespace xdc

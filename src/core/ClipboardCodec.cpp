@@ -575,7 +575,7 @@ QByteArray embedCdxmlInSvg(const QByteArray& svgBytes, const std::string& cdxmlU
                     reader.skipCurrentElement();
                     if (!replacedOnce) {
                         writer.writeStartElement(QStringLiteral("jchemdraft:payload"));
-                        writer.writeNamespace(QLatin1String(kSvgPayloadNamespace), QStringLiteral("jchemdraft"));
+                        writer.writeNamespace(QString::fromLatin1(kSvgPayloadNamespace), QStringLiteral("jchemdraft"));
                         writer.writeAttribute(QStringLiteral("version"), QStringLiteral("1"));
                         writer.writeAttribute(QStringLiteral("encoding"), QStringLiteral("zlib+base64"));
                         writer.writeCharacters(QString::fromLatin1(b64));
@@ -630,8 +630,8 @@ std::optional<std::string> extractCdxmlFromSvg(const QByteArray& svgBytes) {
                        xml.name() == u"payload" &&
                        xml.namespaceUri() == QLatin1String(kSvgPayloadNamespace)) {
                 const auto attrs = xml.attributes();
-                const QString version = attrs.value(u"version").toString().trimmed();
-                const QString encoding = attrs.value(u"encoding").toString().trimmed();
+                const QString version = attrs.value(QLatin1String("version")).toString().trimmed();
+                const QString encoding = attrs.value(QLatin1String("encoding")).toString().trimmed();
                 const QString b64Text = xml.readElementText(QXmlStreamReader::SkipChildElements);
                 if (xml.hasError()) break;
                 if (version != QStringLiteral("1") || encoding != QStringLiteral("zlib+base64")) {

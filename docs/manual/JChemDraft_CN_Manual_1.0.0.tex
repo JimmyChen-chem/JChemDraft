@@ -19,7 +19,7 @@
 }
 \usepackage{xurl}
 \usepackage[colorlinks=true,linkcolor=accent,urlcolor=accent,bookmarksnumbered=true,
-            pdftitle={JChemDraft 0.9.0 用户手册},
+            pdftitle={JChemDraft 1.0.0 用户手册},
             pdfauthor={Jimmy Chen},
             pdfcreator={Jimmy Chen}]{hyperref}
 
@@ -57,7 +57,7 @@
 \vspace*{1.2cm}
 \includegraphics[width=3.4cm]{figures/jchemdraft_icon.png}\par\vspace{0.8cm}
 {\Huge\bfseries\color{accent} JChemDraft 用户手册\par}\vspace{0.4cm}
-{\large Version: 0.9.0\par}\vspace{0.4cm}
+{\large Version: 1.0.0\par}\vspace{0.4cm}
 {\large By Jimmy Chen\par}\vspace{0.4cm}
 {\large 适用于 Windows x86\_64、MacOS Apple Silicon、Linux x86\_64\par}\vspace{1.0cm}
 \includegraphics[width=\linewidth]{figures/main_window.png}\par\vspace{0.2cm}
@@ -88,30 +88,33 @@ JChemDraft 是一款开源免费（GNU GPL-3.0-or-later）、面向化学从业�
 \rowcolor{headbg}\textbf{平台} & \textbf{安装包} & \textbf{最低要求} \\
 \midrule
 \endhead
-Windows & \texttt{JChemDraft-0.9.0-Windows-x86\_64-Setup.exe} & 64 位 Windows 10 / 11 \\
-macOS & \texttt{JChemDraft-0.9.0-macOS-arm64.dmg} & Apple Silicon（M1 及以后），macOS 14 或更高版本 \\
-Linux & \texttt{JChemDraft-0.9.0-Linux-x86\_64.tar.gz} & x86\_64，X11 或 Wayland，glibc 版本见包内说明 \\
+Windows & \texttt{JChemDraft-1.0.0-Windows-x86\_64-Setup.exe} & 64 位 Windows 10 / 11 \\
+macOS & \texttt{JChemDraft-1.0.0-macOS-arm64.dmg} & Apple Silicon（M1 及以后），macOS 14 或更高版本 \\
+Linux & \texttt{JChemDraft-1.0.0-Linux-x86\_64.tar.gz} & x86\_64，X11 或 Wayland，glibc 版本见包内说明 \\
 \bottomrule
 \end{longtable}
 }
 Linux 的最低 glibc 版本见 README.txt。注意：后续不一定支持 Windows 版本更新，仅维护 Linux 和 macOS 版本。
 
-\subsection{v0.9.0 新增特性与改进变动}
+\subsection{v1.0.0 新增特性与改进变动}
 \begin{itemize}\setlength{\itemsep}{0.2ex}
-\item \textbf{GPU 加速交互式反应投料表工具（TLC 实验记录板块）}：在左侧 TLC 实验工具折叠面板新增框选反应生成投料表功能，支持识别任意线宽与朝向的反应箭头（自动排除共振双箭头与推电子弯箭头），内置约 200 种有机试剂缩写库与多义歧义确认弹窗，支持质量分数（\texttt{\%Weight}）、密度（\texttt{Density}）、浓度（\texttt{Molarity}）与体积（\texttt{Volume}）全局实时联动计算、递进单位自动换算（\texttt{kg–g–mg}、\texttt{mol–mmol}、\texttt{L–mL–μL}），以英文 \texttt{Arial} 8.5 pt 出版级排版通过 Vulkan SDF 硬件加速渲染，并可一键复制至 Word / Excel / ELN 模板。
-\item \textbf{严格 CDXML DTD 双向互操作重构}：彻底移除非标准自定义 XML 标签与属性，采用严格递增 XML ID、投料表标准可见 \texttt{\textless{}group\textgreater{}} 回退图形与隐藏持久化 \texttt{\textless{}objecttag\textgreater{}} 载荷，支持导入外部原生 \texttt{\textless{}stoichiometrygrid\textgreater{}}；外部编辑器对键型、箭头、曲线、TLC 斑点、环填充及文字的修改在重开时严格优先保留，同时丝毫不影响 GPU 渲染加速性能。
-\item \textbf{完整 Z=1–92 周期表、分子式解析与矢量导出增强}：补全 Z=1–92 全部元素及标准原子量（支持 \texttt{PrCl\textsubscript{3}} 等镧系盐类）、精确同位素质量（\texttt{\textsuperscript{13}CH\textsubscript{4}}、\texttt{D}、\texttt{T}）、金属阳离子电荷（\texttt{Fe\textsuperscript{3+}}）及带电离子隐式氢精确计算；SVG 1.1 导出新增单元格 \texttt{\textless{}clipPath\textgreater{}} 与字形几何裁剪，CDXML 往返完整保留显式白色（\texttt{color="2"}）。
+\item \textbf{图片拖入与原位交互编辑}：支持直接拖拽 \texttt{.cdxml}/\texttt{.mol}/\texttt{.sdf}/\texttt{.svg} 或常见位图（PNG/JPG/BMP/GIF/TIFF）至画布，或通过“文件 $\rightarrow$ 插入图片…”插入图像；插入的图片经由 Vulkan GPU 管线渲染，并支持顶部手柄自由旋转（按住 \texttt{Shift} 15° 吸附、右键快捷角度）、四角等比缩放、四边独立拉伸（旋转状态下自动锁定对边）、画布原位裁剪（\texttt{Enter} 确认 / \texttt{Esc} 取消 / 完整撤销）及 \texttt{Ctrl+X}/\texttt{Ctrl+C}/\texttt{Ctrl+V} 剪切复制粘贴，且兼容 CDXML \texttt{\textless{}embeddedobject\textgreater{}}、SVG 与 PDF 导出。
+\item \textbf{跨窗口与外部程序无缝剪贴板互操作}：不同 JChemDraft 窗口间以及与外部化学绘图软件间支持直接复制粘贴可编辑结构（CDXML / MDL），同时支持 PNG \texttt{iTXt} 与 SVG \texttt{\textless{}metadata\textgreater{}} 内嵌结构恢复（双击画布上含内嵌化学结构的图片即可原位拆解为可编辑结构）；macOS 端同步保留原生系统剪贴板图像通道与可编辑 PNG 元数据，兼顾 Keynote/PowerPoint/Word 粘贴与二次还原。
+\item \textbf{自动补氢原位可编辑删改}：在保留元素变更自动补加隐式氢机制的同时，允许在原子原位文本编辑中直接删改自动显示的氢原子（例如将过渡态虚线键上的 \texttt{BrH} 改为 \texttt{Br}，或将 \texttt{OH}/\texttt{NH\textsubscript{2}} 调整为 \texttt{O}/\texttt{NH}），并通过 CDXML \texttt{NumHydrogens} 与 MDL V2000 显式价态持久化保存。
+\item \textbf{顺时针 / 逆时针圆弧箭头与单/双电子推电子箭头}：箭头与原子映射面板扩展为 \texttt{3×6} 布局，完整提供顺时针与逆时针方向的 \texttt{270°/180°/120°/90°} 圆弧箭头，以及顺时针与逆时针单电子鱼钩箭头（\texttt{$\bullet$}）与孤对电子双电子弯箭头（\texttt{$\bullet$$\bullet$}），拖拽绘制时按住 \texttt{Shift} 可实时翻转方向。
+\item \textbf{全对象水平与垂直镜像翻转}：\texttt{Ctrl+Shift+H} 与 \texttt{Ctrl+Shift+V}（及右键菜单）全面支持非结构对象镜像翻转，涵盖反应箭头（自动反转圆弧凸向与鱼钩朝向）、钢笔曲线、边框、括号、分子轨道（含 d/f 相位映射）、电荷符号、文本框、TLC 板（水平翻转同步反转泳道）、投料表及旋转图片。
+\item \textbf{减少页面、双向滚动条、可配置更新检查与布局修复}：右侧面板与页面菜单新增 \texttt{- 右侧} / \texttt{- 下方} 减少页面按钮（移除含内容页面前弹出确认，支持最多 100 页），画布边缘新增横纵双向联动滚动条；设置面板新增基于可配置 GitHub Releases 接口的启动与手动检查更新功能（含国内网络提示）；修复打开大型多页 \texttt{.cdxml} 文档时右侧快捷面板被挤压的问题。
 \end{itemize}
 \section{安装与启动}
 \subsection{Windows}
 \begin{enumerate}\setlength{\itemsep}{0.2ex}
-\item 双击 \texttt{JChemDraft-0.9.0-Windows-x86\_64-Setup.exe}，按向导完成安装。不需要管理员权限，默认装在当前用户目录下。
+\item 双击 \texttt{JChemDraft-1.0.0-Windows-x86\_64-Setup.exe}，按向导完成安装。不需要管理员权限，默认装在当前用户目录下。
 \item 安装程序会创建开始菜单项和桌面快捷方式，并把 \texttt{.cdxml} 文件关联到 JChemDraft。
 \item 卸载：在“设置 $\rightarrow$ 应用”中找到 JChemDraft 卸载，或运行安装目录下的 \texttt{Uninstall.exe}。
 \end{enumerate}
 \subsection{macOS}
 \begin{enumerate}\setlength{\itemsep}{0.2ex}
-\item 双击 \texttt{JChemDraft-0.9.0-macOS-arm64.dmg}，把 JChemDraft 拖到旁边的“Applications”文件夹。如果之前装过旧版本，请先退出 JChemDraft，在提示时选择“替换”。
+\item 双击 \texttt{JChemDraft-1.0.0-macOS-arm64.dmg}，把 JChemDraft 拖到旁边的“Applications”文件夹。如果之前装过旧版本，请先退出 JChemDraft，在提示时选择“替换”。
 \item 第一次打开时，由于程序使用的是 ad-hoc 签名而不是 Apple 开发者签名，系统会提示“无法验证开发者”。处理方法为：
 \begin{itemize}\setlength{\itemsep}{0.1ex}
 \item macOS 15 及以后：先双击一次 JChemDraft（会被拦截），然后打开“系统设置 $\rightarrow$ 隐私与安全性”，在页面下方点 \textbf{“仍要打开”}，输入密码确认。
@@ -123,7 +126,7 @@ Linux 的最低 glibc 版本见 README.txt。注意：后续不一定支持 Wind
 \end{enumerate}
 \subsection{Linux}
 \begin{enumerate}\setlength{\itemsep}{0.2ex}
-\item 解压：\texttt{tar -xzf JChemDraft-0.9.0-Linux-x86\_64.tar.gz}
+\item 解压：\texttt{tar -xzf JChemDraft-1.0.0-Linux-x86\_64.tar.gz}
 \item \textbf{免安装运行}：进入 \texttt{JChemDraft} 文件夹，双击 \texttt{jchemdraft}（或 \texttt{JChemDraft.desktop}），或在终端运行 \texttt{./\allowbreak{}jchemdraft}。
 \item \textbf{安装到用户目录与系统菜单}（可选）：在解压后的 \texttt{JChemDraft} 文件夹中运行 \texttt{./\allowbreak{}install.sh}，会在应用菜单中添加带有小鸡图标的 JChemDraft，并自动关联 \texttt{.cdxml}、\texttt{.mol}、\texttt{.sdf} 文件。
 \item 卸载：运行 \texttt{./\allowbreak{}uninstall.sh}（见下文，同样支持自定义位置）。
@@ -132,7 +135,7 @@ p.s. 安装位置可以自己指定，按需抉择即可：
 
 \begin{Verbatim}
 # 解压到任意位置（把 ~/Apps 换成您想放的文件夹；文件夹不存在时先执行 mkdir -p ~/Apps）
-tar -xzf JChemDraft-0.9.0-Linux-x86_64.tar.gz -C ~/Apps
+tar -xzf JChemDraft-1.0.0-Linux-x86_64.tar.gz -C ~/Apps
 
 cd JChemDraft                      # 进入解压得到的 JChemDraft 文件夹
 
@@ -178,8 +181,8 @@ JChemDraft 的窗口由六部分组成：
 线条格式栏 & 第一行工具栏 & 起点箭头、线型、末端箭头、箭头大小、线条粗细、墨色、荧光高亮颜色 \\
 文字与规范栏 & 第二行工具栏 & 字体、字号、粗体、斜体、上下标、分子式数字自动下标、期刊规范、键长、键角、磁吸开关、撤销 / 重做按钮、复制为、导出 \\
 左侧工具栏 & 左边一列 & 所有绘图与选择工具，右下角带小三角的按钮可展开完整面板 \\
-画布 & 中央 & 带厘米标尺的 A4 页面，可多页扩展 \\
-右侧快捷面板 & 右边一列（可折叠） & 环填充色板与平涂 / 阴影 / 渐隐样式、分子式 / 精确质量 / 元素分析、内置模板库、双向 IUPAC 命名与添加页面 \\
+画布 & 中央 & 带厘米标尺与横纵双向滚动条的 A4 页面，可多页自由增减 \\
+右侧快捷面板 & 右边一列（可折叠） & 环填充色板与平涂 / 阴影 / 渐隐样式、分子式 / 精确质量 / 元素分析、内置模板库、双向 IUPAC 命名与增减页面（\texttt{+ 右侧}/\texttt{+ 下方}、\texttt{- 右侧}/\texttt{- 下方}） \\
 状态栏 & 最下方 & 缩放比例、页数、操作提示、当前文档分子式与分子量 \\
 \bottomrule
 \end{longtable}
@@ -247,6 +250,7 @@ TLC 板 & 薄层色谱与实验记录组件 & 绘制 TLC 板（自动算 Rf）�
 \item 顶部 \texttt{X\textsubscript{2}} / \texttt{X\textsuperscript{2}} 按钮可手动设置上下标，\texttt{B} / \texttt{I} 设置粗体、斜体。
 \item 在原子或文本框上直接输入时，画布上会弹出小型编辑条：第一行是 \texttt{B}、\texttt{I}、\texttt{X\textsubscript{2}}（下标）、\texttt{X\textsuperscript{2}}（上标）、字号和 $\checkmark$（确认）/ $\times$（取消）；第二行是“颜色”快捷色与“自选…”。选中部分文字再点按钮即可只改这几个字符；再点一次同一按钮可取消。
 \item 杂原子氢的位置：N、O、S、P 等杂原子上的 H 会按成键方向自动摆放。右侧空就写成 \texttt{NH}，左侧空就写成 \texttt{HN}；左右两侧都有键时（例如环顶端或底端的 N），H 会放在元素的正上方或正下方，方向朝向没有键的一侧。
+\item \textbf{自动补氢支持原位删改}（1.0.0）：切换元素或将键设为过渡态虚线键时，系统仍会自动按价态补齐隐式氢（如 \texttt{BrH}）；若实验或过渡态示意不需要显示该氢原子，点击原子原位编辑并直接删除或修改 \texttt{H}（例如 \texttt{BrH} $\rightarrow$ \texttt{Br}、\texttt{OH} $\rightarrow$ \texttt{O}、\texttt{NH\textsubscript{2}} $\rightarrow$ \texttt{NH}、\texttt{\textsuperscript{15}NH\textsubscript{2}} $\rightarrow$ \texttt{\textsuperscript{15}NH}、\texttt{NH\textsubscript{3}\textsuperscript{+}} $\rightarrow$ \texttt{N\textsuperscript{+}}），系统会记住显式氢数覆盖并随 CDXML（\texttt{NumHydrogens}）与 MDL V2000 持久化保存。
 \item 缩合基团（如纵向的 \texttt{Ph—B(OH)2}）会自动把成键原子对准键的端点。
 \item 文本框选中后，顶部会出现旋转手柄，可任意角度旋转（按住 \texttt{Shift} 以 15° 为步进）。
 \end{itemize}
@@ -307,28 +311,28 @@ TLC 板 & 薄层色谱与实验记录组件 & 绘制 TLC 板（自动算 Rf）�
 \end{itemize}
 按住拖动放置轨道时可同时调节方向和大小。
 
-\subsection{面板四：箭头（15 种）}
-面板顶部的三个下拉框分别设置起点箭头、中轴线型（含禁阻 \texttt{$\times$} 与双斜杠 \texttt{/\allowbreak{}/\allowbreak{}}）和末端箭头。下方 12 种箭头：
+\subsection{面板四：箭头与原子映射（3×6 共 18 种）}
+面板顶部的三个下拉框分别设置起点箭头、中轴线型（含禁阻 \texttt{$\times$} 与双斜杠 \texttt{/\allowbreak{}/\allowbreak{}}）和末端箭头。下方 \texttt{3×6} 网格提供 18 种常用反应箭头、顺/逆时针圆弧箭头与推电子箭头：
 
 {\small
-\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.603\linewidth}>{\raggedright\arraybackslash}p{0.353\linewidth}@{}}
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.580\linewidth}>{\raggedright\arraybackslash}p{0.376\linewidth}@{}}
 \toprule
 \rowcolor{headbg}\textbf{箭头} & \textbf{用途} \\
 \midrule
 \endhead
 \texttt{[1]$\rightarrow$[1]} 原子映射 & 在反应物与产物原子之间标注对应关系 \\
-270° / 180° / 120° / 90° 圆弧箭头 & 推电子、循环示意 \\
+顺时针 / 逆时针 270°、180°、120°、90° 圆弧箭头 & 顺/逆时针环状流程、催化循环与机理示意 \\
 直线箭头 & 普通反应箭头 \\
 逆合成箭头 \texttt{$\Rightarrow$} & 逆合成分析 \\
 宽体空心箭头 & 强调性的流程箭头 \\
 平衡箭头 \texttt{$\rightleftharpoons$} & 可逆反应 \\
-单电子鱼钩 & 自由基机理（1 个电子） \\
-双电子弯箭头 & 极性机理（2 个电子） \\
+顺时针 / 逆时针单电子鱼钩箭头（\texttt{$\bullet$}） & 自由基机理（1 个电子，支持双向绘制） \\
+顺时针 / 逆时针孤对电子弯箭头（\texttt{$\bullet$$\bullet$}） & 极性机理（2 个电子，支持双向绘制） \\
 双鱼钩协同成键 & 两个自由基协同成键 \\
 \bottomrule
 \end{longtable}
 }
-弯箭头画好后可拖动控制点调整弧度。
+拖拽绘制圆弧或推电子箭头时，按住 \texttt{Shift} 可实时翻转弯曲方向；画好后可拖动控制点精细调整弧度。
 
 \subsection{面板五：线条、圆弧与边框（20 种）}
 {\small
@@ -362,7 +366,7 @@ TLC 板 & 薄层色谱与实验记录组件 & 绘制 TLC 板（自动算 Rf）�
 \item \textbf{铰链旋转}：只选中分子的一部分（如一个取代基）旋转时，会自动以连接点为圆心旋转，不会拉长连接键，也不会扭曲没有选中的环。
 \item \textbf{旋转钢笔曲线与箭头}（0.6.0）：选中用绘笔画好的带箭头曲线（或反应箭头）后，选框上方同样会出现旋转手柄，拖动即可整体旋转，箭头头部随曲线末端方向一起转动；按住 \texttt{Shift} 以 15° 为步进。与分子一起选中时绕同一中心旋转。
 \item \texttt{Ctrl + 拖动}：复制选区。
-\item \texttt{Ctrl+Shift+H} / \texttt{Ctrl+Shift+V}：水平 / 垂直镜像翻转（生成对映体）。
+\item \texttt{Ctrl+Shift+H} / \texttt{Ctrl+Shift+V}：水平 / 垂直镜像翻转。不仅对化学结构生效（手性分子生成对映体，双键偏向自动反转），1.0.0 起同样作用于所有非结构对象，包括反应箭头（自动反转圆弧凸向与单电子鱼钩朝向）、钢笔曲线、边框、括号、分子轨道（含 d/f 相位映射）、符号、文本框、TLC 板（水平翻转时自动反转泳道顺序）、投料表与旋转后的插入图片。
 \end{itemize}
 \subsection{对齐与分布}
 在“结构与高阶化学 $\rightarrow$ 选中片段边缘对齐与等距分布”中，或右键菜单中：
@@ -532,8 +536,8 @@ JChemDraft 集成经开源 GraalVM Community Edition 预编译为免 Java 原生
 \subsection{页面与视图}
 \begin{itemize}\setlength{\itemsep}{0.2ex}
 \item \texttt{F5}：100\% 实际尺寸；\texttt{F6}：整页适配窗口。
-\item 右侧面板或“页面与视图”菜单可向右、向下增加页面，组成多页矩阵；也可切换 A4 横向 / 纵向。
-\item 触控板：双指滑动平移，双指捏合或 \texttt{Ctrl + 滚轮} 缩放（macOS 上为 \texttt{{\keysym ⌘} + 滚轮}）。
+\item 右侧面板或“页面与视图”菜单可点击 \texttt{+ 右侧} / \texttt{+ 下方} 扩展多页矩阵，或点击 \texttt{- 右侧} / \texttt{- 下方} 缩减末尾列或末尾行（支持最多 100 页；待删页面若包含内容会弹出确认提示防止误删）；也可切换 A4 横向 / 纵向。
+\item 画布右侧与底边配有双向同步滚动条，可随时拖动或点击滑槽浏览大型多页文档；触控板同样支持双指滑动平移、双指捏合或 \texttt{Ctrl + 滚轮} 缩放（macOS 上为 \texttt{{\keysym ⌘} + 滚轮}）。
 \item 顶栏“规范”下拉框切换期刊规范（ACS 1996、Nature、Science、RSC、Wiley），会按规范等比例调整全部键长、线宽和字号。
 \end{itemize}
 \subsection{多文档与窗口}
@@ -546,7 +550,7 @@ JChemDraft 集成经开源 GraalVM Community Edition 预编译为免 Java 原生
 \item \textbf{关闭}：“文件 $\rightarrow$ 关闭窗口”（\texttt{Ctrl+W}）只关闭当前窗口；“退出”（\texttt{Ctrl+Q}）关闭全部窗口。
 \item \textbf{撤销 / 重做}：每个窗口各自独立记录历史。除快捷键外，第二行工具栏右侧有向左（撤销）、向右（重做）两个箭头按钮，无可撤销或重做内容时按钮变灰。
 \end{itemize}
-\subsection{界面语言}
+\subsection{界面语言与版本更新检查}
 JChemDraft 提供中文和英文两种界面。macOS 上在“JChemDraft $\rightarrow$ 设置…”（\texttt{{\keysym ⌘},}）中设置，Windows 与 Linux 上在“编辑 $\rightarrow$ 设置…”（\texttt{Ctrl+,}）中设置。选项写作“语言 / Language”，看不懂当前语言时也能找到：
 
 \begin{itemize}\setlength{\itemsep}{0.2ex}
@@ -555,6 +559,21 @@ JChemDraft 提供中文和英文两种界面。macOS 上在“JChemDraft $\right
 \end{itemize}
 更改后，新打开的窗口立即使用新语言；已打开的窗口在重启后生效。更改后弹出的提示框带有“立即重启”按钮；如果还有未保存的文档，则提示先保存全部文档再重启。化学内容（元素符号、分子式、IUPAC 名称、模板名）不随界面语言翻译。
 
+\textbf{联网版本更新检查（1.0.0）：}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item 可在设置窗口开启启动自动检测，或随时点击“检查更新”手动查询最新正式版本。
+\item 更新检查默认对接 GitHub Releases 接口，亦可在设置中修改自定义 HTTPS 接口地址或通过环境变量 \texttt{JCHEMDRAFT\_UPDATE\_URL} 指定（便于内网镜像或自定义部署）。
+\item 中文环境下若连接 GitHub 失败或超时，弹窗会提示检查网络或科学上网后重试。
+\end{itemize}
+
+\subsection{拖入文件与画布图片原位编辑}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{直接拖放导入}：从文件管理器将 \texttt{.cdxml}、\texttt{.mol}、\texttt{.sdf}、\texttt{.svg} 或常见位图（PNG、JPG、BMP、GIF、TIFF）拖入画布即可载入（化学文档打开或并入画布，图片直接插入当前位置）；也可通过菜单“文件 $\rightarrow$ 插入图片…”选择本地图片。
+\item \textbf{Vulkan GPU 渲染与跨格式导出}：插入的图片通过 Vulkan GPU 图像管线直接绘制（无 Vulkan 环境自动回退软件画布），保存为 \texttt{.cdxml} 时写入标准 \texttt{\textless{}embeddedobject\textgreater{}} 元素，并完整支持导出至 SVG、多页 PDF、PNG 与 JPG。
+\item \textbf{旋转、等比缩放、独立拉伸与原位裁剪}：选中图片后，拖动顶部圆形手柄可自由旋转（按住 \texttt{Shift} 以 15° 吸附，右键亦提供 90° / 180° 快捷旋转）；拖动四角控制点进行等比缩放，拖动四边中点进行独立拉伸（旋转状态下自动锁定对边不漂移）；右键选择“裁剪图片”进入画布原位裁剪模式，拖动裁剪框边缘后按 \texttt{Enter} 确认或 \texttt{Esc} 取消，完整支持撤销与重做，同时支持 \texttt{Ctrl+X}/\texttt{Ctrl+C}/\texttt{Ctrl+V} 剪切、复制与镜像翻转。
+\item \textbf{双击还原内嵌化学结构}：对于由 JChemDraft 复制或导出的含内嵌结构元数据（PNG \texttt{iTXt} 或 SVG \texttt{\textless{}metadata\textgreater{}}）的图片，拖入或粘贴至画布后\textbf{双击该图片}即可原位拆解还原为完全可编辑的化学结构。
+\end{itemize}
+
 \subsection{文件格式}
 {\small
 \begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.297\linewidth}>{\raggedright\arraybackslash}p{0.659\linewidth}@{}}
@@ -562,11 +581,11 @@ JChemDraft 提供中文和英文两种界面。macOS 上在“JChemDraft $\right
 \rowcolor{headbg}\textbf{操作} & \textbf{格式} \\
 \midrule
 \endhead
-打开 & \texttt{.cdxml}、\texttt{.mol}、\texttt{.sdf}（支持中文路径） \\
-另存为 & \texttt{.cdxml}、\texttt{.mol} \\
-保存 & \texttt{.cdxml}、\texttt{.mol} \\
+打开 / 拖入 & \texttt{.cdxml}、\texttt{.mol}、\texttt{.sdf}（支持中文路径） \\
+插入 / 拖入图片 & PNG、JPG、BMP、GIF、SVG、TIFF \\
+另存为 / 保存 & \texttt{.cdxml}、\texttt{.mol} \\
 导出（\texttt{Ctrl+Shift+S}） & SVG、多页 PDF、PNG（72–1200 DPI，可透明底）、JPG \\
-粘贴 & 结构、SMILES 文本 \\
+粘贴 & 跨窗口可编辑结构、外部 CDXML / MDL 结构、SMILES 文本、位图与含内嵌结构 PNG / SVG \\
 \bottomrule
 \end{longtable}
 }
@@ -584,8 +603,13 @@ ChemDraw 保存的 \texttt{.cdxml} 可以直接打开，以下内容会按 ChemD
 
 另存为 \texttt{.cdxml} 时，0.9.0 起采用\textbf{严格 CDXML DTD 双向互操作规范}（彻底移除自定义非标准标签与属性，采用严格递增 XML ID，完整保留显式白色 \texttt{color="2"} 与全部标准几何/样式属性）；画布上的反应投料表会同时写出外部编辑器可见的标准 \texttt{\textless{}group\textgreater{}} 矢量框线与单元格文本，并在隐藏持久化 \texttt{\textless{}objecttag\textgreater{}} 中保存完整计量模型，导入时亦兼容外部原生 \texttt{\textless{}stoichiometrygrid\textgreater{}}。在其他 CDXML 编辑器中修改键级、箭头样式、曲线控制点、色块填充、TLC 斑点、标题文字或平移投料表分组后，重新在 JChemDraft 打开时会严格优先保留外部修改且不产生重复图形。
 \end{itemize}
-\subsection{Copy As}
-\texttt{Ctrl+C} 默认同时复制 1200 DPI 透明底 PNG、矢量 SVG 和 CDXML，粘贴到 PPT、Word、Illustrator 或 ChemDraw 时会自动选用最合适的格式。顶栏“复制为”或“编辑 $\rightarrow$ 复制为”还提供丰富的选项：
+\subsection{Copy As 与跨窗口剪贴板互操作}
+\texttt{Ctrl+C} 默认同时将可编辑跨窗口无损快照、CDXML、MDL Molfile、矢量 SVG（内嵌 \texttt{\textless{}metadata\textgreater{}} 结构载荷）以及 1200 DPI 透明底 PNG（内嵌 \texttt{iTXt} 结构载荷）写入剪贴板，并在后台多核自动完成超清位图升阶：
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{跨窗口与外部化学软件粘贴}：在不同 JChemDraft 文档窗口之间直接复制粘贴时保留完整可编辑结构、原子映射编号与样式；从外部化学绘图软件复制的结构也可直接按 \texttt{Ctrl+V} 粘贴至 JChemDraft 继续编辑。
+\item \textbf{办公软件演示与 macOS 原生图像通道}：粘贴到 PowerPoint、Keynote、Word、Illustrator 或 WPS 时自动选用高分辨率透明底图像或矢量图；在 macOS 上同时提供 Cocoa 原生图像数据与携带可编辑元数据的原始 PNG 字节，既确保第三方应用流畅粘贴图片，又支持回贴 JChemDraft 时完整还原结构。
+\end{itemize}
+顶栏“复制为”或“编辑 $\rightarrow$ 复制为”还提供以下专用格式选项：
 
 {\small
 \begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.524\linewidth}>{\raggedright\arraybackslash}p{0.432\linewidth}@{}}
@@ -676,7 +700,7 @@ macOS 版的全部功能与快捷键都和上表一致，只是修饰键的略�
 
 \textbf{macOS 提示“无法打开，因为无法验证开发者”。} macOS 15 及以后：双击一次后到“系统设置 $\rightarrow$ 隐私与安全性”点“仍要打开”；macOS 14：右键 JChemDraft 选择“打开”。也可执行 \texttt{xattr -dr com.apple.quarantine /\allowbreak{}Applications/\allowbreak{}JChemDraft.app}。
 
-\textbf{macOS 上画布不显示画线预览、选框，或程序卡住不响应。} 0.4.0 起的 Dev 中的 macOS 安装包已修复此问题，请用最新的 \texttt{JChemDraft-0.9.0-macOS-arm64.dmg} 覆盖安装。若仍有异常，可在终端运行 \texttt{/\allowbreak{}Applications/\allowbreak{}JChemDraft.app/\allowbreak{}Contents/\allowbreak{}MacOS/\allowbreak{}JChemDraft --probe-gpu} 查看显卡识别情况，或用 \texttt{open -a JChemDraft --args --software-canvas} 以软件画布启动，并把结果反馈给我们。
+\textbf{macOS 上画布不显示画线预览、选框，或程序卡住不响应。} 0.4.0 起的 Dev 中的 macOS 安装包已修复此问题，请用最新的 \texttt{JChemDraft-1.0.0-macOS-arm64.dmg} 覆盖安装。若仍有异常，可在终端运行 \texttt{/\allowbreak{}Applications/\allowbreak{}JChemDraft.app/\allowbreak{}Contents/\allowbreak{}MacOS/\allowbreak{}JChemDraft --probe-gpu} 查看显卡识别情况，或用 \texttt{open -a JChemDraft --args --software-canvas} 以软件画布启动，并把结果反馈给我们。
 
 \textbf{Mac 上按 \texttt{{\keysym ⌘}H} 程序窗口不见了。} 这是旧版本的问题（\texttt{{\keysym ⌘}H} 被系统当作“隐藏程序”）。新版本中画布获得焦点时 \texttt{{\keysym ⌘}H} 即虚楔键；点程序坞中的 JChemDraft 图标即可让隐藏的窗口重新出现。
 
@@ -695,10 +719,10 @@ macOS 版的全部功能与快捷键都和上表一致，只是修饰键的略�
 \midrule
 \endhead
 \texttt{CMakeLists.txt} & 顶层 CMake 构建配置（默认开启 C++20 与自动化测试目标） \\
-\texttt{src/\allowbreak{}core/\allowbreak{}} & 化学分子图内核、反应投料表与试剂缩写引擎（\texttt{Stoichiometry}）、严格 CDXML 双向互操作模块（\texttt{CdxmlCompat}）、双向 IUPAC 命名引擎、OpenBabel 桥接与 SVG/PDF 导出器 \\
-\texttt{src/\allowbreak{}gpu/\allowbreak{}} & Vulkan 1.2+ 有符号距离场（SDF）硬件渲染器与内嵌字形图集 \\
+\texttt{src/\allowbreak{}core/\allowbreak{}} & 化学分子图内核、反应投料表与试剂缩写引擎（\texttt{Stoichiometry}）、严格 CDXML 双向互操作模块（\texttt{CdxmlCompat}）、跨程序剪贴板编解码器（\texttt{ClipboardCodec}）、版本更新检查器（\texttt{UpdateChecker}）、双向 IUPAC 命名引擎、OpenBabel 桥接与 SVG/PDF 导出器 \\
+\texttt{src/\allowbreak{}gpu/\allowbreak{}} & Vulkan 1.2+ 有符号距离场（SDF）与嵌入图像硬件渲染器、内嵌字形图集 \\
 \texttt{src/\allowbreak{}ui/\allowbreak{}} & Qt 6 主界面、五大工具扩展面板与交互控制器 \\
-\texttt{shaders/\allowbreak{}} & Vulkan 顶点与片段着色器源码（构建时由 \texttt{qsb} 自动编译嵌入） \\
+\texttt{shaders/\allowbreak{}} & Vulkan SDF 与图像四边形（\texttt{image\_quad}）顶点/片段着色器源码（构建时由 \texttt{qsb} 自动编译嵌入） \\
 \texttt{resources/\allowbreak{}} & 应用图标、内嵌全字库字体、25 类分子模板库、14 套期刊预设与离线 IUPAC 词库 \\
 \texttt{packaging/\allowbreak{}} & Linux / Windows / macOS 自动化打包脚本与安装器模板（\texttt{build\_macos\_native.py} 为 macOS 原生构建与 dmg 打包） \\
 \texttt{tools/\allowbreak{}} & 免 Java 原生 OPSIN 构建脚本（\texttt{build\_opsin\_native.py}）、内置兜底 IUPAC 词库编译工具（\texttt{compile\_iupac\_lexicon.py}）与模板/样式生成器（\texttt{build\_open\_templates.py}）；\texttt{tools/\allowbreak{}macos/\allowbreak{}} 为 macOS 原生构建与诊断脚本 \\
@@ -713,7 +737,7 @@ macOS 版的全部功能与快捷键都和上表一致，只是修饰键的略�
 \item \textbf{编译器与构建工具}：支持 C++20 的编译器（GCC $\geq$ 12、Clang $\geq$ 15 或 MSVC 2022）、CMake $\geq$ 3.22、Ninja 或 Make、Python $\geq$ 3.9（可选，用于运行打包、资源生成与文档脚本）。
 \item \textbf{Qt 6（建议 $\geq$ 6.5）}：需包含 \texttt{Core}、\texttt{Gui}、\texttt{Widgets}、\texttt{Svg}、\texttt{PrintSupport}、\texttt{Test} 组件，以及提供 \texttt{qsb} 着色器编译工具的 \texttt{Qt6ShaderTools}。
 \item \textbf{图形与基础压缩库}：Vulkan Headers、Vulkan Loader（macOS 平台需额外安装 \texttt{MoltenVK}）及 \texttt{zlib}。
-\item \textbf{化学信息学工具（可选运行时 CLI）}：外部 Open Babel（\texttt{obabel}）$\geq$ 3.1 命令行工具（加入 \texttt{PATH} 或设置 \texttt{JCHEMDRAFT\_OBABEL\_BIN}）。编译 JChemDraft 无需 Open Babel 开发头文件，也不链接 \texttt{libopenbabel}；运行 SMILES/InChI 转换、2D/3D 构象排布及完整 14 组回归测试时需要 \texttt{obabel}。
+\item \textbf{化学信息学工具（可选运行时 CLI）}：外部 Open Babel（\texttt{obabel}）$\geq$ 3.1 命令行工具（加入 \texttt{PATH} 或设置 \texttt{JCHEMDRAFT\_OBABEL\_BIN}）。编译 JChemDraft 无需 Open Babel 开发头文件，也不链接 \texttt{libopenbabel}；运行 SMILES/InChI 转换、2D/3D 构象排布及完整 15 组回归测试时需要 \texttt{obabel}。
 \end{itemize}
 常见系统的一键安装编译依赖参考（\textbf{我们后续将不支持 Windows 开发}）：
 
@@ -784,7 +808,7 @@ cp build/jchemdraft ~/Apps/JChemDraft-dev/
 ~/Apps/JChemDraft-dev/jchemdraft
 \end{Verbatim}
 \begin{tipbox}想得到带图标和菜单项，且能与 \texttt{.cdxml} 文件关联的完整安装，请使用下面的 \texttt{packaging/\allowbreak{}build\_linux.py} 生成发行包，再按前文“Linux 安装”一节用 \texttt{./\allowbreak{}install.sh --prefix \textless{}目录\textgreater{}} 装到您指定的位置。\end{tipbox}
-以下命令均在仓库根目录下执行。更新手册时，在 TeXstudio 中同步编辑中文和英文 TeX 正本。文件名包含语言和项目版本，例如 \texttt{JChemDraft\_CN\_Manual\_0.9.0.tex}。新版本请同步更新两份正本的文件名和封面版本号，使其与 \texttt{CMakeLists.txt} 一致。Markdown 与 PDF 沿用各自正本的文件名。
+以下命令均在仓库根目录下执行。更新手册时，在 TeXstudio 中同步编辑中文和英文 TeX 正本。文件名包含语言和项目版本，例如 \texttt{JChemDraft\_CN\_Manual\_1.0.0.tex}。新版本请同步更新两份正本的文件名和封面版本号，使其与 \texttt{CMakeLists.txt} 一致。Markdown 与 PDF 沿用各自正本的文件名。
 
 {\small
 \begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.478\linewidth}>{\raggedright\arraybackslash}p{0.478\linewidth}@{}}

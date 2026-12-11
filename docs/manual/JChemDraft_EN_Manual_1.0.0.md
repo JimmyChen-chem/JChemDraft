@@ -2,7 +2,7 @@
 
 # JChemDraft User Manual
 
-Version: 0.9.0
+Version: 1.0.0
 
 By Jimmy Chen
 
@@ -31,29 +31,32 @@ JChemDraft is a free, open-source application (GNU GPL-3.0-or-later) for drawing
 
 | **Platform** | **Package** | **Minimum requirements** |
 | --- | --- | --- |
-| Windows | `JChemDraft-0.9.0-Windows-x86_64-Setup.exe` | 64-bit Windows 10 or 11 |
-| macOS | `JChemDraft-0.9.0-macOS-arm64.dmg` | Apple Silicon (M1 or later), macOS 14 or later |
-| Linux | `JChemDraft-0.9.0-Linux-x86_64.tar.gz` | x86_64, X11 or Wayland. See the package notes for the glibc version. |
+| Windows | `JChemDraft-1.0.0-Windows-x86_64-Setup.exe` | 64-bit Windows 10 or 11 |
+| macOS | `JChemDraft-1.0.0-macOS-arm64.dmg` | Apple Silicon (M1 or later), macOS 14 or later |
+| Linux | `JChemDraft-1.0.0-Linux-x86_64.tar.gz` | x86_64, X11 or Wayland. See the package notes for the glibc version. |
 
 The Linux package lists its minimum glibc version in README.txt. Ongoing maintenance focuses on Linux and macOS. Future Windows updates are not guaranteed.
 
-### What's New in v0.9.0
+### What's New in v1.0.0
 
-- **GPU-Accelerated Interactive Reaction Stoichiometry Table Tool (TLC Lab Palette).** Added a marquee-selection and selection-based stoichiometry table generator under the left TLC laboratory-recording flyout. It recognizes reaction arrows of arbitrary stroke width and orientation (excluding resonance and electron-pushing arrows), includes a built-in library of about 200 organic reagent abbreviations with an explicit disambiguation dialog, links equivalents, sample mass, `%Weight` assay purity compensation, molarity, density, volume, moles and yields globally with bounded progressive lab units (`kg–g–mg`, `mol–mmol`, `L–mL–μL`), renders publication-formatted English `Arial` 8.5 pt tables on the Vulkan SDF GPU pipeline, and exports directly to Word, Excel and ELN templates.
-- **Strict CDXML DTD Bidirectional Interoperability.** Replaced legacy custom XML tags and attributes with strict CDXML DTD output using monotonically increasing XML IDs, visible `<group>` fallback geometry and hidden persistent `<objecttag>` payloads for stoichiometry tables, native `<stoichiometrygrid>` import, and strict preservation of external editor modifications on reload.
-- **Complete Z=1–92 Periodic Table, Formula Parser, and Vector Refinements.** Added full lanthanide and heavy-element support (Z=1–92, such as `PrCl₃`), exact isotopic mass parsing (`¹³CH₄`, `D`, `T`), monatomic metal cation charge handling (`Fe³⁺`) and accurate charged-ion implicit hydrogen counting; added SVG 1.1 cell `<clipPath>` and geometric glyph clipping, and preserved explicit white ink (`color="2"`) across CDXML round-trips.
+- **Drag-and-Drop Import and On-Canvas Image Editing.** Drag `.cdxml`, `.mol`, `.sdf`, `.svg`, or raster images (PNG, JPG, BMP, GIF, TIFF) directly onto the canvas, or insert images via **File → Insert Image…**. Inserted images render through the Vulkan GPU pipeline and support free rotation via the top handle (`Shift` 15° snap and context-menu quick angles), 4-corner proportional scaling, 4-edge independent stretching (opposite-edge pinning when rotated), interactive on-canvas cropping (`Enter` to apply, `Esc` to cancel, full undo), and `Ctrl+X`/`Ctrl+C`/`Ctrl+V` cut, copy, and paste, with CDXML `<embeddedobject>`, SVG, and PDF export compatibility.
+- **Cross-Window and External Clipboard Interoperability.** Copy and paste editable chemistry across JChemDraft windows and external chemical editors (CDXML / MDL), recover embedded structures from PNG `iTXt` and SVG `<metadata>` payloads (double-click embedded-chemistry images on the canvas to unpack them in place), and on macOS publish native Cocoa clipboard images alongside the editable PNG metadata for seamless pasting into Keynote, PowerPoint, and Word.
+- **Editable Auto-Added Hydrogens.** Retains automatic implicit-hydrogen placement while letting you delete or adjust displayed hydrogens directly in the inline atom editor (for example `BrH` → `Br` on a dashed transition-state bond, or `OH` → `O` and `NH₂` → `NH`), persisted via CDXML `NumHydrogens` and MDL V2000 explicit valence.
+- **Clockwise and Counter-Clockwise Arc Arrows and 1e⁻/2e⁻ Pushers.** Expanded the Arrows and Atom Mapping palette to a `3×6` grid offering both clockwise and counter-clockwise `270°/180°/120°/90°` circular arcs and both clockwise and counter-clockwise single-electron (`•`) and lone-pair (`••`) curved pushers, with live `Shift` direction flip while dragging.
+- **Universal Horizontal and Vertical Mirror Flip.** Extended `Ctrl+Shift+H` and `Ctrl+Shift+V` (and the context menu) to mirror non-structure canvas objects—reaction arrows (reversing arc convexity and fishhook handedness), pen curves, frames, brackets, orbitals (including d/f phase masks), symbols, captions, TLC plates (reversing lanes horizontally), stoichiometry tables, and rotated images.
+- **Page Reduction, Bidirectional Scrollbars, Configurable Update Checker, and Layout Fix.** Added `- Right` and `- Below` page-reduction controls (with confirmation before deleting non-empty pages and a 100-page ceiling), synchronized horizontal and vertical canvas scrollbars, startup and manual GitHub Releases update checking in Settings (with configurable endpoint and network hints), and fixed right-sidebar compression when opening large multi-page `.cdxml` files.
 
 ## Installation and startup
 
 ### Windows
 
-1. Double-click `JChemDraft-0.9.0-Windows-x86_64-Setup.exe` and follow the installer. The default installation is under the current user's directory and requires no administrator privileges.
+1. Double-click `JChemDraft-1.0.0-Windows-x86_64-Setup.exe` and follow the installer. The default installation is under the current user's directory and requires no administrator privileges.
 2. The installer creates a Start menu entry and a desktop shortcut, and associates `.cdxml` files with JChemDraft.
 3. To uninstall, find JChemDraft under Settings → Apps, or run `Uninstall.exe` in the installation directory.
 
 ### macOS
 
-1. Double-click `JChemDraft-0.9.0-macOS-arm64.dmg` and drag JChemDraft onto the Applications folder beside it. If you have an older version, quit it first and choose Replace when prompted.
+1. Double-click `JChemDraft-1.0.0-macOS-arm64.dmg` and drag JChemDraft onto the Applications folder beside it. If you have an older version, quit it first and choose Replace when prompted.
 2. The application carries an ad-hoc signature. On first launch macOS may report that the developer cannot be verified.
     - On macOS 15 or later, double-click JChemDraft once. If macOS blocks it, open System Settings → Privacy & Security, click **Open Anyway** near the bottom of the page and enter your password to confirm.
     - On macOS 14, right-click JChemDraft in Applications, choose **Open**, and click Open in the dialog.
@@ -63,7 +66,7 @@ The Linux package lists its minimum glibc version in README.txt. Ongoing mainten
 
 ### Linux
 
-1. Extract the package with `tar -xzf JChemDraft-0.9.0-Linux-x86_64.tar.gz`.
+1. Extract the package with `tar -xzf JChemDraft-1.0.0-Linux-x86_64.tar.gz`.
 2. **Run without installation.** Open the extracted `JChemDraft` folder and double-click `jchemdraft` or `JChemDraft.desktop`. You can also run `./jchemdraft` from a terminal in that folder.
 3. **Install for your account (optional).** Run `./install.sh` from the extracted folder. This adds JChemDraft and its chick icon to the applications menu and associates `.cdxml`, `.mol` and `.sdf` files with the program.
 4. To uninstall, run `./uninstall.sh`. The uninstaller also supports custom locations, as shown below.
@@ -72,7 +75,7 @@ Choose an installation directory and shortcut options to suit your setup.
 
 ```bash
 # Extract anywhere. To use ~/Apps, create it first with mkdir -p ~/Apps.
-tar -xzf JChemDraft-0.9.0-Linux-x86_64.tar.gz -C ~/Apps
+tar -xzf JChemDraft-1.0.0-Linux-x86_64.tar.gz -C ~/Apps
 
 # From the extraction directory (~/Apps above), enter the program folder.
 cd JChemDraft
@@ -120,8 +123,8 @@ The drawing window contains the following controls and work areas.
 | Line formatting | First toolbar | Start and end arrowheads, line style, arrowhead size, line width, ink color and highlight color. |
 | Text and styles | Second toolbar | Font, size, bold, italic, subscript, superscript, automatic formula subscripts, journal style, bond length and angle, Snap, Undo, Redo, Copy As and Export. |
 | Tool palette | Left | Drawing and selection tools. A small triangle in the lower-right corner opens the full palette. |
-| Canvas | Center | A4 pages with centimeter rulers. Add pages to expand the drawing area. |
-| Quick panel | Right, collapsible | Ring fill colors and Flat, Shaded or Faded styles. Molecular formula, exact mass, elemental analysis, built-in templates, conversion between structures and IUPAC names, and controls for adding pages. |
+| Canvas | Center | A4 pages with centimeter rulers and synchronized horizontal and vertical scrollbars. Add or remove pages to resize the grid. |
+| Quick panel | Right, collapsible | Ring fill colors and Flat, Shaded or Faded styles. Molecular formula, exact mass, elemental analysis, built-in templates, conversion between structures and IUPAC names, and controls for adding or removing pages (`+ Right`/`+ Below`, `- Right`/`- Below`). |
 | Status bar | Bottom | Zoom level, page count, tool hints, and the current document's molecular formula and molecular weight. |
 
 The left tool palette contains these tools, from top to bottom.
@@ -180,6 +183,7 @@ Kekulé structure of naphthalene (left) and a six-membered ring viewed edge-on (
 - On the upper toolbar, use `X₂` and `X²` for subscript and superscript, or `B` and `I` for bold and italic.
 - Editing an atom label or text box opens a small toolbar on the canvas. Its first row has `B`, `I`, `X₂`, `X²`, font size, ✓ (confirm) and × (cancel). The second row offers Color presets and a Custom… option. Select a range of text to format just those characters. Click the same formatting button again to turn it off.
 - The hydrogen label on a heteroatom such as N, O, S or P follows the direction of its bonds. With space on the right the label reads `NH`, and with space on the left it reads `HN`. When bonds occupy both sides, as for nitrogen at the top or bottom of a ring, H appears directly above or below the element on its open side.
+- **Editable auto-added hydrogens (1.0.0).** Changing an element or switching a bond to a dashed transition-state bond still adds implicit hydrogens automatically (such as `BrH`). To remove or adjust a displayed hydrogen, click the atom in inline text editing and edit it directly (for example `BrH` → `Br`, `OH` → `O`, `NH₂` → `NH`, `¹⁵NH₂` → `¹⁵NH`, or `NH₃⁺` → `N⁺`). Explicit hydrogen overrides persist across CDXML (`NumHydrogens`) and MDL V2000 files.
 - In condensed groups such as a vertically drawn `Ph—B(OH)2`, the attachment atom aligns automatically with the bond endpoint.
 - Select a text box and drag the rotation handle above it to any angle. Hold `Shift` to rotate in 15° increments.
 
@@ -231,23 +235,23 @@ The palette includes s, p and d orbitals, the d<sub>z²</sub> orbital with its e
 
 Click and drag to place an orbital and set its orientation and size in one movement.
 
-### Arrows (15 choices)
+### Arrows and atom mapping (3×6 palette, 18 tools)
 
-The three menus at the top set the start arrowhead, shaft style and end arrowhead. Shaft styles include the crossed (×) and double-slash (`//`) marks. The 12 tools below the menus are listed here.
+The three menus at the top set the start arrowhead, shaft style and end arrowhead. Shaft styles include the crossed (×) and double-slash (`//`) marks. The `3×6` grid below the menus provides 18 reaction, clockwise/counter-clockwise arc, and electron-pushing arrows:
 
 | **Arrow or tool** | **Use** |
 | --- | --- |
 | Atom mapping (`[1]`→`[1]`) | Identify corresponding atoms in reactants and products. |
-| Arc arrows of 270°, 180°, 120° or 90° | Show electron movement or a cyclic process. |
+| CW / CCW 270°, 180°, 120° and 90° arc arrows | Show clockwise or counter-clockwise catalytic cycles and curved mechanisms. |
 | Straight reaction arrow | Draw a standard reaction step. |
 | Retrosynthetic arrow (⇒) | Show a retrosynthetic step. |
 | Hollow block arrow | Emphasize a process or its direction. |
 | Equilibrium arrow (⇌) | Show a reversible reaction. |
-| Single-electron fishhook arrow | Track one electron in a radical mechanism. |
-| Electron-pair arrow | Track two electrons in a polar mechanism. |
+| CW / CCW single-electron fishhook arrows (•) | Track one electron in a radical mechanism in either orientation. |
+| CW / CCW lone-pair curved arrows (••) | Track two electrons in a polar mechanism in either orientation. |
 | Bond-forming double fishhook arrow | Show two radicals forming a bond together. |
 
-After drawing a curved arrow, drag its control point to adjust the curvature.
+Hold `Shift` while dragging an arc or electron-pushing arrow to flip its curvature live. After drawing a curved arrow, drag its control point to refine the curvature.
 
 ### Lines, arcs and frames (20 tools)
 
@@ -277,7 +281,7 @@ After drawing a curved arrow, drag its control point to adjust the curvature.
 - **Hinge rotation** uses the attachment point as the pivot when only part of a molecule, such as a substituent, is selected. The connecting bond retains its length and unselected rings keep their shape.
 - **Pen curves and arrows** also have a rotation handle above their selection frame (introduced in 0.6.0). Select a pen-drawn curve with an arrowhead or a reaction arrow, then drag the handle. The arrowhead follows the direction of the curve at its end. Hold `Shift` for 15° increments. A curve and a molecule selected together rotate about a common pivot.
 - Hold `Ctrl` and drag to duplicate the selection.
-- Use `Ctrl+Shift+H` for a horizontal reflection or `Ctrl+Shift+V` for a vertical reflection. Reflecting a chiral structure produces its enantiomer.
+- Use `Ctrl+Shift+H` for a horizontal reflection or `Ctrl+Shift+V` for a vertical reflection. Reflecting a chiral structure produces its enantiomer and reverses explicit double-bond side alignment. Since 1.0.0, mirror flipping also applies to all non-structure objects: reaction arrows (reversing arc convexity and fishhook handedness), pen curves, frames, brackets, orbitals (including d/f phase masks), symbols, text boxes, TLC plates (reversing lane order horizontally), stoichiometry tables, and rotated images.
 
 ### Alignment and spacing
 
@@ -424,8 +428,8 @@ JChemDraft integrates MIT-licensed Cambridge OPSIN 2.9.0 compiled ahead-of-time 
 ### Pages and views
 
 - Press `F5` for actual size (100%) or `F6` to fit the entire page in the window.
-- Use the right sidebar or the Page & View menu to add pages to the right or below, creating a grid of pages. You can also switch between A4 portrait and landscape.
-- On a trackpad, pan with a two-finger swipe and zoom by pinching. With a mouse, zoom with `Ctrl + wheel` (`⌘ + wheel` on macOS).
+- Use the right sidebar or the Page & View menu to add pages (`+ Right` / `+ Below`) or remove trailing columns and rows (`- Right` / `- Below`, up to 100 pages total; a confirmation prompt protects non-empty pages from accidental deletion). You can also switch between A4 portrait and landscape.
+- Synchronized horizontal and vertical scrollbars run along the canvas edges for navigating multi-page sheets. On a trackpad, pan with a two-finger swipe and zoom by pinching. With a mouse, zoom with `Ctrl + wheel` (`⌘ + wheel` on macOS).
 - The style selector in the top toolbar switches between journal styles such as ACS 1996, Nature, Science, RSC, and Wiley. It scales bond lengths, line widths, and font sizes to match.
 
 ### Documents and windows
@@ -438,7 +442,7 @@ JChemDraft integrates MIT-licensed Cambridge OPSIN 2.9.0 compiled ahead-of-time 
 - **Close.** File → Close Window (`Ctrl+W`) closes the current window. Quit (`Ctrl+Q`) closes all windows.
 - **Undo and redo.** Each window maintains its own history. The left and right arrow buttons at the right end of the second toolbar undo and redo an action. A button is dimmed when its history is empty.
 
-### Interface language
+### Interface language and update checks
 
 JChemDraft has Chinese and English interfaces. On macOS, open JChemDraft → Settings (`⌘,`). On Windows and Linux, open Edit → Settings (`Ctrl+,`). The selector is labeled “语言 / Language” in both interfaces.
 
@@ -447,15 +451,28 @@ JChemDraft has Chinese and English interfaces. On macOS, open JChemDraft → Set
 
 New windows use the chosen language immediately. Restart to apply it to existing windows. The confirmation dialog offers “Restart now.” If any documents have unsaved changes, the program asks you to save them first. Element symbols, molecular formulas, IUPAC names, and template names are independent of the interface language.
 
+**Online update checker (1.0.0):**
+
+- Enable automatic startup update checks or click “Check for Updates” in Settings to query the latest release manually.
+- Checks query the GitHub Releases API by default and support a customizable HTTPS endpoint in Settings or via the `JCHEMDRAFT_UPDATE_URL` environment variable.
+- When a request times out or cannot reach GitHub, the dialog provides localized network and proxy guidance.
+
+### Drag-and-drop import and on-canvas image editing
+
+- **Drag-and-drop import.** Drag `.cdxml`, `.mol`, `.sdf`, `.svg`, or raster image files (PNG, JPG, BMP, GIF, TIFF) directly from your file manager onto the canvas, or use **File → Insert Image…** to insert a local image.
+- **Vulkan GPU rendering and export.** Inserted images render through the Vulkan GPU pipeline (with software-canvas fallback), serialize as standard `<embeddedobject>` records when saving `.cdxml`, and export cleanly to SVG, multipage PDF, PNG, and JPG.
+- **Rotate, scale, stretch, crop, and cut.** Select an image and drag its top circular handle to rotate freely (hold `Shift` for 15° snapping, or choose quick 90°/180° rotations from the context menu). Drag any corner handle to scale proportionally, or drag any of the four edge midpoints to stretch independently (with opposite-edge pinning even when rotated). Right-click and choose “Crop Image” to adjust the crop box directly on the canvas (`Enter` to apply, `Esc` to cancel, full undo/redo). Images also support `Ctrl+X`/`Ctrl+C`/`Ctrl+V` and horizontal/vertical mirror flipping.
+- **Double-click embedded chemistry recovery.** Images copied or exported from JChemDraft carry embedded structural payloads (PNG `iTXt` or SVG `<metadata>`). After dragging or pasting such an image onto the canvas, **double-click** it to unpack it in place into fully editable chemistry.
+
 ### File formats
 
 | **Action** | **Formats** |
 | --- | --- |
-| Open | `.cdxml`, `.mol`, or `.sdf`. Paths may contain Chinese characters. |
-| Save As | `.cdxml`, `.mol` |
-| Save | `.cdxml`, `.mol` |
+| Open / drag-and-drop | `.cdxml`, `.mol`, or `.sdf`. Paths may contain Chinese characters. |
+| Insert / drag-and-drop images | PNG, JPG, BMP, GIF, SVG, TIFF |
+| Save / Save As | `.cdxml`, `.mol` |
 | Export (`Ctrl+Shift+S`) | SVG, multipage PDF, PNG (72–1200 DPI, optional transparent background), JPG |
-| Paste | Structures, SMILES text |
+| Paste | Cross-window editable structures, external CDXML / MDL, SMILES text, raster images, and embedded-chemistry PNG / SVG |
 
 ### ChemDraw file compatibility
 
@@ -471,9 +488,14 @@ Open a ChemDraw `.cdxml` file directly to display the following features.
 
     Beginning with 0.9.0, saving to `.cdxml` uses **strict CDXML DTD bidirectional serialization** with no custom non-standard tags or attributes, monotonically increasing XML IDs, explicit white ink (`color="2"`) preservation, and standard geometry and styling attributes. Canvas stoichiometry tables are exported as visible standard `<group>` borders and cell text alongside a hidden persistent `<objecttag>` payload, and external native `<stoichiometrygrid>` tables are imported automatically. Edits made in external CDXML editors—to bond orders, arrowhead styles, interior curve points, ring fills, TLC spots, captions, or translated stoichiometry table groups—take strict precedence when reopened in JChemDraft without producing duplicate graphics.
 
-### Copy As
+### Copy As and cross-window clipboard interoperability
 
-`Ctrl+C` places a 1200 DPI transparent PNG, vector SVG, and CDXML on the clipboard together. PowerPoint, Word, Illustrator, or ChemDraw selects a suitable format when pasting. For a specific format, use Copy As in the top toolbar or Edit → Copy As.
+`Ctrl+C` places an app-owned lossless snapshot, CDXML, MDL Molfile, vector SVG (with embedded `<metadata>` chemistry), and a 1200 DPI transparent PNG (with embedded `iTXt` chemistry) on the clipboard together, upgrading high-resolution raster payloads asynchronously across CPU cores:
+
+- **Cross-window and external chemical editors.** Copy and paste directly between separate JChemDraft document windows with full editable fidelity (including atom-mapping numbers and styling), or paste editable structures copied from external chemical editors directly into JChemDraft.
+- **Slides, documents, and native macOS clipboard images.** PowerPoint, Keynote, Word, Illustrator, and WPS automatically pick the high-resolution transparent PNG or vector SVG. On macOS, Cocoa native image data is published alongside the original editable PNG bytes so pasting into presentation and office apps works reliably while preserving full structural recovery when pasted back into JChemDraft.
+
+For a specific format, use Copy As in the top toolbar or Edit → Copy As.
 
 | **Option** | **Use or content** |
 | --- | --- |
@@ -544,7 +566,7 @@ The same actions are available on macOS. Use these Mac keyboard equivalents for 
 
 **macOS says that the app cannot be opened because the developer cannot be verified.** On macOS 15 or later, double-click the app once, then open System Settings → Privacy & Security and choose “Open Anyway.” On macOS 14, right-click JChemDraft and choose “Open.” The Terminal alternative is `xattr -dr com.apple.quarantine /Applications/JChemDraft.app`.
 
-**On macOS, the bond preview or selection frame is missing, or the app stops responding.** The fix is included in macOS development builds from 0.4.0 onward. Replace the installed app with the version in `JChemDraft-0.9.0-macOS-arm64.dmg`. If the problem persists, run `/Applications/JChemDraft.app/Contents/MacOS/JChemDraft --probe-gpu` in Terminal to check GPU detection. You can also start the software canvas using `open -a JChemDraft --args --software-canvas`. Send us the results.
+**On macOS, the bond preview or selection frame is missing, or the app stops responding.** The fix is included in macOS development builds from 0.4.0 onward. Replace the installed app with the version in `JChemDraft-1.0.0-macOS-arm64.dmg`. If the problem persists, run `/Applications/JChemDraft.app/Contents/MacOS/JChemDraft --probe-gpu` in Terminal to check GPU detection. You can also start the software canvas using `open -a JChemDraft --args --software-canvas`. Send us the results.
 
 **Pressing `⌘H` on a Mac hides the window.** Earlier versions let macOS interpret `⌘H` as Hide. In the current version, the shortcut selects a hashed wedge when the canvas has focus. Click the JChemDraft icon in the Dock to show hidden windows.
 
@@ -561,10 +583,10 @@ The paths below are relative to the **root of the source tree (`./`)**, whether 
 | **Relative path** | **Contents** |
 | --- | --- |
 | `CMakeLists.txt` | Top-level CMake configuration. C++20 and automated tests are enabled by default. |
-| `src/core/` | Molecular graph, reaction stoichiometry and reagent abbreviation engine (`Stoichiometry`), strict CDXML bidirectional module (`CdxmlCompat`), two-way IUPAC naming, Open Babel integration, and SVG/PDF export. |
-| `src/gpu/` | Vulkan 1.2+ signed distance field (SDF) renderer and embedded glyph atlas. |
+| `src/core/` | Molecular graph, reaction stoichiometry and reagent abbreviation engine (`Stoichiometry`), strict CDXML bidirectional module (`CdxmlCompat`), cross-app clipboard codec (`ClipboardCodec`), release update checker (`UpdateChecker`), two-way IUPAC naming, Open Babel integration, and SVG/PDF export. |
+| `src/gpu/` | Vulkan 1.2+ signed distance field (SDF) and embedded-image renderer, plus embedded glyph atlas. |
 | `src/ui/` | Qt 6 main window, five expandable tool palettes and interaction controller. |
-| `shaders/` | Vulkan vertex and fragment shaders, compiled with `qsb` and embedded at build time. |
+| `shaders/` | Vulkan SDF and image-quad (`image_quad`) vertex and fragment shaders, compiled with `qsb` and embedded at build time. |
 | `resources/` | Application icons, embedded fonts, 25 categories of molecular templates, 14 journal style presets and the offline IUPAC lexicon. |
 | `packaging/` | Packaging scripts and installer templates for Linux, Windows and macOS. `build_macos_native.py` builds the native Mac application and its DMG. |
 | `tools/` | Zero-JVM native OPSIN builder (`build_opsin_native.py`), fallback IUPAC lexicon compiler (`compile_iupac_lexicon.py`), and template/style generator (`build_open_templates.py`). The `macos/` subdirectory contains native build and diagnostic scripts. |
@@ -577,7 +599,7 @@ You can build JChemDraft with the following tools and libraries.
 - **Compiler and build tools.** A C++20 compiler (GCC ≥ 12, Clang ≥ 15 or MSVC 2022), CMake ≥ 3.22, and Ninja or Make. Python ≥ 3.9 is optional for building the application and is used by the packaging, resource generation and documentation scripts.
 - **Qt 6 (6.5 or later recommended).** Install Core, Gui, Widgets, Svg, PrintSupport and Test, plus Qt6ShaderTools for the `qsb` shader baker.
 - **Graphics and compression.** Vulkan Headers, the Vulkan Loader and zlib. On macOS, also install MoltenVK.
-- **Cheminformatics (optional runtime CLI).** External Open Babel (`obabel`) ≥ 3.1 on `PATH` (or set `JCHEMDRAFT_OBABEL_BIN`). Building JChemDraft does not require Open Babel development headers or `libopenbabel` linkage; however, `obabel` is required at runtime for SMILES/InChI conversion, 2D/3D coordinate layout and the full 14-suite regression test.
+- **Cheminformatics (optional runtime CLI).** External Open Babel (`obabel`) ≥ 3.1 on `PATH` (or set `JCHEMDRAFT_OBABEL_BIN`). Building JChemDraft does not require Open Babel development headers or `libopenbabel` linkage; however, `obabel` is required at runtime for SMILES/InChI conversion, 2D/3D coordinate layout and the full 15-suite regression test.
 
 The commands below install the build dependencies on common platforms. **We will no longer support development on Windows.**
 
@@ -653,7 +675,7 @@ cp build/jchemdraft ~/Apps/JChemDraft-dev/
 
 > For a desktop icon, a menu entry and `.cdxml` file associations, create the Linux distribution with `packaging/build_linux.py`. Then run `./install.sh --prefix <directory>` as described under Linux installation.
 
-Run the following commands from the repository root. When updating the manuals, edit both TeX masters in TeXstudio. Each uses the language and project version in its filename, as in `JChemDraft_EN_Manual_0.9.0.tex`. For a new release, update the version in both filenames and on both covers to match `CMakeLists.txt`. Each generated Markdown or PDF file takes its name from the corresponding master.
+Run the following commands from the repository root. When updating the manuals, edit both TeX masters in TeXstudio. Each uses the language and project version in its filename, as in `JChemDraft_EN_Manual_1.0.0.tex`. For a new release, update the version in both filenames and on both covers to match `CMakeLists.txt`. Each generated Markdown or PDF file takes its name from the corresponding master.
 
 | **Command** | **Result** |
 | --- | --- |

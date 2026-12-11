@@ -8,7 +8,7 @@
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20MacOS%20arm64%20%7C%20Windows%20x64-brightgreen.svg)](#从源码编译与运行测试)
 
-[English README](README.md) | [中文用户手册 (PDF)](docs/manual/JChemDraft_CN_Manual_0.9.0.pdf) | [English Manual (PDF)](docs/manual/JChemDraft_EN_Manual_0.9.0.pdf) | [更新日志](CHANGELOG.md) | [第三方许可声明](THIRD_PARTY_LICENSES.md) | [源码获取说明](SOURCE-AVAILABILITY.md)
+[English README](README.md) | [中文用户手册 (PDF)](docs/manual/JChemDraft_CN_Manual_1.0.0.pdf) | [English Manual (PDF)](docs/manual/JChemDraft_EN_Manual_1.0.0.pdf) | [更新日志](CHANGELOG.md) | [第三方许可声明](THIRD_PARTY_LICENSES.md) | [源码获取说明](SOURCE-AVAILABILITY.md)
 
 <p align="center">
   <img src="docs/manual/figures/main_window.png" alt="JChemDraft MacOS 版本主界面" width="100%">

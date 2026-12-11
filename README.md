@@ -2,8 +2,8 @@
 
 **Native Cross-Platform C++20 and Fully Instanced Vulkan SDF Editor for drawing 2D Chemical Structures, Stereochemical Conformations, and Reaction Mechanisms**
 
-[![ChemRxiv Preprint](https://img.shields.io/badge/ChemRxiv-10.26434%2Fchemrxiv.15013510%2Fv1-2b6cb0.svg)](https://doi.org/10.26434/chemrxiv.15013510/v1)
-[![Zenodo](https://zenodo.org/badge/DOI/10.5281/zenodo.24890029.svg)](https://zenodo.org/records/24890029)
+[![ChemRxiv Preprint](https://img.shields.io/badge/ChemRxiv-10.26434%2Fchemrxiv.15013510%2Fv2-2b6cb0.svg)](https://doi.org/10.26434/chemrxiv.15013510/v2)
+[![Zenodo](https://zenodo.org/badge/DOI/10.5281/zenodo.25085638.svg)](https://doi.org/10.5281/zenodo.25085638)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-blue.svg)](LICENSE)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20MacOS%20arm64%20%7C%20Windows%20x64-brightgreen.svg)](#building-from-source-and-running-tests)
@@ -133,7 +133,7 @@ JChemDraft builds upon or acknowledges the following open-source software projec
 
 - **License:** **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**. Full license text is provided in [`LICENSE`](LICENSE); verbatim third-party license texts reside in [`LICENSES/`](LICENSES/); component attributions and the process-isolated `obabel` and `jchemdraft-opsin` boundaries are documented in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md); binary-release corresponding-source procedures are described in [`SOURCE-AVAILABILITY.md`](SOURCE-AVAILABILITY.md).
 - **Contributing & Security:** See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md).
-- **Author:** **Jimmy Chen** (Project Page: [www.hajimmy.top/jchemdraft](https://www.hajimmy.top/jchemdraft)); Preprint DOI: [10.26434/chemrxiv.15013510/v1](https://doi.org/10.26434/chemrxiv.15013510/v1); Zenodo software archive: [10.5281/zenodo.24890029](https://zenodo.org/records/24890029) (Concept DOI: [10.5281/zenodo.24877397](https://doi.org/10.5281/zenodo.24877397)); machine-readable citation metadata is provided in [`CITATION.cff`](CITATION.cff).
+- **Author:** **Jimmy Chen** (Project Page: [www.hajimmy.top/jchemdraft](https://www.hajimmy.top/jchemdraft)); Preprint DOI: [10.26434/chemrxiv.15013510/v2](https://doi.org/10.26434/chemrxiv.15013510/v2); Zenodo software archive: [10.5281/zenodo.25085638](https://doi.org/10.5281/zenodo.25085638) (Concept DOI: [10.5281/zenodo.24877397](https://doi.org/10.5281/zenodo.24877397)); machine-readable citation metadata is provided in [`CITATION.cff`](CITATION.cff).
 
 ---
 
@@ -141,7 +141,7 @@ JChemDraft builds upon or acknowledges the following open-source software projec
 
 If JChemDraft is helpful in your research, teaching, or publications, **please cite the ChemRxiv preprint first**; you may also cite the Zenodo software archive for a specific release version:
 
-**Preferred Citation (ChemRxiv Preprint):**
+**Preferred Citation (ChemRxiv Preprint v2):**
 
 ```bibtex
 @article{chen2026jchemdraft_preprint,
@@ -149,12 +149,12 @@ If JChemDraft is helpful in your research, teaching, or publications, **please c
   title        = {{JChemDraft: A Native Cross-Platform 2D Chemical Structure Editor with Instanced Vulkan SDF Rendering}},
   year         = {2026},
   journal      = {ChemRxiv},
-  doi          = {10.26434/chemrxiv.15013510/v1},
-  url          = {https://doi.org/10.26434/chemrxiv.15013510/v1}
+  doi          = {10.26434/chemrxiv.15013510/v2},
+  url          = {https://doi.org/10.26434/chemrxiv.15013510/v2}
 }
 ```
 
-**Software Archive Citation (Zenodo v0.9.0):**
+**Software Archive Citation (Zenodo v1.0.0):**
 
 ```bibtex
 @software{chen2026jchemdraft,
@@ -162,8 +162,8 @@ If JChemDraft is helpful in your research, teaching, or publications, **please c
   title        = {{JChemDraft: Native Cross-Platform C++20 and Vulkan SDF 2D Chemical Structure Editor}},
   year         = {2026},
   publisher    = {Zenodo},
-  version      = {0.9.0},
-  doi          = {10.5281/zenodo.24890029},
-  url          = {https://zenodo.org/records/24890029}
+  version      = {1.0.0},
+  doi          = {10.5281/zenodo.25085638},
+  url          = {https://doi.org/10.5281/zenodo.25085638}
 }
 ```

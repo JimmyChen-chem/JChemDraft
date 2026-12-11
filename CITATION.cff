@@ -10,17 +10,20 @@ authors:
     email: "jimmy@hajimmy.top"
     website: "https://www.hajimmy.top/jchemdraft"
 version: "1.0.0"
-doi: "10.5281/zenodo.24877397"
+doi: "10.5281/zenodo.25085638"
 identifiers:
   - type: doi
-    value: "10.26434/chemrxiv.15013510/v1"
-    description: "ChemRxiv Preprint DOI (Preferred Citation)"
+    value: "10.26434/chemrxiv.15013510/v2"
+    description: "ChemRxiv Preprint DOI v2 (Preferred Citation)"
   - type: doi
-    value: "10.5281/zenodo.24890029"
-    description: "Zenodo Version DOI for v0.9.0 (https://zenodo.org/records/24890029)"
+    value: "10.5281/zenodo.25085638"
+    description: "Zenodo Version DOI for v1.0.0 (https://doi.org/10.5281/zenodo.25085638)"
   - type: doi
     value: "10.5281/zenodo.24877397"
     description: "Zenodo Concept DOI (resolves to the latest version)"
+  - type: doi
+    value: "10.5281/zenodo.24890029"
+    description: "Zenodo Version DOI for v0.9.0"
   - type: doi
     value: "10.5281/zenodo.24889607"
     description: "Zenodo Version DOI for v0.8.0"
@@ -36,8 +39,8 @@ preferred-citation:
   title: "JChemDraft: A Native Cross-Platform 2D Chemical Structure Editor with Instanced Vulkan SDF Rendering"
   journal: "ChemRxiv"
   year: 2026
-  doi: "10.26434/chemrxiv.15013510/v1"
-  url: "https://doi.org/10.26434/chemrxiv.15013510/v1"
+  doi: "10.26434/chemrxiv.15013510/v2"
+  url: "https://doi.org/10.26434/chemrxiv.15013510/v2"
 date-released: "2026-12-11"
 license: GPL-3.0-or-later
 repository-code: "https://github.com/JimmyChen-chem/JChemDraft"

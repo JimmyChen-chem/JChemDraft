@@ -687,6 +687,11 @@ cp build/jchemdraft ~/Apps/JChemDraft-dev/
 | `python3 docs/manual/tex2md.py` | 从当前项目版本的两份 TeX 正本生成中英文 Markdown 手册 |
 | `python3 docs/manual/tex2md.py --pdf` | 更新两份 Markdown，并用 XeLaTeX 从各自的正本编译中英文 PDF |
 
-## 致谢与 AI 辅助开发声明
+## 致谢与引用
 
-本项目由 Jimmy Chen 独立构思、设计架构、撰写中英文用户手册，并主导全部调试、审查与验证；软件代码实现阶段在作者指导下借助了 Gemini、Claude、GPT 等 AI 编程工具辅助生成，所有功能均经人工复核与自动化回归测试验证。同时感谢实验室的 Ning Gao 师兄参与测试，感谢 Rongchen Liu 提供资金支持。感谢各位用户的使用，如果本项目对您的科研或教学有帮助，欢迎依据 `CITATION.cff` 规范引用！如有问题，请联系：`jimmy@hajimmy.top`。
+本项目由 Jimmy Chen 独立构思、设计架构、撰写中英文用户手册，并主导全部调试、审查与验证；软件代码实现阶段在作者指导下借助了 Gemini、Claude、GPT 等 AI 编程工具辅助生成，所有功能均经人工复核与自动化回归测试验证。同时感谢实验室的 Ning Gao 师兄参与测试，感谢 Rongchen Liu 提供资金支持。感谢各位用户的使用，如果本项目对您的科研或教学有帮助，**请优先引用我们的 ChemRxiv 预印本论文（v2）**（详见 `CITATION.cff`）：
+
+- **推荐优先引用（ChemRxiv Preprint v2）**：Chen, J. (2026). *JChemDraft: A Native Cross-Platform 2D Chemical Structure Editor with Instanced Vulkan SDF Rendering*. ChemRxiv. DOI: `10.26434/chemrxiv.15013510/v2`（`https://doi.org/10.26434/chemrxiv.15013510/v2`）。
+- **软件归档引用（Zenodo v1.0.0）**：Chen, J. (2026). *JChemDraft: Native Cross-Platform C++20 and Vulkan SDF 2D Chemical Structure Editor* (Version 1.0.0) [Computer software]. Zenodo. DOI: `10.5281/zenodo.25085638`（永久总 DOI：`10.5281/zenodo.24877397`）。
+
+如有问题，请联系：`jimmy@hajimmy.top`。

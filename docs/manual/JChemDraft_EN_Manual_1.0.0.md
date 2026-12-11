@@ -684,6 +684,11 @@ Run the following commands from the repository root. When updating the manuals, 
 | `python3 docs/manual/tex2md.py` | Updates the Chinese and English Markdown manuals from the TeX masters for the current project version. |
 | `python3 docs/manual/tex2md.py --pdf` | Updates both Markdown manuals and uses XeLaTeX to compile both PDFs from the same masters. |
 
-## Acknowledgements and AI Assistance Disclosure
+## Acknowledgements and Citation
 
-Jimmy Chen conceived JChemDraft, designed its architecture, authored the Chinese and English user manuals, and directed, debugged, and verified the implementation. AI coding tools (Gemini, Claude, and GPT) were used under the author's direction to assist with code generation; all features were reviewed manually and verified through the automated regression suite. We thank Ning Gao from our lab for testing and Rongchen Liu for financial support. Thank you for using JChemDraft. If it helps your research, please cite it using `CITATION.cff`. For questions, contact Jimmy Chen at `jimmy@hajimmy.top`.
+Jimmy Chen conceived JChemDraft, designed its architecture, authored the Chinese and English user manuals, and directed, debugged, and verified the implementation. AI coding tools (Gemini, Claude, and GPT) were used under the author's direction to assist with code generation; all features were reviewed manually and verified through the automated regression suite. We thank Ning Gao from our lab for testing and Rongchen Liu for financial support. Thank you for using JChemDraft. If it helps your research or teaching, **please cite our ChemRxiv preprint (v2) first** (see also `CITATION.cff`):
+
+- **Preferred Citation (ChemRxiv Preprint v2):** Chen, J. (2026). *JChemDraft: A Native Cross-Platform 2D Chemical Structure Editor with Instanced Vulkan SDF Rendering*. ChemRxiv. DOI: `10.26434/chemrxiv.15013510/v2` (`https://doi.org/10.26434/chemrxiv.15013510/v2`).
+- **Software Archive (Zenodo v1.0.0):** Chen, J. (2026). *JChemDraft: Native Cross-Platform C++20 and Vulkan SDF 2D Chemical Structure Editor* (Version 1.0.0) [Computer software]. Zenodo. DOI: `10.5281/zenodo.25085638` (Concept DOI: `10.5281/zenodo.24877397`).
+
+For questions, contact Jimmy Chen at `jimmy@hajimmy.top`.

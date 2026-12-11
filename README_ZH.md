@@ -2,8 +2,8 @@
 
 **原生跨平台 C++20 与全实例化 Vulkan SDF 二维化学结构、立体构象及化学反应机理绘图软件**
 
-[![ChemRxiv Preprint](https://img.shields.io/badge/ChemRxiv-10.26434%2Fchemrxiv.15013510%2Fv1-2b6cb0.svg)](https://doi.org/10.26434/chemrxiv.15013510/v1)
-[![Zenodo](https://zenodo.org/badge/DOI/10.5281/zenodo.24890029.svg)](https://zenodo.org/records/24890029)
+[![ChemRxiv Preprint](https://img.shields.io/badge/ChemRxiv-10.26434%2Fchemrxiv.15013510%2Fv2-2b6cb0.svg)](https://doi.org/10.26434/chemrxiv.15013510/v2)
+[![Zenodo](https://zenodo.org/badge/DOI/10.5281/zenodo.25085638.svg)](https://doi.org/10.5281/zenodo.25085638)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-blue.svg)](LICENSE)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20MacOS%20arm64%20%7C%20Windows%20x64-brightgreen.svg)](#从源码编译与运行测试)
@@ -133,7 +133,7 @@ JChemDraft 的开发参考或集成了以下开源软件、图形学算法与国
 
 - **开源协议**：**GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**，完整正文见 [`LICENSE`](LICENSE)，第三方完整许可正文见 [`LICENSES/`](LICENSES/)，组件与独立 `obabel` 及 `jchemdraft-opsin` 边界说明见 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)，二进制发版对应源码政策见 [`SOURCE-AVAILABILITY.md`](SOURCE-AVAILABILITY.md)。
 - **贡献与安全报告**：见 [`CONTRIBUTING.md`](CONTRIBUTING.md) 与 [`SECURITY.md`](SECURITY.md)。
-- **作者**：**Jimmy Chen**（项目介绍页：[www.hajimmy.top/jchemdraft](https://www.hajimmy.top/jchemdraft)），预印本 DOI：[10.26434/chemrxiv.15013510/v1](https://doi.org/10.26434/chemrxiv.15013510/v1)，Zenodo 软件归档：[10.5281/zenodo.24890029](https://zenodo.org/records/24890029)（永久总 DOI：[10.5281/zenodo.24877397](https://doi.org/10.5281/zenodo.24877397)），引用元数据见 [`CITATION.cff`](CITATION.cff)。
+- **作者**：**Jimmy Chen**（项目介绍页：[www.hajimmy.top/jchemdraft](https://www.hajimmy.top/jchemdraft)），预印本 DOI：[10.26434/chemrxiv.15013510/v2](https://doi.org/10.26434/chemrxiv.15013510/v2)，Zenodo 软件归档：[10.5281/zenodo.25085638](https://doi.org/10.5281/zenodo.25085638)（永久总 DOI：[10.5281/zenodo.24877397](https://doi.org/10.5281/zenodo.24877397)），引用元数据见 [`CITATION.cff`](CITATION.cff)。
 
 ---
 
@@ -141,7 +141,7 @@ JChemDraft 的开发参考或集成了以下开源软件、图形学算法与国
 
 如果 JChemDraft 对您的科研作图、课程教学或论文发表有所助益，**请优先引用 ChemRxiv 预印本论文**；如需引用特定软件发行版，亦可附注 Zenodo 软件归档记录：
 
-**推荐优先引用（ChemRxiv Preprint）：**
+**推荐优先引用（ChemRxiv Preprint v2）：**
 
 ```bibtex
 @article{chen2026jchemdraft_preprint,
@@ -149,12 +149,12 @@ JChemDraft 的开发参考或集成了以下开源软件、图形学算法与国
   title        = {{JChemDraft: A Native Cross-Platform 2D Chemical Structure Editor with Instanced Vulkan SDF Rendering}},
   year         = {2026},
   journal      = {ChemRxiv},
-  doi          = {10.26434/chemrxiv.15013510/v1},
-  url          = {https://doi.org/10.26434/chemrxiv.15013510/v1}
+  doi          = {10.26434/chemrxiv.15013510/v2},
+  url          = {https://doi.org/10.26434/chemrxiv.15013510/v2}
 }
 ```
 
-**软件归档引用（Zenodo v0.9.0）：**
+**软件归档引用（Zenodo v1.0.0）：**
 
 ```bibtex
 @software{chen2026jchemdraft,
@@ -162,8 +162,8 @@ JChemDraft 的开发参考或集成了以下开源软件、图形学算法与国
   title        = {{JChemDraft: Native Cross-Platform C++20 and Vulkan SDF 2D Chemical Structure Editor}},
   year         = {2026},
   publisher    = {Zenodo},
-  version      = {0.9.0},
-  doi          = {10.5281/zenodo.24890029},
-  url          = {https://zenodo.org/records/24890029}
+  version      = {1.0.0},
+  doi          = {10.5281/zenodo.25085638},
+  url          = {https://doi.org/10.5281/zenodo.25085638}
 }
 ```

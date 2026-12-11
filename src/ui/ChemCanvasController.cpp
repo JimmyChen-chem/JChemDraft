@@ -26,6 +26,16 @@ namespace {
 std::atomic<uint64_t> g_clipboardStageGen{0};
 constexpr uint64_t kClipboardPngUpgradeSlot = 0x4A4344504E475550ULL;
 
+void setClipboardPng(QMimeData* mime, const QByteArray& pngBytes, [[maybe_unused]] const QImage& image) {
+    mime->setData(QStringLiteral("image/png"), pngBytes);
+#ifdef Q_OS_WIN
+    mime->setData(QStringLiteral("PNG"), pngBytes);
+#elif defined(Q_OS_MACOS)
+    // Cocoa can offer a native image alongside the original PNG with its editable metadata.
+    mime->setImageData(image);
+#endif
+}
+
 void populateCdxmlClipboardAliases(QMimeData* mime, const QByteArray& cdxmlBytes) {
     if (!mime || cdxmlBytes.isEmpty()) return;
     mime->setData(QStringLiteral("chemical/x-cdxml"), cdxmlBytes);
@@ -3166,10 +3176,7 @@ bool ChemCanvasController::copySelectionAs(ClipboardCopyFormat fmt) {
                 dst->setData(QStringLiteral("image/svg+xml"), svgPayload);
                 dst->setData(QStringLiteral("image/x-inkscape-svg"), svgPayload);
                 if (!pngPayload.isEmpty()) {
-                    dst->setData(QStringLiteral("image/png"), pngPayload);
-#ifdef Q_OS_WIN
-                    dst->setData(QStringLiteral("PNG"), pngPayload);
-#endif
+                    setClipboardPng(dst, pngPayload, quickPng);
                 }
                 populateCdxmlClipboardAliases(dst, cdxmlBytes);
                 if (!molBytes.isEmpty()) {
@@ -3192,7 +3199,7 @@ bool ChemCanvasController::copySelectionAs(ClipboardCopyFormat fmt) {
                 const StyleSheet styleSnap = style_;
                 const std::string pngEmbedBase = hasChemContent ? embedCdxmlBase : std::string{};
                 QTimer::singleShot(0, this, [stageGen, tokenBytes, stage1SvgBytes, embedCdxmlBase, cdxmlBytes, molBytes,
-                                             pngEmbedBase, quickPngBytes, needs4kPng, hasEmbeddedImages,
+                                             pngEmbedBase, quickPngBytes, quickPng, needs4kPng, hasEmbeddedImages,
                                              sub = std::move(sub), styleSnap, bounds, autoSub, selfPtr]() mutable {
                     if (g_clipboardStageGen.load(std::memory_order_acquire) != stageGen) return;
                     QClipboard* cbNow = QApplication::clipboard();
@@ -3210,10 +3217,7 @@ bool ChemCanvasController::copySelectionAs(ClipboardCopyFormat fmt) {
                         upgraded->setData(QStringLiteral("image/svg+xml"), finalSvgBytes);
                         upgraded->setData(QStringLiteral("image/x-inkscape-svg"), finalSvgBytes);
                         if (!quickPngBytes.isEmpty()) {
-                            upgraded->setData(QStringLiteral("image/png"), quickPngBytes);
-#ifdef Q_OS_WIN
-                            upgraded->setData(QStringLiteral("PNG"), quickPngBytes);
-#endif
+                            setClipboardPng(upgraded, quickPngBytes, quickPng);
                         }
                         populateCdxmlClipboardAliases(upgraded, cdxmlBytes);
                         if (!molBytes.isEmpty()) upgraded->setData(QStringLiteral("chemical/x-mdl-molfile"), molBytes);
@@ -3244,7 +3248,7 @@ bool ChemCanvasController::copySelectionAs(ClipboardCopyFormat fmt) {
                             if (!app || QCoreApplication::closingDown()) return;
                             QMetaObject::invokeMethod(
                                 app,
-                                [stageGen, tokenBytes, finalSvgBytes, cdxmlBytes, molBytes, ba, selfPtr]() {
+                                [stageGen, tokenBytes, finalSvgBytes, cdxmlBytes, molBytes, ba, ultraPng, selfPtr]() {
                                     if (g_clipboardStageGen.load(std::memory_order_acquire) != stageGen) return;
                                     QClipboard* cb = QApplication::clipboard();
                                     if (!cb) return;
@@ -3256,10 +3260,7 @@ bool ChemCanvasController::copySelectionAs(ClipboardCopyFormat fmt) {
                                     upgraded->setData(QStringLiteral("application/x-jchemdraft-token"), tokenBytes);
                                     upgraded->setData(QStringLiteral("image/svg+xml"), finalSvgBytes);
                                     upgraded->setData(QStringLiteral("image/x-inkscape-svg"), finalSvgBytes);
-                                    upgraded->setData(QStringLiteral("image/png"), ba);
-#ifdef Q_OS_WIN
-                                    upgraded->setData(QStringLiteral("PNG"), ba);
-#endif
+                                    setClipboardPng(upgraded, ba, ultraPng);
                                     populateCdxmlClipboardAliases(upgraded, cdxmlBytes);
                                     if (!molBytes.isEmpty()) {
                                         upgraded->setData(QStringLiteral("chemical/x-mdl-molfile"), molBytes);
@@ -3315,10 +3316,7 @@ bool ChemCanvasController::copySelectionAs(ClipboardCopyFormat fmt) {
                     pngBytes = ClipboardCodec::embedCdxmlInPng(pngBytes, xml);
                 }
             }
-            mime->setData(QStringLiteral("image/png"), pngBytes);
-#ifdef Q_OS_WIN
-            mime->setData(QStringLiteral("PNG"), pngBytes);
-#endif
+            setClipboardPng(mime, pngBytes, img);
             if (!ClipboardCodec::publishClipboardMimeData(mime)) return false;
             emit statusMessageRequested(i18n::tr(language_, "已复制为 4K 超清全透明底 PNG"));
             return true;
@@ -3335,10 +3333,7 @@ bool ChemCanvasController::copySelectionAs(ClipboardCopyFormat fmt) {
                     pngBytes = ClipboardCodec::embedCdxmlInPng(pngBytes, xml);
                 }
             }
-            mime->setData(QStringLiteral("image/png"), pngBytes);
-#ifdef Q_OS_WIN
-            mime->setData(QStringLiteral("PNG"), pngBytes);
-#endif
+            setClipboardPng(mime, pngBytes, img);
 #ifndef Q_OS_MACOS
             mime->setImageData(img);
 #endif

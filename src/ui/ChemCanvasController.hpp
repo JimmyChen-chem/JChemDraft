@@ -313,7 +313,9 @@ public:
                              float fontSizePt = 0.0f,
                              std::optional<ColorRGBA> customColor = std::nullopt,
                              CaptionOwnerKind newOwnerKind = CaptionOwnerKind::None,
-                             uint32_t newOwnerId = 0);
+                             uint32_t newOwnerId = 0,
+                             std::optional<float> wrapWidthPt = std::nullopt,
+                             std::optional<float> boxHeightPt = std::nullopt);
 
     void newEmptyDocument();
     void generateMultiPageStressBenchmark(uint32_t pageRows = 4, uint32_t pageCols = 5);
@@ -396,6 +398,9 @@ private:
         ResizeImageCorner,
         StretchImageEdge,
         RotateImage,
+        ResizeCaptionCorner,
+        StretchCaptionEdge,
+        RotateCaption,
         CropImageHandle,
         MoveImageCropRect,
         SproutOrDrawBond,
@@ -505,6 +510,13 @@ private:
     Rect2D dragImageOrigRect_{};
     float dragImageOrigRotDeg_ = 0.0f;
     float dragImageStartAngleRad_ = 0.0f;
+    Rect2D dragCaptionOrigBox_{};
+    float dragCaptionOrigAngleRad_ = 0.0f;
+    float dragCaptionStartAngleRad_ = 0.0f;
+    float dragCaptionOrigWrapW_ = 0.0f;
+    float dragCaptionOrigBoxH_ = 0.0f;
+    Vec2 dragCaptionOrigPos_{};
+    Vec2 dragArrowMidGrabOffset_{};
     Rect2D dragCropOrigUv_{0.0f, 0.0f, 1.0f, 1.0f};
     Vec2 dragBarbBaseV0_{};
     Vec2 dragBarbTipPt_{};

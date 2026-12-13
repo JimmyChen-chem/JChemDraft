@@ -1246,10 +1246,51 @@ void ChemGraph::rebuildLookupTables() {
     for (size_t i = 0; i < images_.size(); ++i) imageIndexById_[images_[i].id] = i;
 }
 
-void ChemGraph::syncAttachedSymbols() {
+namespace {
+const AtomLabelElementSpan* findAttachedElementSpan(const AtomLabelElementsLayout& lay,
+                                                    const ChemSymbolAnnotation& s) {
+    if (s.attachedElementOccurrence < 0 || s.attachedElementSymbol.empty()) return nullptr;
+    int sameSymTotal = 0;
+    for (const auto& sp : lay.elements) {
+        if (sp.symbol == s.attachedElementSymbol) ++sameSymTotal;
+    }
+    int targetOcc = int(s.attachedElementOccurrence);
+    if (lay.reversedBidirectional != s.attachedLabelWasReversed && sameSymTotal > 1) {
+        targetOcc = sameSymTotal - 1 - targetOcc;
+    }
+    for (const auto& sp : lay.elements) {
+        if (sp.symbol == s.attachedElementSymbol && sp.occurrenceIndex == targetOcc) {
+            return &sp;
+        }
+    }
+    for (const auto& sp : lay.elements) {
+        if (sp.symbol == s.attachedElementSymbol) {
+            return &sp;
+        }
+    }
+    return nullptr;
+}
+} // namespace
+
+void ChemGraph::syncAttachedSymbols(const std::string& defaultFontFamily,
+                                    float defaultFontSizePt,
+                                    bool globalAutoSubscript,
+                                    bool reanchorElements,
+                                    const std::unordered_set<uint32_t>* reanchorOnlyAtoms) {
     for (auto& s : symbols_) {
         if (s.attachedAtomId != 0) {
             if (const Atom* a = findAtom(s.attachedAtomId)) {
+                const bool allowReanchor = reanchorElements &&
+                    (!reanchorOnlyAtoms || reanchorOnlyAtoms->count(a->id) > 0);
+                if (allowReanchor && s.attachedElementOccurrence >= 0 && !s.attachedElementSymbol.empty()) {
+                    const AtomLabelElementsLayout lay = locateAtomLabelElements(
+                        *this, *a, defaultFontFamily, defaultFontSizePt, globalAutoSubscript);
+                    if (const AtomLabelElementSpan* matched = findAttachedElementSpan(lay, s)) {
+                        s.pos = matched->centerPt + s.attachedElementRelOffsetPt;
+                        s.offsetFromAtom = s.pos - a->pos;
+                        continue;
+                    }
+                }
                 s.pos = a->pos + s.offsetFromAtom;
             }
         }
@@ -1735,12 +1776,14 @@ bool ChemGraph::formatAtomLabel(uint32_t atomId,
                     setAnchor(AtomLabelAlign::LastAtomAnchor,
                               std::max(0, revCpLen - spec.reversedAnchorLen),
                               spec.reversedAnchorLen);
+                    if (outAnchor) outAnchor->reversedBidirectional = true;
                     return true;
                 }
                 // ANY other angle (including vertical 12/6 o'clock `Ph-B(OH)2`, left, oblique, or styled):
                 // Anchor directly on the bonded leading element token (`B`, `C`, `N`, `O`, `S`, `Si`, `Mg`)!
                 outText = a->customLabel;
                 setAnchor(AtomLabelAlign::FirstAtomAnchor, 0, spec.forwardAnchorLen);
+                if (outAnchor) outAnchor->reversedBidirectional = false;
                 return true;
             }
             if (plain == spec.reversed) {
@@ -1748,6 +1791,7 @@ bool ChemGraph::formatAtomLabel(uint32_t atomId,
                     std::string fwd = spec.forward;
                     outText = rewrapSimpleOuterStyleTags(fwd, outerBold, outerItalic);
                     setAnchor(AtomLabelAlign::FirstAtomAnchor, 0, spec.forwardAnchorLen);
+                    if (outAnchor) outAnchor->reversedBidirectional = false;
                     return true;
                 }
                 outText = a->customLabel;
@@ -1755,6 +1799,7 @@ bool ChemGraph::formatAtomLabel(uint32_t atomId,
                 setAnchor(AtomLabelAlign::LastAtomAnchor,
                           std::max(0, plainCpLen - spec.reversedAnchorLen),
                           spec.reversedAnchorLen);
+                if (outAnchor) outAnchor->reversedBidirectional = true;
                 return true;
             }
         }
@@ -2329,7 +2374,20 @@ void ChemGraph::translateAtoms(const std::vector<uint32_t>& atomIds, Vec2 delta)
         if (Atom* a = findAtomMutable(id)) a->pos += delta;
     }
     syncMultiAttachmentNodes();
-    syncAttachedSymbols();
+    // Rigidly translated fragments keep pure offset (zero font-style jitter), while partial-molecule drags
+    // that change an atom's bond directions (e.g. COOH <-> HOOC) reanchor element-targeted symbols!
+    std::unordered_set<uint32_t> partialAtoms;
+    for (const auto& s : symbols_) {
+        if (s.attachedAtomId == 0 || s.attachedElementOccurrence < 0) continue;
+        const bool selfMoved = movedSet.count(s.attachedAtomId) > 0;
+        for (uint32_t nb : neighborAtoms(s.attachedAtomId)) {
+            if ((movedSet.count(nb) > 0) != selfMoved) {
+                partialAtoms.insert(s.attachedAtomId);
+                break;
+            }
+        }
+    }
+    syncAttachedSymbols("Arial", 10.0f, true, !partialAtoms.empty(), partialAtoms.empty() ? nullptr : &partialAtoms);
     syncOwnedCaptions(movedSet, {}, {});
     bumpRevision();
 }
@@ -2345,8 +2403,10 @@ void ChemGraph::rotateAtoms(const std::vector<uint32_t>& atomIds, Vec2 pivot, fl
     syncMultiAttachmentNodes();
     for (auto& s : symbols_) {
         if (s.attachedAtomId != 0 && rotSet.count(s.attachedAtomId)) {
-            s.offsetFromAtom = s.offsetFromAtom.rotated(radians);
-            s.angleRad += radians;
+            if (s.attachedElementOccurrence < 0) {
+                s.offsetFromAtom = s.offsetFromAtom.rotated(radians);
+                s.angleRad += radians;
+            }
         }
     }
     for (auto& tc : captions_) {
@@ -2358,7 +2418,11 @@ void ChemGraph::rotateAtoms(const std::vector<uint32_t>& atomIds, Vec2 pivot, fl
             }
         }
     }
-    syncAttachedSymbols();
+    std::unordered_set<uint32_t> affectedAtoms = rotSet;
+    for (uint32_t id : rotSet) {
+        for (uint32_t nb : neighborAtoms(id)) affectedAtoms.insert(nb);
+    }
+    syncAttachedSymbols("Arial", 10.0f, true, true, &affectedAtoms);
     syncOwnedCaptions(rotSet, {}, {});
     bumpRevision();
 }
@@ -2382,7 +2446,11 @@ void ChemGraph::scaleAtoms(const std::vector<uint32_t>& atomIds, Vec2 pivot, flo
             }
         }
     }
-    syncAttachedSymbols();
+    std::unordered_set<uint32_t> affectedAtoms = scSet;
+    for (uint32_t id : scSet) {
+        for (uint32_t nb : neighborAtoms(id)) affectedAtoms.insert(nb);
+    }
+    syncAttachedSymbols("Arial", 10.0f, true, true, &affectedAtoms);
     syncOwnedCaptions(scSet, {}, {});
     bumpRevision();
 }
@@ -2400,7 +2468,11 @@ void ChemGraph::tiltPerspectiveY(const std::vector<uint32_t>& atomIds, float ySc
             a->pos.y = midY + (a->pos.y - midY) * yScaleFactor;
         }
     }
-    syncAttachedSymbols();
+    std::unordered_set<uint32_t> affectedAtoms = tSet;
+    for (uint32_t id : tSet) {
+        for (uint32_t nb : neighborAtoms(id)) affectedAtoms.insert(nb);
+    }
+    syncAttachedSymbols("Arial", 10.0f, true, true, &affectedAtoms);
     syncOwnedCaptions(tSet, {}, {});
     bumpRevision();
 }
@@ -2418,7 +2490,18 @@ void ChemGraph::translateSelection(const GraphSelectionSet& sel, Vec2 delta) {
         if (Atom* a = findAtomMutable(aid)) a->pos += delta;
     }
     syncMultiAttachmentNodes();
-    syncAttachedSymbols();
+    std::unordered_set<uint32_t> partialAtoms;
+    for (const auto& s : symbols_) {
+        if (s.attachedAtomId == 0 || s.attachedElementOccurrence < 0) continue;
+        const bool selfMoved = effAtoms.count(s.attachedAtomId) > 0;
+        for (uint32_t nb : neighborAtoms(s.attachedAtomId)) {
+            if ((effAtoms.count(nb) > 0) != selfMoved) {
+                partialAtoms.insert(s.attachedAtomId);
+                break;
+            }
+        }
+    }
+    syncAttachedSymbols("Arial", 10.0f, true, !partialAtoms.empty(), partialAtoms.empty() ? nullptr : &partialAtoms);
     for (uint32_t arid : sel.arrows) {
         if (ReactionArrow* ar = findArrowMutable(arid)) {
             ar->p0 += delta; ar->p1 += delta; ar->p2 += delta; ar->p3 += delta;
@@ -2449,7 +2532,12 @@ void ChemGraph::translateSelection(const GraphSelectionSet& sel, Vec2 delta) {
             if (s->attachedAtomId == 0 || !effAtoms.count(s->attachedAtomId)) {
                 s->pos += delta;
                 if (s->attachedAtomId != 0) {
-                    if (const Atom* a = findAtom(s->attachedAtomId)) s->offsetFromAtom = s->pos - a->pos;
+                    if (const Atom* a = findAtom(s->attachedAtomId)) {
+                        s->offsetFromAtom = s->pos - a->pos;
+                        if (s->attachedElementOccurrence >= 0 && !s->attachedElementSymbol.empty()) {
+                            s->attachedElementRelOffsetPt += delta;
+                        }
+                    }
                 }
             }
         }
@@ -2507,18 +2595,36 @@ void ChemGraph::scaleSelection(const GraphSelectionSet& sel, Vec2 pivot, float s
         }
     }
     syncMultiAttachmentNodes();
-    syncAttachedSymbols();
+    std::unordered_set<uint32_t> affectedAtoms = effAtoms;
+    for (uint32_t aid : effAtoms) {
+        for (uint32_t nb : neighborAtoms(aid)) affectedAtoms.insert(nb);
+    }
+    if (!affectedAtoms.empty()) {
+        syncAttachedSymbols("Arial", 10.0f, true, true, &affectedAtoms);
+    }
 
     for (uint32_t sid : sel.symbols) {
         if (ChemSymbolAnnotation* s = findSymbolMutable(sid)) {
             if (s->attachedAtomId == 0 || !effAtoms.count(s->attachedAtomId)) {
                 s->pos = scalePt(s->pos);
                 if (s->attachedAtomId != 0) {
-                    if (const Atom* a = findAtom(s->attachedAtomId)) s->offsetFromAtom = s->pos - a->pos;
+                    if (const Atom* a = findAtom(s->attachedAtomId)) {
+                        s->offsetFromAtom = s->pos - a->pos;
+                        if (s->attachedElementOccurrence >= 0 && !s->attachedElementSymbol.empty()) {
+                            const AtomLabelElementsLayout lay = locateAtomLabelElements(*this, *a);
+                            if (const AtomLabelElementSpan* matched = findAttachedElementSpan(lay, *s)) {
+                                s->attachedElementRelOffsetPt = s->pos - matched->centerPt;
+                            }
+                        }
+                    }
                 }
             } else {
                 s->offsetFromAtom = s->offsetFromAtom * scaleFactor;
-                syncAttachedSymbols();
+                if (s->attachedElementOccurrence >= 0) {
+                    s->attachedElementRelOffsetPt = s->attachedElementRelOffsetPt * scaleFactor;
+                }
+                std::unordered_set<uint32_t> singleAtom{s->attachedAtomId};
+                syncAttachedSymbols("Arial", 10.0f, true, true, &singleAtom);
             }
             s->sizePt = std::clamp(s->sizePt * scaleFactor, 4.0f, 48.0f);
             s->lineWidthPt = std::clamp(s->lineWidthPt * scaleFactor, 0.25f, 4.0f);
@@ -2534,6 +2640,8 @@ void ChemGraph::scaleSelection(const GraphSelectionSet& sel, Vec2 pivot, float s
         if (TextCaption* tc = findCaptionMutable(tcid)) {
             tc->pos = scalePt(tc->pos);
             tc->fontSizePt = std::clamp(tc->fontSizePt * scaleFactor, 4.5f, 48.0f);
+            if (tc->wrapWidthPt > 0.5f) tc->wrapWidthPt = std::clamp(tc->wrapWidthPt * scaleFactor, 16.0f, 2000.0f);
+            if (tc->boxHeightPt > 0.5f) tc->boxHeightPt = std::clamp(tc->boxHeightPt * scaleFactor, 10.0f, 2000.0f);
             tc->localOffsetPt = tc->localOffsetPt * scaleFactor;
         }
     }
@@ -2594,8 +2702,10 @@ void ChemGraph::flipAtomsHorizontal(const std::vector<uint32_t>& atomIds, float 
     }
     for (auto& s : symbols_) {
         if (s.attachedAtomId != 0 && fSet.count(s.attachedAtomId)) {
-            s.offsetFromAtom.x = -s.offsetFromAtom.x;
-            s.angleRad = kPi - s.angleRad;
+            if (s.attachedElementOccurrence < 0) {
+                s.offsetFromAtom.x = -s.offsetFromAtom.x;
+                s.angleRad = kPi - s.angleRad;
+            }
         }
     }
     for (auto& tc : captions_) {
@@ -2627,8 +2737,10 @@ void ChemGraph::flipAtomsVertical(const std::vector<uint32_t>& atomIds, float mi
     }
     for (auto& s : symbols_) {
         if (s.attachedAtomId != 0 && fSet.count(s.attachedAtomId)) {
-            s.offsetFromAtom.y = -s.offsetFromAtom.y;
-            s.angleRad = -s.angleRad;
+            if (s.attachedElementOccurrence < 0) {
+                s.offsetFromAtom.y = -s.offsetFromAtom.y;
+                s.angleRad = -s.angleRad;
+            }
         }
     }
     for (auto& tc : captions_) {
@@ -2878,15 +2990,22 @@ void ChemGraph::transformAllObjects(Vec2 srcCenter, float scaleX, float scaleY, 
         tc.pos = xformPt(tc.pos);
         tc.localOffsetPt = xformVec(tc.localOffsetPt);
         tc.fontSizePt = std::max(2.0f, tc.fontSizePt * avgScale);
+        if (tc.wrapWidthPt > 0.5f) tc.wrapWidthPt = std::max(12.0f, tc.wrapWidthPt * avgScale);
+        if (tc.boxHeightPt > 0.5f) tc.boxHeightPt = std::max(8.0f, tc.boxHeightPt * avgScale);
         tc.angleRad += rotRad;
     }
     for (auto& sym : symbols_) {
         sym.pos = xformPt(sym.pos);
-        sym.offsetFromAtom = xformVec(sym.offsetFromAtom);
-        sym.angleRad += rotRad;
+        if (sym.attachedElementOccurrence >= 0) {
+            sym.attachedElementRelOffsetPt = sym.attachedElementRelOffsetPt * avgScale;
+        } else {
+            sym.offsetFromAtom = xformVec(sym.offsetFromAtom);
+            sym.angleRad += rotRad;
+        }
         sym.sizePt = std::max(1.5f, sym.sizePt * avgScale);
         sym.lineWidthPt = std::max(0.15f, sym.lineWidthPt * avgScale);
     }
+    syncAttachedSymbols();
     for (auto& ob : orbitals_) {
         ob.center = xformPt(ob.center);
         ob.angleRad += rotRad;
@@ -3080,9 +3199,10 @@ std::vector<uint32_t> ChemGraph::mergeSubgraph(const ChemGraph& sub, Vec2 offset
     return std::vector<uint32_t>(sel.atoms.begin(), sel.atoms.end());
 }
 
-Rect2D ChemGraph::computeBounds() const {
+Rect2D ChemGraph::computeBounds(const StyleSheet* style, bool globalAutoSubscript) const {
     bool init = false;
     Rect2D r{};
+    const std::string defaultFontFam = (style && !style->fontFamily.empty()) ? style->fontFamily : "Arial";
     auto addPt = [&](Vec2 p) {
         if (!init) { r = {p.x, p.y, p.x, p.y}; init = true; }
         else r.include(p);
@@ -3104,7 +3224,11 @@ Rect2D ChemGraph::computeBounds() const {
             addPt({a.pos.x + w, a.pos.y + fs * 0.7f});
         }
     }
-    for (const auto& ar : arrows_) { addPt(ar.p0); addPt(ar.p1); addPt(ar.p2); addPt(ar.p3); }
+    for (const auto& ar : arrows_) {
+        Rect2D ab = estimateArrowBounds(ar);
+        addPt({ab.minX, ab.minY});
+        addPt({ab.maxX, ab.maxY});
+    }
     for (const auto& cv : curves_) { for (const auto& p : cv.anchors) addPt(p); }
     for (const auto& bx : boxes_) { addPt({bx.rect.minX, bx.rect.minY}); addPt({bx.rect.maxX, bx.rect.maxY}); }
     for (const auto& br : brackets_) { addPt({br.rect.minX, br.rect.minY}); addPt({br.rect.maxX + 10.0f, br.rect.maxY}); }
@@ -3114,17 +3238,9 @@ Rect2D ChemGraph::computeBounds() const {
         addPt({s.pos.x + sr, s.pos.y + sr});
     }
     for (const auto& tc : captions_) {
-        std::string clean = stripChemMarkup(tc.text);
-        int lines = 1;
-        float maxEm = 0.0f, curEm = 0.0f;
-        for (unsigned char uch : clean) {
-            if (uch == '\n') { ++lines; maxEm = std::max(maxEm, curEm); curEm = 0.0f; }
-            else if (uch < 0x80) curEm += 0.58f;
-            else if ((uch & 0xC0) != 0x80) curEm += (uch >= 0xE0) ? 1.04f : 0.68f;
-        }
-        maxEm = std::max(maxEm, std::max(curEm, 1.2f));
-        addPt({tc.pos.x - 4.0f, tc.pos.y - tc.fontSizePt});
-        addPt({tc.pos.x + maxEm * tc.fontSizePt + 6.0f, tc.pos.y + float(lines) * tc.fontSizePt * 1.35f});
+        Rect2D cb = estimateCaptionWorldBounds(tc, defaultFontFam, globalAutoSubscript);
+        addPt({cb.minX - 2.0f, cb.minY - 2.0f});
+        addPt({cb.maxX + 2.0f, cb.maxY + 2.0f});
     }
     for (const auto& ob : orbitals_) {
         addPt({ob.center.x - ob.lengthPt, ob.center.y - ob.lengthPt});
@@ -3320,42 +3436,8 @@ bool ChemGraph::hasContentInRect(const Rect2D& rect, const StyleSheet* style) co
         if (boxHits({s.pos.x - sr, s.pos.y - sr, s.pos.x + sr, s.pos.y + sr})) return true;
     }
     for (const auto& tc : captions_) {
-        Rect2D capWorld = estimateCaptionWorldBounds(tc);
-        const float fs = (tc.fontSizePt > 1.0f) ? tc.fontSizePt : defaultFontSizePt;
-        const std::string& capFam = tc.fontFamily.empty() ? defaultFontFam : tc.fontFamily;
-        int lineCount = 1;
-        const float measuredW = measureTextWidthPt(
-            tc.text, fs, tc.autoFormulaSubscript, capFam, tc.bold, tc.italic, &lineCount);
-        const float lineH = fs * 1.32f;
-        const float totalH = std::max(fs * 1.25f, float(std::max(1, lineCount)) * lineH);
-        const Rect2D estLocal = estimateCaptionRect(tc);
-        Rect2D measLocal{
-            tc.pos.x - 1.5f,
-            tc.pos.y - fs * 0.95f,
-            tc.pos.x + std::max(measuredW, estLocal.width()) + 1.5f,
-            tc.pos.y - fs * 0.95f + std::max(totalH, estLocal.height()) + 1.5f
-        };
-        if (std::abs(tc.angleRad) >= 1e-4f) {
-            const Vec2 ctr = estLocal.center();
-            const float c = std::cos(tc.angleRad), s = std::sin(tc.angleRad);
-            const Vec2 corners[4] = {
-                {measLocal.minX, measLocal.minY}, {measLocal.maxX, measLocal.minY},
-                {measLocal.maxX, measLocal.maxY}, {measLocal.minX, measLocal.maxY}
-            };
-            Rect2D rotMeas{1e9f, 1e9f, -1e9f, -1e9f};
-            for (const Vec2& cp : corners) {
-                const Vec2 d = cp - ctr;
-                rotMeas.include({ctr.x + d.x * c - d.y * s, ctr.y + d.x * s + d.y * c});
-            }
-            measLocal = rotMeas;
-        }
-        if (capWorld.isValid()) {
-            capWorld.include({measLocal.minX, measLocal.minY});
-            capWorld.include({measLocal.maxX, measLocal.maxY});
-        } else {
-            capWorld = measLocal;
-        }
-        if (boxHits(capWorld)) return true;
+        Rect2D capWorld = estimateCaptionWorldBounds(tc, defaultFontFam, true);
+        if (boxHits(capWorld.expanded(1.5f))) return true;
     }
     for (const auto& ob : orbitals_) {
         if (boxHits({ob.center.x - ob.lengthPt, ob.center.y - ob.lengthPt,

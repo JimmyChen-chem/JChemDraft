@@ -203,7 +203,9 @@ void writeStyledTextElement(QXmlStreamWriter& xml,
                             bool baseItalic,
                             TextScriptMode baseScript,
                             bool autoSubscript,
-                            float angleRad = 0.0f) {
+                            float angleRad = 0.0f,
+                            float wrapWidthPt = 0.0f,
+                            const QString& lineStarts = QString()) {
     if (stripChemMarkup(markupText).empty()) return;
     xml.writeStartElement("t");
     if (xmlId != 0) xml.writeAttribute("id", QString::number(xmlId));
@@ -217,6 +219,13 @@ void writeStyledTextElement(QXmlStreamWriter& xml,
         // CDXML RotationAngle is integer degrees * 65536 (clockwise positive in Y-down paper coordinates)
         long rotFixed = std::lround(double(angleRad) * (180.0 / double(kPi)) * 65536.0);
         xml.writeAttribute("RotationAngle", QString::number(rotFixed));
+    }
+    if (wrapWidthPt > 0.5f) {
+        long wwInt = std::max<long>(12L, std::lround(double(wrapWidthPt)));
+        xml.writeAttribute("WordWrapWidth", QString::number(wwInt));
+        if (!lineStarts.isEmpty()) {
+            xml.writeAttribute("LineStarts", lineStarts);
+        }
     }
 
     const QStringList lines = QString::fromStdString(markupText).split('\n');
@@ -313,6 +322,7 @@ std::string writeStrictCdxmlString(const ChemGraph& graph, const StyleSheet& sty
         }
     }
     for (const auto& cap : graph.captions()) registerColor(cap.color);
+    for (const auto& sym : graph.symbols()) registerColor(sym.color);
     for (const auto& tp : graph.tlcPlates()) {
         for (const auto& sp : tp.spots) registerColor(sp.color);
     }
@@ -1116,9 +1126,47 @@ std::string writeStrictCdxmlString(const ChemGraph& graph, const StyleSheet& sty
         const uint32_t capXmlId = captionToXmlId[cap.id];
         const int fId = registerFont(cap.fontFamily);
         const int cIdx = registerColor(cap.color);
-        Rect2D capBox = estimateCaptionWorldBounds(cap);
+        Rect2D capBox = estimateCaptionWorldBounds(cap, style.fontFamily, true);
+        QString capLineStarts;
+        if (cap.wrapWidthPt > 0.5f) {
+            const CaptionLayout capLay = layoutTextCaption(cap, style.fontFamily, true);
+            if (capLay.lines.size() > 1) {
+                // Reconstruct exact UTF-16 character offsets in the serialized plain text for soft-wrapped lines
+                QString fullPlain;
+                const QStringList rawParas = QString::fromStdString(cap.text).split('\n');
+                for (int pi = 0; pi < rawParas.size(); ++pi) {
+                    if (pi > 0) fullPlain += QLatin1Char('\n');
+                    auto runs = parseChemRichTextLine(rawParas[pi].toStdString(), cap.bold, cap.italic, cap.scriptMode, cap.autoFormulaSubscript);
+                    for (const auto& r : runs) fullPlain += QString::fromStdString(r.utf8Text);
+                }
+                QStringList starts;
+                qsizetype cursor = 0;
+                for (size_t li = 0; li < capLay.lines.size(); ++li) {
+                    QString lnText;
+                    for (const auto& run : capLay.lines[li].runs) lnText += QString::fromStdString(run.utf8Text);
+                    if (li > 0) {
+                        if (cursor < fullPlain.size() && fullPlain[cursor] == QChar('\n')) {
+                            ++cursor; // Consume exactly one paragraph break so blank paragraphs advance uniquely
+                        } else {
+                            while (cursor < fullPlain.size() && (fullPlain[cursor] == QChar(' ') || fullPlain[cursor] == QChar('\t'))) {
+                                ++cursor;
+                            }
+                        }
+                        if (cursor > 0 && cursor <= fullPlain.size()) {
+                            starts << QString::number(cursor);
+                        }
+                    }
+                    if (!lnText.isEmpty()) {
+                        qsizetype found = fullPlain.indexOf(lnText, cursor);
+                        if (found >= 0) cursor = found + lnText.size();
+                    }
+                }
+                if (!starts.isEmpty()) capLineStarts = starts.join(QLatin1Char(' '));
+            }
+        }
         writeStyledTextElement(xml, capXmlId, cap.pos, capBox, cap.text, fId, cap.fontSizePt, cIdx,
-                               cap.bold, cap.italic, cap.scriptMode, cap.autoFormulaSubscript, cap.angleRad);
+                               cap.bold, cap.italic, cap.scriptMode, cap.autoFormulaSubscript, cap.angleRad,
+                               cap.wrapWidthPt, capLineStarts);
 
         QJsonObject co;
         co.insert("txt", QString::fromStdString(cap.text));
@@ -1126,6 +1174,11 @@ std::string writeStrictCdxmlString(const ChemGraph& graph, const StyleSheet& sty
         co.insert("p", QJsonArray{double(cap.pos.x), double(cap.pos.y)});
         co.insert("sz", double(cap.fontSizePt));
         if (std::abs(cap.angleRad) > 1e-4f) co.insert("ang", double(cap.angleRad));
+        if (cap.wrapWidthPt > 0.5f) {
+            co.insert("ww", double(cap.wrapWidthPt));
+            co.insert("sww", qint64(std::max<long>(12L, std::lround(double(cap.wrapWidthPt)))));
+        }
+        if (cap.boxHeightPt > 0.5f) co.insert("bh", double(cap.boxHeightPt));
         if (!cap.fontFamily.empty()) co.insert("fn", QString::fromStdString(cap.fontFamily));
         co.insert("sb", cap.bold);
         co.insert("si", cap.italic);
@@ -1519,14 +1572,49 @@ std::string writeStrictCdxmlString(const ChemGraph& graph, const StyleSheet& sty
         }
     }
 
-    // 13. Symbols & Orbitals (persisted inside JChemDraftExtensionV1; also clean DTD compliance!)
+    // 13. Symbols & Orbitals (standard CDXML <graphic GraphicType="Symbol"> where supported + lossless metadata in JChemDraftExtensionV1)
+    auto cdxmlSymbolTypeName = [](ChemSymbolKind k) -> const char* {
+        switch (k) {
+            case ChemSymbolKind::PlusCircle:    return "CirclePlus";
+            case ChemSymbolKind::MinusCircle:   return "CircleMinus";
+            case ChemSymbolKind::RadicalDot:    return "Electron";
+            case ChemSymbolKind::LonePairDots:  return "LonePair";
+            case ChemSymbolKind::DoubleDagger:  return "DoubleDagger";
+            case ChemSymbolKind::RadicalCation: return "RadicalCation";
+            case ChemSymbolKind::RadicalAnion:  return "RadicalAnion";
+            default:                            return nullptr;
+        }
+    };
     for (const auto& sym : graph.symbols()) {
+        uint32_t symXmlId = 0;
+        if (const char* symType = cdxmlSymbolTypeName(sym.kind)) {
+            symXmlId = allocId();
+            const float halfR = std::max(2.0f, sym.sizePt * 0.42f);
+            xml.writeStartElement("graphic");
+            xml.writeAttribute("id", QString::number(symXmlId));
+            // CDXML GraphicType="Symbol" BoundingBox encodes center first (x1 y1) and radius/size reference second (x2 y2)
+            xml.writeAttribute("BoundingBox", QString("%1 %2 %3 %4")
+                .arg(sym.pos.x, 0, 'f', 2).arg(sym.pos.y, 0, 'f', 2)
+                .arg(sym.pos.x + halfR, 0, 'f', 2).arg(sym.pos.y, 0, 'f', 2));
+            xml.writeAttribute("GraphicType", "Symbol");
+            xml.writeAttribute("SymbolType", QLatin1String(symType));
+            xml.writeAttribute("LineWidth", QString::number(sym.lineWidthPt, 'f', 2));
+            xml.writeAttribute("color", QString::number(registerColor(sym.color)));
+            xml.writeEndElement(); // graphic
+        }
         QJsonObject so;
+        if (symXmlId != 0) so.insert("xid", qint64(symXmlId));
         so.insert("k", int(sym.kind));
         so.insert("p", QJsonArray{double(sym.pos.x), double(sym.pos.y)});
         if (sym.attachedAtomId != 0 && atomToXmlId.count(sym.attachedAtomId)) {
             so.insert("atom", qint64(atomToXmlId[sym.attachedAtomId]));
             so.insert("off", QJsonArray{double(sym.offsetFromAtom.x), double(sym.offsetFromAtom.y)});
+            if (sym.attachedElementOccurrence >= 0 && !sym.attachedElementSymbol.empty()) {
+                so.insert("elOcc", int(sym.attachedElementOccurrence));
+                so.insert("elSym", QString::fromStdString(sym.attachedElementSymbol));
+                so.insert("elOff", QJsonArray{double(sym.attachedElementRelOffsetPt.x), double(sym.attachedElementRelOffsetPt.y)});
+                if (sym.attachedLabelWasReversed) so.insert("elRev", true);
+            }
         }
         so.insert("ang", double(sym.angleRad));
         so.insert("sz", double(sym.sizePt));
@@ -2045,6 +2133,18 @@ bool applyCdxmlExtensionPayloadV1(const QString& jsonPayload,
             float expAng = float(co.value("ang").toDouble());
             if (std::abs(cap->angleRad - expAng) <= 0.02f) cap->angleRad = expAng;
         }
+        if (co.contains("ww")) {
+            float expWw = float(co.value("ww").toDouble());
+            float sentWw = co.contains("sww") ? float(co.value("sww").toDouble()) : std::round(expWw);
+            // Only restore fractional wrapWidthPt if WordWrapWidth was neither removed nor edited externally
+            if (expWw > 0.5f && cap->wrapWidthPt > 0.5f && std::abs(cap->wrapWidthPt - sentWw) <= 0.6f) {
+                cap->wrapWidthPt = expWw;
+            }
+        }
+        if (co.contains("bh")) {
+            float expBh = float(co.value("bh").toDouble());
+            if (expBh > 0.5f) cap->boxHeightPt = expBh;
+        }
         if (co.contains("fn") && cap->fontFamily.empty()) cap->fontFamily = co.value("fn").toString().toStdString();
         if (textUnchanged) {
             if (co.contains("sc")) cap->scriptMode = static_cast<TextScriptMode>(co.value("sc").toInt());
@@ -2178,26 +2278,75 @@ bool applyCdxmlExtensionPayloadV1(const QString& jsonPayload,
         }
     }
 
-    // 10. Symbols & Orbitals
+    // 10. Symbols & Orbitals (Reconcile standard <graphic GraphicType="Symbol"> by XML ID to prevent duplicates!)
     for (const QJsonValue& sv : root.value("symbols").toArray()) {
         if (!sv.isObject()) continue;
         QJsonObject so = sv.toObject();
-        ChemSymbolAnnotation sym;
-        sym.kind = static_cast<ChemSymbolKind>(so.value("k").toInt(0));
-        QJsonArray pa = so.value("p").toArray();
-        if (pa.size() >= 2) sym.pos = {float(pa[0].toDouble()), float(pa[1].toDouble())};
-        uint32_t ax = uint32_t(so.value("atom").toInteger(0));
-        if (ax != 0 && maps.nodeToAtom.count(ax)) {
-            sym.attachedAtomId = maps.nodeToAtom.at(ax);
-            QJsonArray oa = so.value("off").toArray();
-            if (oa.size() >= 2) sym.offsetFromAtom = {float(oa[0].toDouble()), float(oa[1].toDouble())};
+        const uint32_t xid = uint32_t(so.value("xid").toInteger(0));
+        ChemSymbolAnnotation* existingSym = nullptr;
+        if (xid != 0) {
+            auto mit = maps.symbolToSymbol.find(xid);
+            if (mit == maps.symbolToSymbol.end()) {
+                // Standard <graphic GraphicType="Symbol"> was deleted externally -> do not resurrect it!
+                continue;
+            }
+            existingSym = graph.findSymbolMutable(mit->second);
+            if (!existingSym) continue;
         }
-        sym.angleRad = float(so.value("ang").toDouble(0.0));
-        sym.sizePt = float(so.value("sz").toDouble(9.5));
-        sym.lineWidthPt = float(so.value("lw").toDouble(0.65));
-        jsonToRgba(so.value("rgba"), sym.color);
-        graph.addSymbol(sym);
+
+        auto applySymFields = [&](ChemSymbolAnnotation& sym, bool isExisting) {
+            Vec2 expPos = sym.pos;
+            QJsonArray pa = so.value("p").toArray();
+            if (pa.size() >= 2) expPos = {float(pa[0].toDouble()), float(pa[1].toDouble())};
+            bool posUnchanged = !isExisting || (distance(sym.pos, expPos) <= 1.5f);
+            if (posUnchanged) {
+                sym.pos = expPos;
+            }
+            if (!isExisting) {
+                sym.kind = static_cast<ChemSymbolKind>(so.value("k").toInt(0));
+            }
+            uint32_t ax = uint32_t(so.value("atom").toInteger(0));
+            if (ax != 0 && maps.nodeToAtom.count(ax)) {
+                sym.attachedAtomId = maps.nodeToAtom.at(ax);
+                if (posUnchanged) {
+                    QJsonArray oa = so.value("off").toArray();
+                    if (oa.size() >= 2) sym.offsetFromAtom = {float(oa[0].toDouble()), float(oa[1].toDouble())};
+                    if (so.contains("elOcc") && so.contains("elSym")) {
+                        sym.attachedElementOccurrence = static_cast<int16_t>(so.value("elOcc").toInt(-1));
+                        sym.attachedElementSymbol = so.value("elSym").toString().toStdString();
+                        sym.attachedLabelWasReversed = so.value("elRev").toBool(false);
+                        QJsonArray eo = so.value("elOff").toArray();
+                        if (eo.size() >= 2) {
+                            sym.attachedElementRelOffsetPt = {float(eo[0].toDouble()), float(eo[1].toDouble())};
+                        }
+                    }
+                } else if (const Atom* a = graph.findAtom(sym.attachedAtomId)) {
+                    sym.offsetFromAtom = sym.pos - a->pos;
+                }
+            }
+            sym.angleRad = float(so.value("ang").toDouble(0.0));
+            const float savedSz = float(so.value("sz").toDouble(9.5));
+            if (!isExisting || std::abs(sym.sizePt - savedSz) <= 0.6f) {
+                sym.sizePt = savedSz;
+            }
+            if (!isExisting || std::abs(sym.lineWidthPt - float(so.value("lw").toDouble(0.65))) <= 0.15f) {
+                sym.lineWidthPt = float(so.value("lw").toDouble(0.65));
+            }
+            ColorRGBA rc;
+            if (jsonToRgba(so.value("rgba"), rc) && (!isExisting || rgbClose(sym.color, rc))) {
+                sym.color = rc;
+            }
+        };
+
+        if (existingSym) {
+            applySymFields(*existingSym, true);
+        } else {
+            ChemSymbolAnnotation sym;
+            applySymFields(sym, false);
+            graph.addSymbol(sym);
+        }
     }
+    graph.syncAttachedSymbols("Arial", 10.0f, true, false);
 
     for (const QJsonValue& ov : root.value("orbitals").toArray()) {
         if (!ov.isObject()) continue;

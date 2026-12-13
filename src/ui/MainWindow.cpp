@@ -446,6 +446,92 @@ void paintInteractionOverlay(QPainter& p, const ChemGraph& g, const StyleSheet& 
         }
     }
 
+    // Sole-selected arrow handles (endpoints, Bezier control points, circular-arc midpoint curvature handle & barb wings)
+    if (const uint32_t soleArId = ov.soleSelectedArrowId(); soleArId != 0) {
+        if (const ReactionArrow* ar = g.findArrow(soleArId)) {
+            if (ar->kind != ArrowKind::CircularArc) {
+                p.setPen(QPen(overlayColor(0x6366F1, 0.55f), 0.45));
+                p.drawLine(P(ar->p0), P(ar->p1));
+                p.drawLine(P(ar->p3), P(ar->p2));
+                p.setPen(Qt::NoPen);
+                p.setBrush(overlayColor(0xF59E0B, 0.95f));
+                p.drawEllipse(P(ar->p1), 1.7, 1.7);
+                p.drawEllipse(P(ar->p2), 1.7, 1.7);
+            } else if (ar->arcAngleRad > 0.05f && distance(ar->p0, ar->p3) > 1e-2f) {
+                const Vec2 arcMid = ChemGraph::arrowAnchorMidpoint(*ar);
+                const bool hotMid = (ov.hoverHit.kind == HitKind::ArrowControlPoint &&
+                                     ov.hoverHit.id == soleArId && ov.hoverHit.subIndex == 4);
+                const qreal rMid = hotMid ? 2.4 : 1.95;
+                p.setPen(QPen(hotMid ? overlayColor(0xD97706, 1.0f) : overlayColor(0xF59E0B, 0.95f), 0.72));
+                p.setBrush(Qt::white);
+                p.drawEllipse(P(arcMid), rMid, rMid);
+            }
+            p.setPen(Qt::NoPen);
+            p.setBrush(overlayColor(0x2563EB, 0.95f));
+            p.drawEllipse(P(ar->p0), 1.8, 1.8);
+            p.drawEllipse(P(ar->p3), 1.8, 1.8);
+
+            Vec2 bPts[4]{}, bV0[4]{}, bTips[4]{};
+            bool bVal[4]{};
+            computeArrowHeadBarbHandles(*ar, st.lineWidthPt, bPts, bV0, bTips, bVal);
+            for (int k = 0; k < 4; ++k) {
+                if (!bVal[k]) continue;
+                const bool hotBarb = (ov.hoverHit.kind == HitKind::ArrowHeadSizeHandle &&
+                                      ov.hoverHit.id == soleArId && ov.hoverHit.subIndex == k);
+                const qreal rb = hotBarb ? 2.2 : 1.55;
+                p.setPen(QPen(overlayColor(0x059669, 0.98f), 0.65));
+                p.setBrush(Qt::white);
+                p.drawEllipse(P(bPts[k]), rb, rb);
+            }
+        }
+    }
+
+    // Sole-selected text caption reflow box + 8 corner/edge handles + top rotation knob
+    if (const uint32_t soleCapId = ov.soleSelectedCaptionId(); soleCapId != 0 && !ov.hasSelectionFrame) {
+        if (const TextCaption* tc = g.findCaption(soleCapId)) {
+            Vec2 corners[4]{}, edges[4]{}, rotHandle{};
+            computeCaptionHandlesWorld(*tc, ov.imageRotateHandleStemPt, corners, edges, rotHandle,
+                                       st.fontFamily, ov.autoFormulaSubscript);
+            QPolygonF quad;
+            for (int ci = 0; ci < 4; ++ci) quad << P(corners[ci]);
+            p.setPen(QPen(overlayColor(0x2563EB, 0.85f), 0.75, Qt::DashLine));
+            p.setBrush(Qt::NoBrush);
+            p.drawPolygon(quad);
+            for (int ci = 0; ci < 4; ++ci) {
+                const bool hotC = (ov.hoverHit.kind == HitKind::CaptionCorner &&
+                                   ov.hoverHit.id == soleCapId && ov.hoverHit.subIndex == ci);
+                const qreal r = hotC ? 2.3 : 1.85;
+                p.setPen(QPen(hotC ? overlayColor(0xF59E0B, 0.98f) : overlayColor(0x2563EB, 0.96f), 0.68));
+                p.setBrush(Qt::white);
+                p.drawRect(QRectF(P(corners[ci]) - QPointF(r, r), QSizeF(r * 2.0, r * 2.0)));
+            }
+            for (int ei = 0; ei < 4; ++ei) {
+                const bool hotE = (ov.hoverHit.kind == HitKind::CaptionEdge &&
+                                   ov.hoverHit.id == soleCapId && ov.hoverHit.subIndex == ei);
+                const qreal r = hotE ? 2.0 : 1.55;
+                p.setPen(QPen(hotE ? overlayColor(0xF59E0B, 0.98f) : overlayColor(0x0284C7, 0.95f), 0.62));
+                p.setBrush(Qt::white);
+                p.drawRect(QRectF(P(edges[ei]) - QPointF(r, r), QSizeF(r * 2.0, r * 2.0)));
+            }
+            const bool hotR = (ov.hoverHit.kind == HitKind::CaptionRotateHandle && ov.hoverHit.id == soleCapId);
+            p.setPen(QPen(overlayColor(0x2563EB, 0.75f), 0.45));
+            p.drawLine(P(edges[0]), P(rotHandle));
+            p.setPen(QPen(hotR ? overlayColor(0xF59E0B, 0.98f) : overlayColor(0x0284C7, 0.98f), 0.65));
+            p.setBrush(Qt::white);
+            const qreal rr = hotR ? 2.75 : 2.3;
+            p.drawEllipse(P(rotHandle), rr, rr);
+        }
+    }
+
+    // Element-aware symbol hover target highlight (e.g., 'I' inside 'HI3')
+    if (ov.hoverElementTargetActive && ov.hoverElementTargetRectPt.isValid()) {
+        const Rect2D er = ov.hoverElementTargetRectPt.expanded(1.2f);
+        QRectF qr(P({er.minX, er.minY}), P({er.maxX, er.maxY}));
+        p.setPen(QPen(overlayColor(0x0284C7, 0.88f), 0.65));
+        p.setBrush(overlayColor(0x0EA5E9, 0.16f));
+        p.drawRoundedRect(qr, 1.4, 1.4);
+    }
+
     // Selection frame, corner handles, rotation handle and pivot
     if (ov.hasSelectionFrame) {
         const Rect2D& sf = ov.selectionFrameRectPt;
@@ -539,24 +625,79 @@ void paintInteractionOverlay(QPainter& p, const ChemGraph& g, const StyleSheet& 
     if (ov.hasPreviewArrow) {
         const ReactionArrow& ar = ov.previewArrow;
         QPainterPath path(P(ar.p0));
-        Vec2 tangentEnd;
-        if (ar.isLinear()) {
-            path.lineTo(P(ar.p3));
-            tangentEnd = ar.p3 - ar.p0;
-        } else {
-            path.cubicTo(P(ar.p1), P(ar.p2), P(ar.p3));
-            tangentEnd = ar.p3 - ar.p2;
+        Vec2 tangentStart = ar.p0 - ar.p3;
+        Vec2 tangentEnd = ar.p3 - ar.p0;
+        bool drewArc = false;
+        if (ar.kind == ArrowKind::CircularArc && ar.arcAngleRad > 0.05f) {
+            CircularArcGeom cg = computeChordCircularArc(ar.p0, ar.p3, ar.arcAngleRad, ar.arcFlip);
+            if (cg.valid) {
+                drewArc = true;
+                constexpr int kSegs = 40;
+                for (int s = 1; s <= kSegs; ++s) {
+                    const float ang = cg.startAngleRad + cg.signedSweepRad * (float(s) / float(kSegs));
+                    path.lineTo(P(cg.center + Vec2{std::cos(ang), std::sin(ang)} * cg.radius));
+                }
+                tangentStart = cg.startTangentOut;
+                tangentEnd = cg.endTangentOut;
+            }
         }
-        p.setPen(QPen(preview, st.lineWidthPt * 1.2f, Qt::SolidLine, Qt::RoundCap));
-        p.setBrush(Qt::NoBrush);
-        p.drawPath(path);
-        if (ar.endTip != ArrowTipStyle::None && tangentEnd.lengthSq() > 1e-6f) {
-            Vec2 d = tangentEnd.normalized();
+        if (!drewArc) {
+            if (ar.isLinear()) {
+                path.lineTo(P(ar.p3));
+                tangentStart = ar.p0 - ar.p3;
+                tangentEnd = ar.p3 - ar.p0;
+            } else {
+                path.cubicTo(P(ar.p1), P(ar.p2), P(ar.p3));
+                tangentStart = ar.p0 - ar.p1;
+                tangentEnd = ar.p3 - ar.p2;
+            }
+        }
+        Qt::PenStyle penStyle = Qt::SolidLine;
+        if (ar.pattern == StrokePattern::Dashed) penStyle = Qt::DashLine;
+        else if (ar.pattern == StrokePattern::Dotted) penStyle = Qt::DotLine;
+
+        auto drawPreviewTip = [&](Vec2 tipPt, Vec2 outDir, ArrowTipStyle tipStyle) {
+            if (tipStyle == ArrowTipStyle::None || outDir.lengthSq() <= 1e-6f) return;
+            Vec2 d = outDir.normalized();
             Vec2 n{-d.y, d.x};
             const float hl = 6.0f * ar.headScale, hw = 2.4f * ar.headScale;
-            p.setPen(Qt::NoPen);
-            p.setBrush(preview);
-            p.drawPolygon(QPolygonF({P(ar.p3), P(ar.p3 - d * hl + n * hw), P(ar.p3 - d * hl - n * hw)}));
+            if (tipStyle == ArrowTipStyle::FishhookLeft || tipStyle == ArrowTipStyle::FishhookRight) {
+                const float sgn = (tipStyle == ArrowTipStyle::FishhookLeft) ? 1.0f : -1.0f;
+                p.setPen(Qt::NoPen);
+                p.setBrush(preview);
+                p.drawPolygon(QPolygonF({P(tipPt), P(tipPt - d * hl + n * (hw * 1.35f * sgn)), P(tipPt - d * (hl * 0.68f))}));
+            } else if (tipStyle == ArrowTipStyle::Chevron) {
+                p.setPen(QPen(preview, st.lineWidthPt * 1.2f, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                p.setBrush(Qt::NoBrush);
+                p.drawPolyline(QPolygonF({P(tipPt - d * hl + n * hw), P(tipPt), P(tipPt - d * hl - n * hw)}));
+            } else if (tipStyle == ArrowTipStyle::HollowOpen) {
+                p.setPen(QPen(preview, st.lineWidthPt * 1.0f, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                p.setBrush(Qt::white);
+                p.drawPolygon(QPolygonF({P(tipPt), P(tipPt - d * hl + n * hw), P(tipPt - d * hl - n * hw)}));
+            } else {
+                p.setPen(Qt::NoPen);
+                p.setBrush(preview);
+                p.drawPolygon(QPolygonF({P(tipPt), P(tipPt - d * hl + n * hw), P(tipPt - d * hl - n * hw)}));
+            }
+        };
+
+        if (ar.kind == ArrowKind::Equilibrium && tangentEnd.lengthSq() > 1e-6f) {
+            Vec2 d = tangentEnd.normalized();
+            Vec2 n{-d.y, d.x};
+            const float lw = ar.customLineWidthPt.value_or(st.lineWidthPt);
+            const Vec2 off = n * (lw * 2.0f);
+            p.setPen(QPen(preview, st.lineWidthPt * 1.2f, penStyle, Qt::RoundCap));
+            p.setBrush(Qt::NoBrush);
+            p.drawLine(P(ar.p0 + off), P(ar.p3 + off));
+            p.drawLine(P(ar.p3 - off), P(ar.p0 - off));
+            drawPreviewTip(ar.p3 + off, d, ArrowTipStyle::FishhookLeft);
+            drawPreviewTip(ar.p0 - off, d * -1.0f, ArrowTipStyle::FishhookLeft);
+        } else {
+            p.setPen(QPen(preview, st.lineWidthPt * 1.2f, penStyle, Qt::RoundCap));
+            p.setBrush(Qt::NoBrush);
+            p.drawPath(path);
+            drawPreviewTip(ar.p0, tangentStart, ar.startTip);
+            drawPreviewTip(ar.p3, tangentEnd, ar.endTip);
         }
     }
     if (ov.hasPreviewCurve && ov.previewCurve.anchors.size() >= 2) {
@@ -3812,14 +3953,18 @@ void MainWindow::onInlineCaptionEditorRequested(Vec2 posPt,
                     res.sizeChanged ? res.fontSizePt : 0.0f,
                     res.colorChanged ? std::optional<ColorRGBA>(res.color) : std::nullopt,
                     newOwnerKind,
-                    newOwnerId);
+                    newOwnerId,
+                    res.layoutChanged ? std::optional<float>(res.wrapWidthPt) : std::nullopt,
+                    res.layoutChanged ? std::optional<float>(res.boxHeightPt) : std::nullopt);
             },
             [this]() {
                 editBackdrop_->setSkipFilter({});
                 if (canvasStack_) canvasStack_->setCurrentIndex(0);
                 if (vulkanWin_) vulkanWin_->requestUpdate();
                 restoreCanvasKeyboardFocus();
-            });
+            },
+            tc ? tc->wrapWidthPt : 0.0f,
+            tc ? tc->boxHeightPt : 0.0f);
     });
 }
 
@@ -5480,7 +5625,7 @@ void MainWindow::onOpenStoichiometryGrid() {
             return;
         }
     } else {
-        Rect2D fullBounds = controller_->graph().computeBounds();
+        Rect2D fullBounds = controller_->graph().computeBounds(&controller_->style());
         if (fullBounds.minX <= fullBounds.maxX) {
             det = analyzeReactionInRect(
                 controller_->graph(), fullBounds.expanded(12.0f), controller_->style().fixedBondLengthPt);

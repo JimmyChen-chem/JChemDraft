@@ -2,6 +2,20 @@
 
 All notable changes to **JChemDraft** are documented in this file.
 
+## [1.0.1] - 2026-12-13
+
+### Added
+- **Interactive Circular-Arc Midpoint Curvature Handle:** Sole-selected circular-arc arrows (`90°`, `120°`, `180°`, `270°`, CW/CCW) display an interactive midpoint handle directly on the curve; dragging it smoothly reshapes the arc sweep across both sides of the chord (hold `Shift` to snap to preset sweep angles), with full Undo and attached reaction-condition tracking.
+- **Word-Wrap Text Box Reflow (Canvas Selection & Live Inline Editor):**
+  - Dragging corners or edges of a sole-selected text box on the canvas adjusts `wrapWidthPt` and/or `boxHeightPt` and reflows existing written text without changing font size (preserving opposite-corner/opposite-edge pinning even when rotated), while multi-object selection scaling continues to scale font size and box geometry proportionally.
+  - Dragging the right, bottom, or bottom-right resize grips of the live inline text editor sets wrap width and box height dynamically for ongoing typing, decoupled from the top formatting toolbar width, with single-step Undo/Redo and `Esc` discard.
+  - Full CDXML `<t WordWrapWidth="..." LineStarts="...">` export and import interoperability.
+- **Element-Aware Charge & Symbol Targeting on Multi-Element Labels:** Placing charges, radicals, lone pairs, or symbols (`PlaceSymbol`) on multi-element atom labels (such as `HI3`, `COOH`, `NH2`, `BF4`) recognizes individual chemical elements, highlights the targeted element on hover, places symbols collision-free over that element, tracks bidirectional condensed-group flips (`COOH` ↔ `HOOC`) across rotation, mirroring, bond edits, and partial-molecule drags, and round-trips via standard CDXML `<graphic GraphicType="Symbol">`.
+
+### Improved & Fixed
+- **Smooth Arrow Drawing Finish & Instant Blank-Click Release:** Completing an arrow drag now finishes cleanly without auto-selecting the arrow or leaving sticky selection handles; explicitly selected arrows also release immediately on a single blank-canvas click across `DrawArrow`, `PanCanvas`, `SelectMarquee`, and `SelectLasso`.
+- **Selection, Export & CDXML Hardening:** Prevented external CDXML `<graphic GraphicType="Symbol">` elements carrying `<represent attribute="Charge|Radical"/>` from duplicating atom formal charges, preserved external symbol resizes during extension reconciliation, fixed blank-paragraph `LineStarts` indexing, aligned cropped SVG/PNG bounds and marquee/lasso queries with inherited caption font families and auto-subscript settings, prevented selected box inner corners from intercepting visible selection-frame corners, and matched software arrow previews for resonance and equilibrium arrows.
+
 ## [1.0.0] - 2026-12-11
 
 ### Added

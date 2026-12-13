@@ -1779,9 +1779,14 @@ int main(int argc, char* argv[]) {
             dblCtrl.onMouseMoved(capCenterPx, Qt::NoButton, Qt::NoModifier);
             dblCtrl.onMousePressed(capCenterPx, Qt::LeftButton, Qt::NoModifier);
             dblCtrl.onMouseReleased(capCenterPx, Qt::LeftButton, Qt::NoModifier);
-            XDC_CHECK(dblCtrl.overlay().sel.captions.count(rcId) == 1 && dblCtrl.overlay().hasSelectionFrame);
+            XDC_CHECK(dblCtrl.overlay().soleSelectedCaptionId() == rcId && !dblCtrl.overlay().hasSelectionFrame);
 
-            QPointF rotHandlePx = dblCtrl.docToScreenPx(dblCtrl.overlay().rotationHandlePt);
+            Vec2 rcCorners[4]{}, rcEdges[4]{}, rcRotHandle{};
+            computeCaptionHandlesWorld(*dblCtrl.graph().findCaption(rcId),
+                                       dblCtrl.overlay().imageRotateHandleStemPt,
+                                       rcCorners, rcEdges, rcRotHandle,
+                                       dblCtrl.style().fontFamily, dblCtrl.overlay().autoFormulaSubscript);
+            QPointF rotHandlePx = dblCtrl.docToScreenPx(rcRotHandle);
             QPointF rotDragPx = dblCtrl.docToScreenPx(cBefore + Vec2{35.0f, 0.0f}); // Rotate ~90° clockwise!
             dblCtrl.onMouseMoved(rotHandlePx, Qt::NoButton, Qt::NoModifier);
             dblCtrl.onMousePressed(rotHandlePx, Qt::LeftButton, Qt::NoModifier);
@@ -5728,6 +5733,643 @@ int main(int argc, char* argv[]) {
         std::cout << "  PASS: v1.0.0 Sidebar, UpdateChecker, Reduce Pages, Scrollbars, GPU Images, Transform/Crop, CW/CCW Pushers, Universal Flip & Auto-H Editing verified!\n";
     }
 
-    std::cout << "ALL 15 VERIFICATION SUITES PASSED!\n";
+    // =========================================================================
+    // [16/16] v1.0.1 Verification: Smooth Arrow Release + Arc Midpoint Handle,
+    //         Text Box Word-Wrap Reflow (Canvas + Inline + CDXML),
+    //         and Element-Aware Charge/Symbol Targeting (HI3 -> + on I)!
+    // =========================================================================
+    {
+        std::cout << "[16/16] Testing v1.0.1 Arrow Finish/Midpoint Curvature, Text Box Word-Wrap Reflow & Element-Aware Symbol Targeting...\n";
+
+        auto stripExtTag = [](const std::string& xml) -> std::string {
+            const size_t pos = xml.find("<objecttag");
+            if (pos == std::string::npos) return xml;
+            const size_t end = xml.find("/>", pos);
+            if (end == std::string::npos) return xml;
+            return xml.substr(0, pos) + xml.substr(end + 2);
+        };
+
+        // -----------------------------------------------------------------
+        // (A) Feature 1: Smooth arrow drawing finish, instant blank-click release & circular-arc midpoint curvature
+        // -----------------------------------------------------------------
+        {
+            ChemCanvasController ac;
+            ac.newEmptyDocument();
+            ac.setArrowArcSubMode(120.0f * kDegToRad, true, StrokePattern::Solid, false);
+
+            // Draw two consecutive circular-arc arrows from a shared endpoint
+            QPointF p0Px = ac.docToScreenPx({100.0f, 160.0f});
+            QPointF p1Px = ac.docToScreenPx({180.0f, 160.0f});
+            QPointF p2Px = ac.docToScreenPx({260.0f, 160.0f});
+
+            ac.onMouseMoved(p0Px, Qt::NoButton, Qt::NoModifier);
+            ac.onMousePressed(p0Px, Qt::LeftButton, Qt::NoModifier);
+            ac.onMouseMoved(p1Px, Qt::LeftButton, Qt::NoModifier);
+            ac.onMouseReleased(p1Px, Qt::LeftButton, Qt::NoModifier);
+            XDC_CHECK(ac.graph().arrows().size() == 1);
+            XDC_CHECK(ac.overlay().sel.empty());
+            XDC_CHECK(!ac.overlay().hasSelectionFrame);
+            XDC_CHECK(ac.activeTool() == ActiveTool::DrawArrow);
+
+            // Verify GPU builder emits ZERO arrow handle circles on passive hover right after release,
+            // vs MORE instances on the EXACT SAME 1-arrow graph when explicitly selected!
+            SdfGlyphAtlas atlas;
+            atlas.build(ac.style().fontFamily);
+            SpatialIndex spIdx;
+            spIdx.syncWithGraph(ac.graph());
+            std::vector<SdfInstance> instPassiveHover, instSoleSel;
+            const uint32_t firstArcId = ac.graph().arrows()[0].id;
+            CanvasOverlayState ovPassive = ac.overlay();
+            ovPassive.hoverHit = {HitKind::Arrow, firstArcId, -1, 0.0f};
+            SceneBatchBuilder::buildInstances(ac.graph(), spIdx, ac.style(), ac.pages(), atlas,
+                                              {0.0f, 0.0f, 400.0f, 400.0f}, ovPassive, 128ULL * 1024 * 1024, instPassiveHover);
+            CanvasOverlayState ovSole = ovPassive;
+            ovSole.sel.arrows.insert(firstArcId);
+            SceneBatchBuilder::buildInstances(ac.graph(), spIdx, ac.style(), ac.pages(), atlas,
+                                              {0.0f, 0.0f, 400.0f, 400.0f}, ovSole, 128ULL * 1024 * 1024, instSoleSel);
+            // Sole selection adds at least 2 endpoints + 2 midpoint rings + 4 barb rings (8+ extra SDF instances!)
+            XDC_CHECK(instSoleSel.size() >= instPassiveHover.size() + 6);
+
+            // Short 20pt 90° arc: clicking directly on midpoint MUST pick ArrowControlPoint(4), NOT nearby barb!
+            {
+                ChemGraph shortG;
+                const uint32_t sArcId = shortG.addArrow(
+                    ReactionArrow::makeCircularArc(0, {100.0f, 100.0f}, {120.0f, 100.0f}, 90.0f * kDegToRad, true, false));
+                SpatialIndex sSp;
+                sSp.syncWithGraph(shortG);
+                const Vec2 sMid = ChemGraph::arrowAnchorMidpoint(*shortG.findArrow(sArcId));
+                HitResult sHit = sSp.hitTest(shortG, sMid, 10.0f, sArcId, 0, 0, true, 0.60f);
+                XDC_CHECK(sHit.kind == HitKind::ArrowControlPoint && sHit.id == sArcId && sHit.subIndex == 4);
+            }
+
+            // Draw 2nd arrow immediately starting from the 1st arrow's endpoint
+            ac.onMouseMoved(p1Px, Qt::NoButton, Qt::NoModifier);
+            ac.onMousePressed(p1Px, Qt::LeftButton, Qt::NoModifier);
+            ac.onMouseMoved(p2Px, Qt::LeftButton, Qt::NoModifier);
+            ac.onMouseReleased(p2Px, Qt::LeftButton, Qt::NoModifier);
+            XDC_CHECK(ac.graph().arrows().size() == 2);
+            XDC_CHECK(ac.overlay().sel.empty());
+
+            // Double-click the 1st circular-arc arrow from DrawArrow -> selects it and switches to PanCanvas
+            const uint32_t arcId = ac.graph().arrows()[0].id;
+            const Vec2 initMid = ChemGraph::arrowAnchorMidpoint(*ac.graph().findArrow(arcId));
+            QPointF midPx = ac.docToScreenPx(initMid);
+            ac.onMouseMoved(midPx, Qt::NoButton, Qt::NoModifier);
+            ac.onMousePressed(midPx, Qt::LeftButton, Qt::NoModifier);
+            ac.onMouseDoubleClicked(midPx, Qt::LeftButton, Qt::NoModifier);
+            ac.onMouseReleased(midPx, Qt::LeftButton, Qt::NoModifier);
+            XDC_CHECK(ac.overlay().soleSelectedArrowId() == arcId);
+            XDC_CHECK(ac.activeTool() == ActiveTool::PanCanvas);
+
+            // Attach an ArrowAbove caption so we verify live caption sync during curvature drag
+            TextCaption condCap;
+            condCap.text = "cat. Pd";
+            condCap.ownerKind = CaptionOwnerKind::ArrowAbove;
+            condCap.ownerId = arcId;
+            condCap.pos = initMid + Vec2{-12.0f, -14.0f};
+            condCap.localOffsetPt = condCap.pos - initMid;
+            condCap.hasCustomOffset = true;
+            const uint32_t condId = ac.graph().addCaption(condCap);
+            const Vec2 condBefore = ac.graph().findCaption(condId)->pos;
+
+            // Hover & drag the circular-arc midpoint handle IN PanCanvas -> dispatches MoveArrowControlPoint (subIndex 4)!
+            ac.onMouseMoved(midPx, Qt::NoButton, Qt::NoModifier);
+            XDC_CHECK(ac.overlay().hoverHit.kind == HitKind::ArrowControlPoint &&
+                      ac.overlay().hoverHit.id == arcId &&
+                      ac.overlay().hoverHit.subIndex == 4);
+
+            // Drag far upward -> sweep bends past 180° (e.g., ~240°..270°)
+            const Vec2 highTarget = {140.0f, 70.0f};
+            ac.onMousePressed(midPx, Qt::LeftButton, Qt::NoModifier);
+            ac.onMouseMoved(ac.docToScreenPx(highTarget), Qt::LeftButton, Qt::NoModifier);
+            ac.onMouseReleased(ac.docToScreenPx(highTarget), Qt::LeftButton, Qt::NoModifier);
+            const ReactionArrow* bentHigh = ac.graph().findArrow(arcId);
+            XDC_CHECK(bentHigh && bentHigh->arcAngleRad > kPi + 0.3f && !bentHigh->arcFlip);
+            XDC_CHECK(ac.graph().findCaption(condId)->pos.y < condBefore.y - 10.0f);
+
+            // Verify 270°-scale circular arc exact bounding box & computeBounds include full cardinal extrema
+            Rect2D bigArcBounds = estimateArrowBounds(*bentHigh);
+            XDC_CHECK(bigArcBounds.minX < bentHigh->p0.x - 10.0f);
+            XDC_CHECK(bigArcBounds.maxX > bentHigh->p3.x + 10.0f);
+            Rect2D graphCrop = ac.graph().computeBounds();
+            XDC_CHECK(graphCrop.minX <= bigArcBounds.minX && graphCrop.maxX >= bigArcBounds.maxX);
+
+            // Drag across the chord downward with Shift held -> flips arcFlip=true and snaps to an exact preset angle!
+            const Vec2 midNow = ChemGraph::arrowAnchorMidpoint(*bentHigh);
+            QPointF midNowPx = ac.docToScreenPx(midNow);
+            ac.onMouseMoved(midNowPx, Qt::NoButton, Qt::NoModifier);
+            ac.onMousePressed(midNowPx, Qt::LeftButton, Qt::NoModifier);
+            const Vec2 flipTarget = {140.0f, 192.0f};
+            ac.onMouseMoved(ac.docToScreenPx(flipTarget), Qt::LeftButton, Qt::ShiftModifier);
+            ac.onMouseReleased(ac.docToScreenPx(flipTarget), Qt::LeftButton, Qt::ShiftModifier);
+            const ReactionArrow* bentFlip = ac.graph().findArrow(arcId);
+            XDC_CHECK(bentFlip && bentFlip->arcFlip);
+            const float snappedDeg = bentFlip->arcAngleRad * kRadToDeg;
+            bool isPresetSnap = false;
+            for (float sd : {45.0f, 60.0f, 90.0f, 120.0f, 150.0f, 180.0f, 210.0f, 240.0f, 270.0f}) {
+                if (std::abs(snappedDeg - sd) < 0.25f) { isPresetSnap = true; break; }
+            }
+            XDC_CHECK(isPresetSnap);
+
+            // CDXML round-trip preserves exact bent arc sweep & flip both WITH and WITHOUT extension!
+            const std::string arcXml = IoChemBridge::writeCdxmlString(ac.graph(), ac.style(), ac.pages());
+            ChemGraph arcReloadFull, arcReloadStd;
+            XDC_CHECK(IoChemBridge::readCdxmlString(arcXml, arcReloadFull) && arcReloadFull.arrows().size() == 2);
+            XDC_CHECK(std::abs(arcReloadFull.arrows()[0].arcAngleRad - bentFlip->arcAngleRad) < 0.02f &&
+                      arcReloadFull.arrows()[0].arcFlip == bentFlip->arcFlip);
+            XDC_CHECK(IoChemBridge::readCdxmlString(stripExtTag(arcXml), arcReloadStd) && arcReloadStd.arrows().size() == 2);
+            XDC_CHECK(std::abs(arcReloadStd.arrows()[0].arcAngleRad - bentFlip->arcAngleRad) < 0.05f &&
+                      arcReloadStd.arrows()[0].arcFlip == bentFlip->arcFlip);
+
+            // Single blank click in PanCanvas immediately releases selected arrow!
+            QPointF blankPx = ac.docToScreenPx({40.0f, 40.0f});
+            ac.onMouseMoved(blankPx, Qt::NoButton, Qt::NoModifier);
+            ac.onMousePressed(blankPx, Qt::LeftButton, Qt::NoModifier);
+            ac.onMouseReleased(blankPx, Qt::LeftButton, Qt::NoModifier);
+            XDC_CHECK(ac.overlay().sel.empty());
+
+            // Also verify single blank click in DrawArrow clears any active selection and adds NO arrow!
+            ac.setActiveTool(ActiveTool::DrawArrow);
+            ac.selectAll();
+            XDC_CHECK(!ac.overlay().sel.empty());
+            const size_t nArrowsBefore = ac.graph().arrows().size();
+            ac.onMouseMoved(blankPx, Qt::NoButton, Qt::NoModifier);
+            ac.onMousePressed(blankPx, Qt::LeftButton, Qt::NoModifier);
+            ac.onMouseReleased(blankPx, Qt::LeftButton, Qt::NoModifier);
+            XDC_CHECK(ac.overlay().sel.empty());
+            XDC_CHECK(ac.graph().arrows().size() == nArrowsBefore);
+        }
+
+        // -----------------------------------------------------------------
+        // (B) Feature 2: Text Box Word-Wrap Reflow (Canvas + Rotated + Inline + CDXML)
+        // -----------------------------------------------------------------
+        {
+            ChemCanvasController tcCtrl;
+            tcCtrl.newEmptyDocument();
+            TextCaption cap;
+            cap.pos = {120.0f, 140.0f};
+            cap.fontSizePt = 9.5f;
+            cap.text = "溶剂 CH2Cl2 反应温度 80 °C 搅拌 12 h";
+            const uint32_t cid = tcCtrl.graph().addCaption(cap);
+
+            // Auto-width layout is 1 single line; narrow wrapWidthPt=28 wraps into >=3 lines without mutating cap.text!
+            CaptionLayout autoLay = layoutTextCaption(*tcCtrl.graph().findCaption(cid), tcCtrl.style().fontFamily, true);
+            XDC_CHECK(autoLay.lines.size() == 1);
+
+            TextCaption narrowCopy = *tcCtrl.graph().findCaption(cid);
+            narrowCopy.wrapWidthPt = 28.0f;
+            CaptionLayout narrowLay = layoutTextCaption(narrowCopy, tcCtrl.style().fontFamily, true);
+            XDC_CHECK(narrowLay.lines.size() >= 3);
+            XDC_CHECK(narrowCopy.text.find('\n') == std::string::npos);
+            XDC_CHECK(std::abs(narrowLay.boxRect.width() - 28.0f) < 0.2f);
+            for (const auto& ln : narrowLay.lines) {
+                XDC_CHECK(ln.widthPt <= 28.0f);
+            }
+
+            // Rotate caption by 30° and select solely -> drag right-edge handle inward -> reflows WITHOUT zooming fontSizePt,
+            // and pins the rotated top-left corner in world space!
+            tcCtrl.graph().findCaptionMutable(cid)->angleRad = 30.0f * kDegToRad;
+            tcCtrl.setActiveTool(ActiveTool::SelectMarquee);
+            tcCtrl.selectAll();
+            XDC_CHECK(tcCtrl.overlay().soleSelectedCaptionId() == cid && !tcCtrl.overlay().hasSelectionFrame);
+
+            auto capBoxTopLeftWorld = [&](const TextCaption& c) -> Vec2 {
+                Rect2D r = estimateCaptionRect(c, tcCtrl.style().fontFamily, true);
+                Vec2 ctr = r.center();
+                Vec2 tl{r.minX, r.minY};
+                return ctr + (tl - ctr).rotated(c.angleRad);
+            };
+            const Vec2 pinnedTlBefore = capBoxTopLeftWorld(*tcCtrl.graph().findCaption(cid));
+            Vec2 cCorners[4]{}, cEdges[4]{}, cRot{};
+            computeCaptionHandlesWorld(*tcCtrl.graph().findCaption(cid), tcCtrl.overlay().imageRotateHandleStemPt,
+                                       cCorners, cEdges, cRot, tcCtrl.style().fontFamily, true);
+
+            const Vec2 localAxisX{std::cos(30.0f * kDegToRad), std::sin(30.0f * kDegToRad)};
+            const Vec2 dragTo = cEdges[1] - localAxisX * (estimateCaptionRect(*tcCtrl.graph().findCaption(cid), tcCtrl.style().fontFamily, true).width() - 32.0f);
+            QPointF rEdgePx = tcCtrl.docToScreenPx(cEdges[1]);
+            QPointF rDragPx = tcCtrl.docToScreenPx(dragTo);
+            tcCtrl.onMouseMoved(rEdgePx, Qt::NoButton, Qt::NoModifier);
+            XDC_CHECK(tcCtrl.overlay().hoverHit.kind == HitKind::CaptionEdge && tcCtrl.overlay().hoverHit.subIndex == 1);
+            tcCtrl.onMousePressed(rEdgePx, Qt::LeftButton, Qt::NoModifier);
+            tcCtrl.onMouseMoved(rDragPx, Qt::LeftButton, Qt::NoModifier);
+            tcCtrl.onMouseReleased(rDragPx, Qt::LeftButton, Qt::NoModifier);
+
+            const TextCaption* capAfterNarrow = tcCtrl.graph().findCaption(cid);
+            XDC_CHECK(capAfterNarrow != nullptr);
+            XDC_CHECK(std::abs(capAfterNarrow->fontSizePt - 9.5f) < 1e-3f); // Font size NEVER zoomed!
+            XDC_CHECK(capAfterNarrow->wrapWidthPt > 20.0f && capAfterNarrow->wrapWidthPt < 45.0f);
+            XDC_CHECK(layoutTextCaption(*capAfterNarrow, tcCtrl.style().fontFamily, true).lines.size() >= 3);
+            const Vec2 pinnedTlAfter = capBoxTopLeftWorld(*capAfterNarrow);
+            XDC_CHECK(distance(pinnedTlBefore, pinnedTlAfter) < 0.5f); // Rotated top-left stayed pinned!
+
+            // Bottom-edge drag on an auto-width caption updates boxHeightPt WITHOUT locking wrapWidthPt!
+            TextCaption autoCap;
+            autoCap.pos = {120.0f, 260.0f};
+            autoCap.fontSizePt = 9.5f;
+            autoCap.text = "Auto width note";
+            const uint32_t autoId = tcCtrl.graph().addCaption(autoCap);
+            tcCtrl.clearSelection();
+            QPointF autoClickPx = tcCtrl.docToScreenPx(estimateCaptionRect(*tcCtrl.graph().findCaption(autoId), tcCtrl.style().fontFamily, true).center());
+            tcCtrl.onMouseMoved(autoClickPx, Qt::NoButton, Qt::NoModifier);
+            tcCtrl.onMousePressed(autoClickPx, Qt::LeftButton, Qt::NoModifier);
+            tcCtrl.onMouseReleased(autoClickPx, Qt::LeftButton, Qt::NoModifier);
+            XDC_CHECK(tcCtrl.overlay().soleSelectedCaptionId() == autoId);
+            // Stationary click on auto-width caption's right edge must NOT lock wrapWidthPt or push an undo entry!
+            computeCaptionHandlesWorld(*tcCtrl.graph().findCaption(autoId), tcCtrl.overlay().imageRotateHandleStemPt,
+                                       cCorners, cEdges, cRot, tcCtrl.style().fontFamily, true);
+            const size_t undoBeforeStat = tcCtrl.undoStack().undoDepth();
+            QPointF rStatPx = tcCtrl.docToScreenPx(cEdges[1]);
+            tcCtrl.onMouseMoved(rStatPx, Qt::NoButton, Qt::NoModifier);
+            tcCtrl.onMousePressed(rStatPx, Qt::LeftButton, Qt::NoModifier);
+            tcCtrl.onMouseReleased(rStatPx, Qt::LeftButton, Qt::NoModifier);
+            XDC_CHECK(tcCtrl.graph().findCaption(autoId)->wrapWidthPt <= 0.01f);
+            XDC_CHECK(tcCtrl.undoStack().undoDepth() == undoBeforeStat);
+
+            // Bottom-edge drag on an auto-width caption updates boxHeightPt WITHOUT locking wrapWidthPt!
+            QPointF bEdgePx = tcCtrl.docToScreenPx(cEdges[2]);
+            QPointF bDragPx = tcCtrl.docToScreenPx(cEdges[2] + Vec2{0.0f, 35.0f});
+            tcCtrl.onMouseMoved(bEdgePx, Qt::NoButton, Qt::NoModifier);
+            XDC_CHECK(tcCtrl.overlay().hoverHit.kind == HitKind::CaptionEdge && tcCtrl.overlay().hoverHit.subIndex == 2);
+            tcCtrl.onMousePressed(bEdgePx, Qt::LeftButton, Qt::NoModifier);
+            tcCtrl.onMouseMoved(bDragPx, Qt::LeftButton, Qt::NoModifier);
+            tcCtrl.onMouseReleased(bDragPx, Qt::LeftButton, Qt::NoModifier);
+            XDC_CHECK(tcCtrl.graph().findCaption(autoId)->wrapWidthPt <= 0.01f);
+            XDC_CHECK(tcCtrl.graph().findCaption(autoId)->boxHeightPt > 35.0f);
+
+            // Mixed selection (caption + molecule) scales fontSizePt, wrapWidthPt, and boxHeightPt together!
+            tcCtrl.graph().addStandaloneRing({260.0f, 140.0f}, 6, true, 14.4f);
+            tcCtrl.selectAll();
+            XDC_CHECK(tcCtrl.overlay().hasSelectionFrame && tcCtrl.overlay().soleSelectedCaptionId() == 0);
+            const float preScaleFs = tcCtrl.graph().findCaption(cid)->fontSizePt;
+            const float preScaleWw = tcCtrl.graph().findCaption(cid)->wrapWidthPt;
+            tcCtrl.graph().scaleSelection(tcCtrl.overlay().sel, {180.0f, 180.0f}, 1.5f);
+            XDC_CHECK(std::abs(tcCtrl.graph().findCaption(cid)->fontSizePt - preScaleFs * 1.5f) < 0.1f);
+            XDC_CHECK(std::abs(tcCtrl.graph().findCaption(cid)->wrapWidthPt - preScaleWw * 1.5f) < 0.2f);
+            tcCtrl.graph().scaleSelection(tcCtrl.overlay().sel, {180.0f, 180.0f}, 1.0f / 1.5f);
+
+            // CDXML round-trip WITH and WITHOUT extension (and with LineStarts soft-wrap hints!)
+            const float savedWw = tcCtrl.graph().findCaption(cid)->wrapWidthPt;
+            const std::string capXml = IoChemBridge::writeCdxmlString(tcCtrl.graph(), tcCtrl.style(), tcCtrl.pages());
+            XDC_CHECK(capXml.find("WordWrapWidth=\"") != std::string::npos);
+            XDC_CHECK(capXml.find("LineStarts=\"") != std::string::npos);
+
+            ChemGraph capReFull, capReNoExt, capReEditedWw;
+            XDC_CHECK(IoChemBridge::readCdxmlString(capXml, capReFull) && capReFull.captions().size() >= 2);
+            XDC_CHECK(std::abs(capReFull.captions()[0].wrapWidthPt - savedWw) < 0.15f);
+            XDC_CHECK(capReFull.captions()[0].text.find('\n') == std::string::npos);
+
+            // External edit of WordWrapWidth (even by +1 pt) MUST NOT be overwritten by JChemDraftExtensionV1!
+            {
+                std::string editedXml = capXml;
+                const std::string oldAttr = "WordWrapWidth=\"" + std::to_string(std::max<long>(12L, std::lround(double(savedWw)))) + "\"";
+                const std::string newAttr = "WordWrapWidth=\"" + std::to_string(std::max<long>(12L, std::lround(double(savedWw))) + 1) + "\"";
+                const size_t pAttr = editedXml.find(oldAttr);
+                XDC_CHECK(pAttr != std::string::npos);
+                editedXml.replace(pAttr, oldAttr.size(), newAttr);
+                XDC_CHECK(IoChemBridge::readCdxmlString(editedXml, capReEditedWw));
+                XDC_CHECK(std::abs(capReEditedWw.captions()[0].wrapWidthPt - float(std::lround(double(savedWw)) + 1)) < 0.15f);
+            }
+
+            // Inherited document font & auto-subscript bounds: computeBounds(&st, autoSub) must honor both!
+            {
+                ChemGraph monoG;
+                TextCaption mc;
+                mc.pos = {20.0f, 40.0f};
+                mc.fontSizePt = 10.0f;
+                mc.text = std::string(40, 'i');
+                monoG.addCaption(mc);
+                StyleSheet arialSt; arialSt.fontFamily = "Arial";
+                const float arialW = monoG.computeBounds(&arialSt, true).width();
+                for (const char* cand : {"DejaVu Sans Mono", "Liberation Mono", "Courier New", "Menlo", "Consolas", "DejaVu Sans"}) {
+                    StyleSheet wideSt; wideSt.fontFamily = cand;
+                    const float expectedWide = estimateCaptionWorldBounds(mc, wideSt.fontFamily, true).width();
+                    const float expectedArial = estimateCaptionWorldBounds(mc, arialSt.fontFamily, true).width();
+                    if (expectedWide > expectedArial + 15.0f) {
+                        XDC_CHECK(monoG.computeBounds(&wideSt, true).width() > arialW + 15.0f);
+                        break;
+                    }
+                }
+                // Formula auto-subscript off vs on must also affect computeBounds width on every platform/font!
+                ChemGraph subG;
+                TextCaption sc;
+                sc.pos = {20.0f, 40.0f};
+                sc.fontSizePt = 10.0f;
+                sc.text = "C2H2C2H2C2H2C2H2C2H2C2H2C2H2C2H2";
+                subG.addCaption(sc);
+                XDC_CHECK(subG.computeBounds(&arialSt, false).width() > subG.computeBounds(&arialSt, true).width() + 5.0f);
+            }
+
+            // Simulate foreign CDXML carrying BOTH WordWrapWidth and LineStarts without private extension
+            std::string foreignWrapXml =
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                "<CDXML BoundingBox=\"0 0 300 200\"><page id=\"1\" BoundingBox=\"0 0 300 200\">"
+                "<t id=\"10\" p=\"50 60\" BoundingBox=\"48 51 108 100\" WordWrapWidth=\"60\" LineStarts=\"6 14\">"
+                "<s font=\"3\" size=\"9.5\">Alpha beta gamma delta</s></t></page></CDXML>";
+            XDC_CHECK(IoChemBridge::readCdxmlString(foreignWrapXml, capReNoExt) && capReNoExt.captions().size() == 1);
+            XDC_CHECK(std::abs(capReNoExt.captions()[0].wrapWidthPt - 60.0f) < 0.5f);
+            XDC_CHECK(capReNoExt.captions()[0].text == "Alpha beta gamma delta"); // No destructive hard '\n'!
+
+            // Live InlineCanvasTextEditor resize at two zoom levels + geometry-only commit + Escape discard
+            QWidget hostW;
+            hostW.resize(900, 600);
+            hostW.show();
+            InlineCanvasTextEditor ed(&hostW);
+            InlineRichEditResult gotRes{};
+            bool gotCommit = false;
+            ed.openAtParentPos({100, 100}, {120.0f, 140.0f}, "Arial", 9.5f, 1.65f * 0.6f,
+                               ColorRGBA::fromHex(0x111111), "One two three four five", "", false,
+                               [&](const InlineRichEditResult& r) { gotRes = r; gotCommit = true; },
+                               []() {}, 42.0f, 0.0f);
+            QCoreApplication::processEvents();
+            auto* te = ed.findChild<QTextEdit*>();
+            XDC_CHECK(te != nullptr && te->lineWrapMode() == QTextEdit::WidgetWidth);
+            const int wLowZoom = te->width();
+            ed.repositionFromDocAnchor({100, 100}, 1.65f * 2.0f);
+            QCoreApplication::processEvents();
+            XDC_CHECK(te->width() > wLowZoom);
+            // Escape discards without calling onCommit
+            ed.cancelAndClose();
+            XDC_CHECK(!gotCommit);
+
+            // Geometry-only commitInlineCaption persists new wrapWidthPt & boxHeightPt with 1 Undo step!
+            const size_t undoBeforeGeom = tcCtrl.undoStack().undoDepth();
+            tcCtrl.commitInlineCaption(tcCtrl.graph().findCaption(autoId)->pos, autoId,
+                                       QString::fromStdString(tcCtrl.graph().findCaption(autoId)->text),
+                                       {}, 0.0f, std::nullopt, CaptionOwnerKind::None, 0,
+                                       55.0f, 44.0f);
+            XDC_CHECK(tcCtrl.undoStack().undoDepth() == undoBeforeGeom + 1);
+            XDC_CHECK(std::abs(tcCtrl.graph().findCaption(autoId)->wrapWidthPt - 55.0f) < 0.1f);
+            XDC_CHECK(std::abs(tcCtrl.graph().findCaption(autoId)->boxHeightPt - 44.0f) < 0.1f);
+            XDC_CHECK(tcCtrl.performUndo());
+            XDC_CHECK(tcCtrl.graph().findCaption(autoId)->wrapWidthPt <= 0.01f);
+        }
+
+        // -----------------------------------------------------------------
+        // (C) Feature 3: Element-Aware Charge & Symbol Targeting (HI3 -> + on I, rotation & CDXML parity)
+        // -----------------------------------------------------------------
+        {
+            ChemCanvasController symCtrl;
+            symCtrl.newEmptyDocument();
+            const uint32_t cBase = symCtrl.graph().addAtom({140.0f, 160.0f}, 6);
+            const uint32_t hi3Atom = symCtrl.graph().addAtom({162.0f, 160.0f}, 53);
+            symCtrl.graph().findAtomMutable(hi3Atom)->customLabel = "HI3";
+            symCtrl.graph().addBond(cBase, hi3Atom, BondOrder::Single);
+
+            const AtomLabelElementsLayout hi3Lay = locateAtomLabelElements(
+                symCtrl.graph(), *symCtrl.graph().findAtom(hi3Atom),
+                symCtrl.style().fontFamily, symCtrl.style().fontSizePt, true);
+            XDC_CHECK(hi3Lay.elements.size() == 2);
+            XDC_CHECK(hi3Lay.elements[0].symbol == "H" && hi3Lay.elements[0].atomicNumber == 1);
+            XDC_CHECK(hi3Lay.elements[1].symbol == "I" && hi3Lay.elements[1].atomicNumber == 53);
+            // Subscript '3' belongs to I's hitBoxPt (wider than bare glyphBoxPt)
+            XDC_CHECK(hi3Lay.elements[1].hitBoxPt.maxX > hi3Lay.elements[1].glyphBoxPt.maxX + 0.5f);
+
+            // Place PlusCircle by clicking directly on 'I' in HI3
+            symCtrl.setSymbolSubKind(ChemSymbolKind::PlusCircle);
+            const Vec2 iCenter = hi3Lay.elements[1].centerPt;
+            const Vec2 hCenter = hi3Lay.elements[0].centerPt;
+            QPointF iPx = symCtrl.docToScreenPx(iCenter);
+            symCtrl.onMouseMoved(iPx, Qt::NoButton, Qt::NoModifier);
+            XDC_CHECK(symCtrl.overlay().hoverHit.kind == HitKind::Atom && symCtrl.overlay().hoverHit.id == hi3Atom);
+            XDC_CHECK(symCtrl.overlay().hoverElementTargetActive);
+            XDC_CHECK(distance(symCtrl.overlay().hoverElementTargetRectPt.center(), iCenter) < 0.5f);
+
+            symCtrl.onMousePressed(iPx, Qt::LeftButton, Qt::NoModifier);
+            symCtrl.onMouseReleased(iPx, Qt::LeftButton, Qt::NoModifier);
+            XDC_CHECK(symCtrl.graph().symbols().size() == 1);
+            const ChemSymbolAnnotation plusSymCopy = symCtrl.graph().symbols()[0];
+            XDC_CHECK(plusSymCopy.attachedAtomId == hi3Atom);
+            XDC_CHECK(plusSymCopy.attachedElementSymbol == "I" && plusSymCopy.attachedElementOccurrence == 0);
+            XDC_CHECK(distance(plusSymCopy.pos, iCenter) < distance(plusSymCopy.pos, hCenter));
+            // Verify plusSym stays clear of subscript '3' and 'H' ink boxes!
+            for (const Rect2D& occ : hi3Lay.occupiedInkRectsPt) {
+                XDC_CHECK(!occ.contains(plusSymCopy.pos));
+            }
+
+            // Place MinusCircle by clicking directly on 'H' in HI3
+            symCtrl.setSymbolSubKind(ChemSymbolKind::MinusCircle);
+            QPointF hPx = symCtrl.docToScreenPx(hCenter);
+            symCtrl.onMouseMoved(hPx, Qt::NoButton, Qt::NoModifier);
+            symCtrl.onMousePressed(hPx, Qt::LeftButton, Qt::NoModifier);
+            symCtrl.onMouseReleased(hPx, Qt::LeftButton, Qt::NoModifier);
+            XDC_CHECK(symCtrl.graph().symbols().size() == 2);
+            const ChemSymbolAnnotation minusSymCopy = symCtrl.graph().symbols()[1];
+            XDC_CHECK(minusSymCopy.attachedAtomId == hi3Atom);
+            XDC_CHECK(minusSymCopy.attachedElementSymbol == "H" && minusSymCopy.attachedElementOccurrence == 0);
+            XDC_CHECK(distance(minusSymCopy.pos, hCenter) < distance(minusSymCopy.pos, iCenter));
+
+            // Rotate the HI3 molecule by 90° -> '+' MUST stay locked on 'I' and '-' on 'H'!
+            const Vec2 plusRelOrig = plusSymCopy.attachedElementRelOffsetPt;
+            const Vec2 minusRelOrig = minusSymCopy.attachedElementRelOffsetPt;
+            symCtrl.graph().rotateAtoms({cBase, hi3Atom}, {150.0f, 160.0f}, 90.0f * kDegToRad);
+            {
+                const AtomLabelElementsLayout rotLay = locateAtomLabelElements(
+                    symCtrl.graph(), *symCtrl.graph().findAtom(hi3Atom),
+                    symCtrl.style().fontFamily, symCtrl.style().fontSizePt, true);
+                XDC_CHECK(rotLay.elements.size() == 2);
+                XDC_CHECK(distance(symCtrl.graph().symbols()[0].pos, rotLay.elements[1].centerPt + plusRelOrig) < 0.25f);
+                XDC_CHECK(distance(symCtrl.graph().symbols()[1].pos, rotLay.elements[0].centerPt + minusRelOrig) < 0.25f);
+            }
+
+            // Flipping a bidirectional condensed label (COOH -> HOOC) MUST keep charge on the hydroxyl oxygen!
+            {
+                ChemCanvasController coohCtrl;
+                coohCtrl.newEmptyDocument();
+                const uint32_t c1 = coohCtrl.graph().addAtom({100.0f, 120.0f}, 6);
+                const uint32_t cCooh = coohCtrl.graph().addAtom({122.0f, 120.0f}, 6);
+                coohCtrl.graph().findAtomMutable(cCooh)->customLabel = "COOH";
+                coohCtrl.graph().addBond(c1, cCooh, BondOrder::Single);
+                auto lFwd = locateAtomLabelElements(coohCtrl.graph(), *coohCtrl.graph().findAtom(cCooh),
+                                                    coohCtrl.style().fontFamily, coohCtrl.style().fontSizePt, true);
+                // Elements: C(0), O(0=carbonyl), O(1=hydroxyl), H(0)
+                XDC_CHECK(lFwd.elements.size() == 4 && lFwd.elements[2].symbol == "O" && lFwd.elements[2].occurrenceIndex == 1);
+                coohCtrl.setSymbolSubKind(ChemSymbolKind::MinusCircle);
+                QPointF ohOxPx = coohCtrl.docToScreenPx(lFwd.elements[2].centerPt);
+                coohCtrl.onMouseMoved(ohOxPx, Qt::NoButton, Qt::NoModifier);
+                coohCtrl.onMousePressed(ohOxPx, Qt::LeftButton, Qt::NoModifier);
+                coohCtrl.onMouseReleased(ohOxPx, Qt::LeftButton, Qt::NoModifier);
+                XDC_CHECK(coohCtrl.graph().symbols().size() == 1);
+                XDC_CHECK(coohCtrl.graph().symbols()[0].attachedElementSymbol == "O" &&
+                          coohCtrl.graph().symbols()[0].attachedElementOccurrence == 1);
+                // Flip horizontally -> bond enters from right -> label flips to HOOC where hydroxyl O is now index 1 (first O)!
+                coohCtrl.selectAll();
+                coohCtrl.flipSelectionHorizontal();
+                auto lRev = locateAtomLabelElements(coohCtrl.graph(), *coohCtrl.graph().findAtom(cCooh),
+                                                    coohCtrl.style().fontFamily, coohCtrl.style().fontSizePt, true);
+                XDC_CHECK(lRev.reversedBidirectional && lRev.elements.size() == 4 && lRev.elements[1].symbol == "O");
+                const Vec2 symPosAfterFlip = coohCtrl.graph().symbols()[0].pos;
+                // Closer to hydroxyl O (elements[1]) than carbonyl O (elements[2]) in HOOC!
+                XDC_CHECK(distance(symPosAfterFlip, lRev.elements[1].centerPt) < distance(symPosAfterFlip, lRev.elements[2].centerPt));
+            }
+
+            // Single-element carbonyl O keeps whole-atom rotation so lone pairs rotate cleanly by 90° with the C=O bond!
+            {
+                ChemCanvasController coCtrl;
+                coCtrl.newEmptyDocument();
+                const uint32_t cA = coCtrl.graph().addAtom({100.0f, 140.0f}, 6);
+                const uint32_t oB = coCtrl.graph().addAtom({100.0f, 120.0f}, 8);
+                coCtrl.graph().addBond(cA, oB, BondOrder::Double);
+                coCtrl.setSymbolSubKind(ChemSymbolKind::LonePairDots);
+                QPointF oPx = coCtrl.docToScreenPx({100.0f, 118.0f});
+                coCtrl.onMouseMoved(oPx, Qt::NoButton, Qt::NoModifier);
+                coCtrl.onMousePressed(oPx, Qt::LeftButton, Qt::NoModifier);
+                coCtrl.onMouseReleased(oPx, Qt::LeftButton, Qt::NoModifier);
+                XDC_CHECK(coCtrl.graph().symbols().size() == 1 && coCtrl.graph().symbols()[0].attachedElementOccurrence == -1);
+                const float angBefore = coCtrl.graph().symbols()[0].angleRad;
+                coCtrl.graph().rotateAtoms({cA, oB}, {100.0f, 130.0f}, 90.0f * kDegToRad);
+                XDC_CHECK(std::abs((coCtrl.graph().symbols()[0].angleRad - angBefore) - 90.0f * kDegToRad) < 0.05f);
+            }
+
+            // Standard CDXML <graphic GraphicType="Symbol" BoundingBox="100 100 110 100"> imports centered at (100, 100)!
+            {
+                const std::string extSymXml =
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                    "<CDXML BoundingBox=\"0 0 200 200\"><page id=\"1\" BoundingBox=\"0 0 200 200\">"
+                    "<graphic id=\"5\" BoundingBox=\"100 100 104.2 100\" GraphicType=\"Symbol\" SymbolType=\"CirclePlus\"/>"
+                    "</page></CDXML>";
+                ChemGraph extSymG;
+                XDC_CHECK(IoChemBridge::readCdxmlString(extSymXml, extSymG) && extSymG.symbols().size() == 1);
+                XDC_CHECK(distance(extSymG.symbols()[0].pos, {100.0f, 100.0f}) < 0.05f);
+                XDC_CHECK(std::abs(extSymG.symbols()[0].sizePt - 10.0f) < 0.2f);
+            }
+
+            // Verify abbreviation skipping (NHBoc -> N, H; OAc -> O) & explicit elemental precedence (Pr Z=59, Ac Z=89, Ar Z=18)
+            {
+                ChemGraph abG;
+                const uint32_t aNhBoc = abG.addAtom({100.0f, 100.0f}, 7);
+                abG.findAtomMutable(aNhBoc)->customLabel = "NHBoc";
+                auto lNhBoc = locateAtomLabelElements(abG, *abG.findAtom(aNhBoc));
+                XDC_CHECK(lNhBoc.elements.size() == 2 && lNhBoc.elements[0].symbol == "N" && lNhBoc.elements[1].symbol == "H");
+
+                const uint32_t aOAc = abG.addAtom({140.0f, 100.0f}, 8);
+                abG.findAtomMutable(aOAc)->customLabel = "OAc";
+                auto lOAc = locateAtomLabelElements(abG, *abG.findAtom(aOAc));
+                XDC_CHECK(lOAc.elements.size() == 1 && lOAc.elements[0].symbol == "O");
+
+                const uint32_t aPr = abG.addAtom({180.0f, 100.0f}, 59);
+                const uint32_t aAc = abG.addAtom({220.0f, 100.0f}, 89);
+                const uint32_t aAr = abG.addAtom({260.0f, 100.0f}, 18);
+                abG.findAtomMutable(aPr)->explicitHydrogens = 0;
+                abG.findAtomMutable(aAc)->explicitHydrogens = 0;
+                auto lPr = locateAtomLabelElements(abG, *abG.findAtom(aPr));
+                auto lAc = locateAtomLabelElements(abG, *abG.findAtom(aAc));
+                auto lAr = locateAtomLabelElements(abG, *abG.findAtom(aAr));
+                XDC_CHECK(lPr.elements.size() == 1 && lPr.elements[0].symbol == "Pr" && lPr.elements[0].atomicNumber == 59);
+                XDC_CHECK(lAc.elements.size() == 1 && lAc.elements[0].symbol == "Ac" && lAc.elements[0].atomicNumber == 89);
+                XDC_CHECK(lAr.elements.size() == 1 && lAr.elements[0].symbol == "Ar" && lAr.elements[0].atomicNumber == 18);
+            }
+
+            // CDXML round-trip for element-anchored symbols WITH and WITHOUT JChemDraftExtensionV1!
+            const std::string symXml = IoChemBridge::writeCdxmlString(symCtrl.graph(), symCtrl.style(), symCtrl.pages());
+            XDC_CHECK(symXml.find("SymbolType=\"CirclePlus\"") != std::string::npos);
+            XDC_CHECK(symXml.find("SymbolType=\"CircleMinus\"") != std::string::npos);
+
+            ChemGraph symReFull, symReNoExt;
+            XDC_CHECK(IoChemBridge::readCdxmlString(symXml, symReFull));
+            XDC_CHECK(symReFull.symbols().size() == 2); // Zero duplicates!
+            XDC_CHECK(symReFull.symbols()[0].attachedElementSymbol == "I" && symReFull.symbols()[0].attachedElementOccurrence == 0);
+            XDC_CHECK(symReFull.symbols()[1].attachedElementSymbol == "H" && symReFull.symbols()[1].attachedElementOccurrence == 0);
+
+            XDC_CHECK(IoChemBridge::readCdxmlString(stripExtTag(symXml), symReNoExt));
+            XDC_CHECK(symReNoExt.symbols().size() == 2); // Standard CDXML graphics survive even without private extension!
+            XDC_CHECK(distance(symReNoExt.symbols()[0].pos, symCtrl.graph().symbols()[0].pos) < 0.25f);
+            XDC_CHECK(distance(symReNoExt.symbols()[1].pos, symCtrl.graph().symbols()[1].pos) < 0.25f);
+
+            // Loop 2 regression guards:
+            // (a) CDXML <graphic GraphicType="Symbol"> with <represent attribute="Charge"/> must NOT duplicate atom formal charge
+            {
+                const std::string extChargeXml =
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                    "<CDXML><page id=\"1\" BoundingBox=\"0 0 200 200\">"
+                    "<fragment id=\"2\"><n id=\"3\" p=\"100 100\" Element=\"8\" Charge=\"-1\"/></fragment>"
+                    "<graphic id=\"4\" BoundingBox=\"106 94 110 94\" GraphicType=\"Symbol\" SymbolType=\"CircleMinus\">"
+                    "<represent attribute=\"Charge\" object=\"3\"/></graphic>"
+                    "</page></CDXML>";
+                ChemGraph cgRep;
+                XDC_CHECK(IoChemBridge::readCdxmlString(extChargeXml, cgRep));
+                XDC_CHECK(cgRep.atoms().size() == 1 && cgRep.atoms()[0].charge == -1);
+                XDC_CHECK(cgRep.symbols().empty());
+            }
+            // (b) External CDXML symbol resize survives JChemDraftExtensionV1 reconciliation
+            {
+                std::string resizedXml = symXml;
+                const auto bbPos = resizedXml.find("BoundingBox=\"", resizedXml.find("<graphic"));
+                XDC_CHECK(bbPos != std::string::npos);
+                const auto bbEnd = resizedXml.find('"', bbPos + 13);
+                const auto sym0Pos = symCtrl.graph().symbols()[0].pos;
+                const std::string bigBb = QString("%1 %2 %3 %4")
+                    .arg(sym0Pos.x, 0, 'f', 2).arg(sym0Pos.y, 0, 'f', 2)
+                    .arg(sym0Pos.x + 8.4f, 0, 'f', 2).arg(sym0Pos.y, 0, 'f', 2).toStdString();
+                resizedXml.replace(bbPos + 13, bbEnd - (bbPos + 13), bigBb);
+                ChemGraph cgBig;
+                XDC_CHECK(IoChemBridge::readCdxmlString(resizedXml, cgBig));
+                XDC_CHECK(cgBig.symbols().size() == 2);
+                XDC_CHECK(cgBig.symbols()[0].sizePt > 18.0f);
+            }
+            // (c) Blank-paragraph CDXML LineStarts ("A\n\nB") must emit distinct offsets "2 3"
+            {
+                ChemGraph bpG;
+                TextCaption bpCap;
+                bpCap.pos = {40.0f, 40.0f};
+                bpCap.text = "A\n\nB";
+                bpCap.fontSizePt = 10.0f;
+                bpCap.wrapWidthPt = 80.0f;
+                bpG.addCaption(bpCap);
+                const std::string bpXml = IoChemBridge::writeCdxmlString(bpG, StyleSheet{}, PageGrid{});
+                XDC_CHECK(bpXml.find("LineStarts=\"2 3\"") != std::string::npos);
+            }
+            // (d) Partial-molecule drag reversing COOH -> HOOC reanchors oxygen charge AND subsequent symbol resize does not drift
+            {
+                ChemGraph coohG;
+                const uint32_t cId = coohG.addAtom({100.0f, 100.0f}, 6);
+                const uint32_t gId = coohG.addAtom({125.0f, 100.0f}, 6);
+                coohG.findAtomMutable(gId)->customLabel = "COOH";
+                coohG.addBond(cId, gId, BondOrder::Single);
+                auto lFwd = locateAtomLabelElements(coohG, *coohG.findAtom(gId));
+                XDC_CHECK(!lFwd.reversedBidirectional);
+                const AtomLabelElementSpan* ohO = nullptr;
+                for (const auto& sp : lFwd.elements) {
+                    if (sp.symbol == "O" && sp.occurrenceIndex == 1) ohO = &sp;
+                }
+                XDC_CHECK(ohO != nullptr);
+                ChemSymbolAnnotation chg;
+                chg.kind = ChemSymbolKind::MinusCircle;
+                chg.attachedAtomId = gId;
+                chg.attachedElementOccurrence = 1;
+                chg.attachedElementSymbol = "O";
+                chg.attachedLabelWasReversed = false;
+                chg.attachedElementRelOffsetPt = {0.0f, -6.0f};
+                chg.pos = ohO->centerPt + chg.attachedElementRelOffsetPt;
+                chg.offsetFromAtom = chg.pos - coohG.findAtom(gId)->pos;
+                const uint32_t chgId = coohG.addSymbol(chg);
+
+                // Drag only the bonded neighbor across gId so COOH reverses to HOOC!
+                GraphSelectionSet moveNeighbor;
+                moveNeighbor.atoms.insert(cId);
+                coohG.translateSelection(moveNeighbor, {50.0f, 0.0f});
+                auto lRev = locateAtomLabelElements(coohG, *coohG.findAtom(gId));
+                XDC_CHECK(lRev.reversedBidirectional);
+                const AtomLabelElementSpan* revOhO = nullptr;
+                for (const auto& sp : lRev.elements) {
+                    if (sp.symbol == "O" && sp.occurrenceIndex == 0) revOhO = &sp;
+                }
+                XDC_CHECK(revOhO != nullptr);
+                XDC_CHECK(distance(coohG.findSymbol(chgId)->pos, revOhO->centerPt + Vec2{0.0f, -6.0f}) < 0.35f);
+
+                // Scale ONLY the symbol and ensure re-sync stays pinned to the exact same HOOC oxygen (no drift!)
+                GraphSelectionSet symOnly;
+                symOnly.symbols.insert(chgId);
+                const Vec2 pivot = coohG.findSymbol(chgId)->pos;
+                coohG.scaleSelection(symOnly, pivot, 1.2f);
+                const Vec2 afterScale = coohG.findSymbol(chgId)->pos;
+                coohG.syncAttachedSymbols();
+                XDC_CHECK(distance(coohG.findSymbol(chgId)->pos, afterScale) < 0.25f);
+            }
+        }
+
+        std::cout << "  PASS: v1.0.1 Arrow Release & Arc Midpoint Handle, Rotated/Inline Text Box Word-Wrap Reflow & HI3 Element-Aware Symbol Targeting verified!\n";
+    }
+
+    std::cout << "ALL 16 VERIFICATION SUITES PASSED!\n";
     return 0;
 }

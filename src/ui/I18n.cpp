@@ -941,6 +941,16 @@ const QHash<QByteArray, QString>& dictionary() {
          "Image decode failed during mirror flip"},
         {"已选元素: %1 (Z = %2)",
          "Selected element: %1 (Z = %2)"},
+        {"弯曲箭头弧度: %1°（按住 Shift 吸附常用角度）",
+         "Arc arrow sweep: %1° (hold Shift to snap preset angles)"},
+        {"文本框旋转角度: %1°（按住 Shift 吸附 15°）",
+         "Text box rotation: %1° (hold Shift to snap 15°)"},
+        {"拖拽右边界调整换行宽度",
+         "Drag right edge to adjust wrap width"},
+        {"拖拽下边界调整文本框高度",
+         "Drag bottom edge to adjust box height"},
+        {"拖拽右下角同时调整换行宽度与高度",
+         "Drag corner to adjust wrap width and box height"},
     };
     return entries;
 }

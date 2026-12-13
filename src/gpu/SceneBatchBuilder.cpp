@@ -254,6 +254,60 @@ void emitPlainTextLine(const std::string& line,
                          autoSub, false, color, atlas, maxInstances, out, angleRad, rotPivotPt);
 }
 
+void emitCaptionLayoutLine(const CaptionLayoutLine& line,
+                           float capPosX,
+                           float baseFontSizePt,
+                           ColorRGBA color,
+                           const SdfGlyphAtlas& atlas,
+                           size_t maxInstances,
+                           std::vector<SdfInstance>& out,
+                           const std::string& fontFamily,
+                           bool constrainRunWidth,
+                           float angleRad,
+                           Vec2 rotPivotPt) {
+    if (out.size() >= maxInstances) return;
+    if (line.runs.size() == 1 && (line.runs[0].utf8Text == "‡" || line.runs[0].utf8Text == "++")) {
+        Vec2 anchor{capPosX + line.runs[0].xPt, line.baselineY};
+        Vec2 p = (std::abs(angleRad) > 1e-4f) ? (rotPivotPt + (anchor - rotPivotPt).rotated(angleRad)) : anchor;
+        emitDoubleDaggerVector(p, baseFontSizePt * 0.85f, std::max(0.28f, baseFontSizePt * 0.048f), color, maxInstances, out);
+        return;
+    }
+    for (const auto& run : line.runs) {
+        if (run.utf8Text.empty() || out.size() >= maxInstances) continue;
+        QString qstr = QString::fromUtf8(run.utf8Text.data(), static_cast<qsizetype>(run.utf8Text.size()));
+        const QList<uint> ucs4 = qstr.toUcs4();
+        struct RunGlyph {
+            GlyphMetric gm;
+            bool isSpace = false;
+        };
+        std::vector<RunGlyph> glyphs;
+        glyphs.reserve(size_t(ucs4.size()));
+        float sumAdv = 0.0f;
+        for (qsizetype ci = 0; ci < ucs4.size(); ++ci) {
+            char32_t cp = static_cast<char32_t>(ucs4[ci]);
+            GlyphMetric gm = atlas.ensureGlyph(cp, fontFamily, run.bold, run.italic);
+            bool space = (cp == U' ' || cp == U'\t' || !gm.valid);
+            glyphs.push_back({gm, space});
+            sumAdv += gm.advanceX * run.scalePt;
+        }
+        float advScale = 1.0f;
+        if (constrainRunWidth && run.widthPt > 0.2f && sumAdv > run.widthPt + 0.05f) {
+            advScale = run.widthPt / sumAdv;
+        }
+        float penX = capPosX + run.xPt;
+        const float baseY = line.baselineY + run.yShiftPt;
+        for (const auto& rg : glyphs) {
+            if (out.size() >= maxInstances) break;
+            if (!rg.isSpace) {
+                Vec2 qMin{penX + rg.gm.bearingX * run.scalePt, baseY + rg.gm.bearingY * run.scalePt};
+                Vec2 qMax{qMin.x + rg.gm.quadW * run.scalePt, qMin.y + rg.gm.quadH * run.scalePt};
+                out.push_back(SdfInstance::makeGlyph(qMin, qMax, rg.gm.uvMin, rg.gm.uvMax, color, angleRad, rotPivotPt));
+            }
+            penX += rg.gm.advanceX * run.scalePt * advScale;
+        }
+    }
+}
+
 // Render parenthesized italic CIP descriptor: upright '(' + true italic R/S/E/Z + upright ')'!
 void emitStereoDescriptor(const std::string& desc,
                           Vec2 centerPt,
@@ -1307,7 +1361,9 @@ BatchBuildStats SceneBatchBuilder::buildInstances(const ChemGraph& graph,
     }
 
     // 3. Viewport Frustum Query
-    ViewportQueryResult vis = spatialIndex.queryRect(graph, visibleViewportPt.expanded(style.fixedBondLengthPt * 2.5f));
+    ViewportQueryResult vis = spatialIndex.queryRect(
+        graph, visibleViewportPt.expanded(style.fixedBondLengthPt * 2.5f),
+        style.fontFamily, overlay.autoFormulaSubscript);
     size_t totalGraphPrims = graph.atoms().size() + graph.bonds().size() + graph.arrows().size() +
                              graph.curves().size() + graph.boxes().size() + graph.images().size();
     size_t visGraphPrims = vis.atomIds.size() + vis.bondIds.size() + vis.arrowIds.size() +
@@ -1681,7 +1737,7 @@ BatchBuildStats SceneBatchBuilder::buildInstances(const ChemGraph& graph,
             emitPenCurve(*cv, selected ? selHaloCol : hoverHaloCol, true, maxInstances, outInstances);
         }
         emitPenCurve(*cv, {}, false, maxInstances, outInstances);
-        if ((overlay.singleSelectedCurveId() == cvid) || hovered) {
+        if (overlay.soleSelectedCurveId() == cvid) {
             for (size_t i = 0; i < cv->anchors.size() && outInstances.size() < maxInstances; ++i) {
                 bool hotAnchor = (overlay.hoverHit.kind == HitKind::CurveAnchorPoint &&
                                   overlay.hoverHit.id == cvid && overlay.hoverHit.subIndex == int(i));
@@ -1712,7 +1768,7 @@ BatchBuildStats SceneBatchBuilder::buildInstances(const ChemGraph& graph,
         }
         emitReactionArrow(*ar, style, {}, false, maxInstances, outInstances);
 
-        if ((overlay.singleSelectedArrowId() == arid || isHovered) && outInstances.size() + 8 <= maxInstances) {
+        if (overlay.soleSelectedArrowId() == arid && outInstances.size() + 10 <= maxInstances) {
             ColorRGBA guideCol = ColorRGBA::fromHex(0x6366F1, 0.55f);
             ColorRGBA anchorCol = ColorRGBA::fromHex(0x2563EB, 0.95f);
             ColorRGBA ctrlCol = ColorRGBA::fromHex(0xF59E0B, 0.95f);
@@ -1721,6 +1777,13 @@ BatchBuildStats SceneBatchBuilder::buildInstances(const ChemGraph& graph,
                 outInstances.push_back(SdfInstance::makeSegment(ar->p3, ar->p2, 0.25f, guideCol));
                 outInstances.push_back(SdfInstance::makeCircle(ar->p1, 1.7f, -1.0f, ctrlCol));
                 outInstances.push_back(SdfInstance::makeCircle(ar->p2, 1.7f, -1.0f, ctrlCol));
+            } else if (ar->arcAngleRad > 0.05f && distance(ar->p0, ar->p3) > 1e-2f) {
+                Vec2 arcMid = ChemGraph::arrowAnchorMidpoint(*ar);
+                bool hotMid = (overlay.hoverHit.kind == HitKind::ArrowControlPoint &&
+                               overlay.hoverHit.id == arid && overlay.hoverHit.subIndex == 4);
+                float rMid = hotMid ? 2.4f : 1.95f;
+                outInstances.push_back(SdfInstance::makeCircle(arcMid, rMid, -1.0f, ColorRGBA::fromHex(0xFFFFFF, 1.0f)));
+                outInstances.push_back(SdfInstance::makeCircle(arcMid, rMid, 0.65f, hotMid ? ColorRGBA::fromHex(0xD97706, 1.0f) : ctrlCol));
             }
             outInstances.push_back(SdfInstance::makeCircle(ar->p0, 1.8f, -1.0f, anchorCol));
             outInstances.push_back(SdfInstance::makeCircle(ar->p3, 1.8f, -1.0f, anchorCol));
@@ -1750,12 +1813,14 @@ BatchBuildStats SceneBatchBuilder::buildInstances(const ChemGraph& graph,
     }
     for (uint32_t cid : vis.captionIds) {
         if (const TextCaption* tc = graph.findCaption(cid)) {
-            Rect2D cb = estimateCaptionRect(*tc);
+            const std::string& capFont = tc->fontFamily.empty() ? style.fontFamily : tc->fontFamily;
+            CaptionLayout capLay = layoutTextCaption(*tc, style.fontFamily, overlay.autoFormulaSubscript);
+            Rect2D cb = capLay.boxRect;
             Vec2 capPivot = cb.center();
-            if ((overlay.sel.captions.count(cid) ||
-                 (overlay.hoverHit.kind == HitKind::Caption && overlay.hoverHit.id == cid)) &&
-                outInstances.size() < maxInstances) {
-                ColorRGBA capHalo = (overlay.eraserHoverActive && overlay.hoverHit.kind == HitKind::Caption && overlay.hoverHit.id == cid)
+            const bool isCapSelected = overlay.sel.captions.count(cid) > 0;
+            const bool isCapHovered = (overlay.hoverHit.kind == HitKind::Caption && overlay.hoverHit.id == cid);
+            if ((isCapSelected || isCapHovered) && outInstances.size() < maxInstances) {
+                ColorRGBA capHalo = (overlay.eraserHoverActive && isCapHovered)
                     ? ColorRGBA::fromHex(0xEF4444, 0.24f)
                     : ColorRGBA::fromHex(0x3B82F6, 0.14f);
                 if (std::abs(tc->angleRad) > 1e-4f) {
@@ -1766,15 +1831,10 @@ BatchBuildStats SceneBatchBuilder::buildInstances(const ChemGraph& graph,
                         {cb.minX, cb.minY}, {cb.maxX, cb.maxY}, 2.0f, -1.0f, 0.0f, capHalo));
                 }
             }
-            std::stringstream ss(tc->text);
-            std::string line;
-            float y = tc->pos.y;
-            const std::string& capFont = tc->fontFamily.empty() ? style.fontFamily : tc->fontFamily;
-            bool capAutoSub = tc->autoFormulaSubscript && overlay.autoFormulaSubscript;
-            while (std::getline(ss, line, '\n')) {
-                emitPlainTextLine(line, {tc->pos.x, y}, tc->fontSizePt, tc->color, atlas, maxInstances, outInstances,
-                                  capFont, tc->bold, tc->italic, tc->scriptMode, capAutoSub, tc->angleRad, capPivot);
-                y += tc->fontSizePt * 1.32f;
+            const bool constrainWrap = (tc->wrapWidthPt > 0.5f);
+            for (const auto& ln : capLay.lines) {
+                emitCaptionLayoutLine(ln, tc->pos.x, tc->fontSizePt, tc->color, atlas, maxInstances, outInstances,
+                                      capFont, constrainWrap, tc->angleRad, capPivot);
             }
         }
     }
@@ -1999,6 +2059,52 @@ BatchBuildStats SceneBatchBuilder::buildInstances(const ChemGraph& graph,
             outInstances.push_back(SdfInstance::makeCircle(rotHandle, rr, -1.0f, cFill));
             outInstances.push_back(SdfInstance::makeCircle(rotHandle, rr, 0.65f, rotRim));
         }
+    }
+
+    // 10c. Sole-Selected Text Caption Reflow Box + 8 Stretch/Reflow Handles + Top Rotation Handle
+    if (const uint32_t soleCid = overlay.soleSelectedCaptionId();
+        soleCid != 0 && !overlay.hasSelectionFrame && outInstances.size() + 26 <= maxInstances) {
+        if (const TextCaption* tc = graph.findCaption(soleCid)) {
+            Vec2 corners[4], edges[4], rotHandle{};
+            computeCaptionHandlesWorld(*tc, overlay.imageRotateHandleStemPt, corners, edges, rotHandle,
+                                       style.fontFamily, overlay.autoFormulaSubscript);
+            const ColorRGBA edgeCol = ColorRGBA::fromHex(0x2563EB, 0.85f);
+            for (int e = 0; e < 4; ++e) {
+                outInstances.push_back(SdfInstance::makeSegment(corners[e], corners[(e + 1) % 4], 0.40f, edgeCol, false, 4.2f, 0.50f));
+            }
+            const ColorRGBA cFill = ColorRGBA::fromHex(0xFFFFFF, 1.0f);
+            for (int ci = 0; ci < 4; ++ci) {
+                const bool hotC = (overlay.hoverHit.kind == HitKind::CaptionCorner &&
+                                   overlay.hoverHit.id == soleCid && overlay.hoverHit.subIndex == ci);
+                const float r = hotC ? 2.3f : 1.85f;
+                const ColorRGBA rim = hotC ? ColorRGBA::fromHex(0xF59E0B, 0.98f) : ColorRGBA::fromHex(0x2563EB, 0.96f);
+                outInstances.push_back(SdfInstance::makeRoundedBox({corners[ci].x - r, corners[ci].y - r}, {corners[ci].x + r, corners[ci].y + r}, 0.5f, -1.0f, 0.0f, cFill));
+                outInstances.push_back(SdfInstance::makeRoundedBox({corners[ci].x - r, corners[ci].y - r}, {corners[ci].x + r, corners[ci].y + r}, 0.5f, 0.52f, 0.0f, rim));
+            }
+            for (int ei = 0; ei < 4; ++ei) {
+                const bool hotE = (overlay.hoverHit.kind == HitKind::CaptionEdge &&
+                                   overlay.hoverHit.id == soleCid && overlay.hoverHit.subIndex == ei);
+                const float r = hotE ? 2.0f : 1.55f;
+                const ColorRGBA rim = hotE ? ColorRGBA::fromHex(0xF59E0B, 0.98f) : ColorRGBA::fromHex(0x0284C7, 0.95f);
+                outInstances.push_back(SdfInstance::makeRoundedBox({edges[ei].x - r, edges[ei].y - r}, {edges[ei].x + r, edges[ei].y + r}, 0.45f, -1.0f, 0.0f, cFill));
+                outInstances.push_back(SdfInstance::makeRoundedBox({edges[ei].x - r, edges[ei].y - r}, {edges[ei].x + r, edges[ei].y + r}, 0.45f, 0.48f, 0.0f, rim));
+            }
+            const bool hotR = (overlay.hoverHit.kind == HitKind::CaptionRotateHandle && overlay.hoverHit.id == soleCid);
+            const ColorRGBA rotRim = hotR ? ColorRGBA::fromHex(0xF59E0B, 1.0f) : ColorRGBA::fromHex(0x0284C7, 0.98f);
+            outInstances.push_back(SdfInstance::makeSegment(edges[0], rotHandle, 0.35f, edgeCol));
+            const float rr = hotR ? 2.85f : 2.35f;
+            outInstances.push_back(SdfInstance::makeCircle(rotHandle, rr, -1.0f, cFill));
+            outInstances.push_back(SdfInstance::makeCircle(rotHandle, rr, 0.62f, rotRim));
+        }
+    }
+
+    // 10d. Element-Aware Symbol Target Highlight on Multi-Element Atom Labels (e.g. 'I' in 'HI3')
+    if (overlay.hoverElementTargetActive && overlay.hoverElementTargetRectPt.isValid() && outInstances.size() + 2 <= maxInstances) {
+        const Rect2D er = overlay.hoverElementTargetRectPt.expanded(1.2f);
+        outInstances.push_back(SdfInstance::makeRoundedBox(
+            {er.minX, er.minY}, {er.maxX, er.maxY}, 1.4f, -1.0f, 0.0f, ColorRGBA::fromHex(0x0EA5E9, 0.16f)));
+        outInstances.push_back(SdfInstance::makeRoundedBox(
+            {er.minX, er.minY}, {er.maxX, er.maxY}, 1.4f, 0.45f, 0.0f, ColorRGBA::fromHex(0x0284C7, 0.88f)));
     }
 
     // 11. Selection Bounding Frame + 4 Corner Resize Handles + Top Rotation Handle + Draggable Hinge Pivot (⊕)!

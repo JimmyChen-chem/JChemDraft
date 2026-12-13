@@ -37,6 +37,7 @@ struct CdxmlReadIdMaps {
     std::unordered_map<uint32_t, uint32_t> tlcToTlc;
     std::unordered_map<uint32_t, uint32_t> cmaToRingFill;
     std::unordered_map<uint32_t, uint32_t> imageToImage;
+    std::unordered_map<uint32_t, uint32_t> symbolToSymbol;
 };
 
 struct DecodedStoichTableEntry {

@@ -1556,24 +1556,33 @@ void paintVectorScene(QPainter& painter,
     for (const auto& tc : graph.captions()) {
         if (skip.skipCaptionId != 0 && tc.id == skip.skipCaptionId) continue;
         QColor qcol = toQColor(tc.color);
-        std::stringstream ss(tc.text);
-        std::string line;
-        float y = tc.pos.y - originOffsetPt.y;
         const std::string& capFam = tc.fontFamily.empty() ? style.fontFamily : tc.fontFamily;
-        bool capAutoSub = tc.autoFormulaSubscript && globalAutoSubscript;
+        const QString qFam = QString::fromStdString(capFam.empty() ? "Arial" : capFam);
+        const CaptionLayout capLay = layoutTextCaption(tc, style.fontFamily, globalAutoSubscript);
         bool hasRot = std::abs(tc.angleRad) > 1e-4f;
         if (hasRot) {
-            Rect2D cb = estimateCaptionRect(tc);
-            Vec2 piv = cb.center() - originOffsetPt;
+            Vec2 piv = capLay.boxRect.center() - originOffsetPt;
             painter.save();
             painter.translate(piv.x, piv.y);
             painter.rotate(double(tc.angleRad * kRadToDeg));
             painter.translate(-piv.x, -piv.y);
         }
-        while (std::getline(ss, line, '\n')) {
-            drawRichChemLine(line, {tc.pos.x - originOffsetPt.x, y}, false,
-                             capFam, tc.fontSizePt, tc.bold, tc.italic, tc.scriptMode, capAutoSub, false, qcol);
-            y += tc.fontSizePt * 1.32f;
+        constexpr double kCapPrecScale = 8.0;
+        for (const auto& ln : capLay.lines) {
+            for (const auto& run : ln.runs) {
+                if (run.utf8Text.empty()) continue;
+                QString piece = QString::fromUtf8(run.utf8Text.data(), static_cast<qsizetype>(run.utf8Text.size()));
+                QFont f(qFam);
+                f.setPixelSize(std::max(12, int(std::round(double(run.scalePt) * kCapPrecScale))));
+                f.setBold(run.bold);
+                f.setItalic(run.italic);
+                painter.save();
+                painter.translate(double(tc.pos.x + run.xPt - originOffsetPt.x),
+                                  double(ln.baselineY + run.yShiftPt - originOffsetPt.y));
+                painter.scale(1.0 / kCapPrecScale, 1.0 / kCapPrecScale);
+                drawTextOrPath({0.0f, 0.0f}, f, piece, qcol);
+                painter.restore();
+            }
         }
         if (hasRot) painter.restore();
     }
@@ -4096,6 +4105,7 @@ struct CdxText {
     Rect2D bb{};
     bool hasBB = false;
     float rotationAngleRad = 0.0f;
+    float wordWrapWidthPt = 0.0f;
     QString justification; // Left / Center / Right / Full (Justification | CaptionJustification | LabelJustification)
     QString lineStarts;
     std::vector<CdxRun> runs;
@@ -4133,6 +4143,10 @@ CdxText cdxReadTextElement(QXmlStreamReader& xml) {
         double deg = attrs.value("RotationAngle").toDouble() / 65536.0;
         if (std::isfinite(deg)) t.rotationAngleRad = float(deg * double(kDegToRad));
     }
+    if (attrs.hasAttribute("WordWrapWidth")) {
+        float ww = attrs.value("WordWrapWidth").toFloat();
+        if (std::isfinite(ww) && ww > 1.0f) t.wordWrapWidthPt = ww;
+    }
     if (attrs.hasAttribute("Justification")) t.justification = attrs.value("Justification").toString();
     else if (attrs.hasAttribute("CaptionJustification")) t.justification = attrs.value("CaptionJustification").toString();
     else if (attrs.hasAttribute("LabelJustification")) t.justification = attrs.value("LabelJustification").toString();
@@ -4159,8 +4173,9 @@ CdxText cdxReadTextElement(QXmlStreamReader& xml) {
             xml.skipCurrentElement();
         }
     }
-    // LineStarts stores the character offsets at which a wrapped CDXML caption begins new lines.
-    if (!t.lineStarts.isEmpty()) {
+    // LineStarts stores soft line-break offsets; when WordWrapWidth is present, preserve original soft-wrap
+    // spacing so widening a reopened caption smoothly rejoins words without hard newlines.
+    if (t.wordWrapWidthPt <= 1.0f && !t.lineStarts.isEmpty()) {
         QStringList ls = t.lineStarts.split(' ', Qt::SkipEmptyParts);
         std::vector<int> breaks;
         for (const QString& s : ls) breaks.push_back(s.toInt());
@@ -4615,6 +4630,7 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
         TextCaption base;
         base.fontSizePt = sizePt;
         base.angleRad = t.rotationAngleRad;
+        if (t.wordWrapWidthPt > 1.0f) base.wrapWidthPt = t.wordWrapWidthPt;
         base.bold = allBold;
         base.italic = allItalic;
         base.autoFormulaSubscript = anyFormula;
@@ -4627,11 +4643,16 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
         const bool centered = (just == QLatin1String("Center"));
         const bool rightJ = (just == QLatin1String("Right"));
         const QString measureFam = family.isEmpty() ? styleFam : family;
-        if (!centered && !rightJ) {
+        if ((!centered && !rightJ) || base.wrapWidthPt > 1.0f) {
             DeferredCaption dc;
             dc.cap = base;
             dc.xmlId = t.xmlId;
             dc.cap.pos = p;
+            if (base.wrapWidthPt > 1.0f && (centered || rightJ)) {
+                dc.cap.pos.x = t.hasBB
+                    ? (t.bb.minX + 2.0f)
+                    : (centered ? (p.x - base.wrapWidthPt * 0.5f) : (p.x - base.wrapWidthPt));
+            }
             dc.cap.text = markup.toStdString();
             deferredCaptions.push_back(std::move(dc));
             if (!groupStack.empty()) groupStack.back().directCaptionIndices.push_back(deferredCaptions.size() - 1);
@@ -5567,6 +5588,64 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
                     uint32_t xmlBrId = attrs.value("id").toUInt();
                     uint32_t nbrid = tmpGraph.addBracket(br);
                     if (xmlBrId != 0) idMaps.bracketToBracket[xmlBrId] = nbrid;
+                }
+            }
+        } else if (tag == "graphic" && attrs.value("GraphicType") == QLatin1String("Symbol")) {
+            Rect2D rr{};
+            Vec2 b1{}, b2{};
+            const bool hasBb = cdxRect(attrs, "BoundingBox", rr, &b1, &b2);
+            const QString st = attrs.value("SymbolType").toString();
+            const bool hasLw = attrs.hasAttribute("LineWidth");
+            const float lwVal = hasLw ? attrs.value("LineWidth").toFloat() : 0.0f;
+            const bool hasCol = attrs.hasAttribute("color");
+            const int colIdx = hasCol ? attrs.value("color").toInt() : 0;
+            const uint32_t xmlSymId = attrs.value("id").toUInt();
+
+            // Consume child tags of <graphic> so we detect <represent attribute="Charge|Radical"/>
+            // and never duplicate an atom's native formal charge or radical as a detached symbol.
+            bool representsAtomAttr = false;
+            int gDepth = 1;
+            while (!xml.atEnd() && gDepth > 0) {
+                xml.readNext();
+                if (xml.isStartElement()) {
+                    if (gDepth == 1 && xml.name() == QLatin1String("represent")) {
+                        const auto rattrs = xml.attributes();
+                        const auto attrName = rattrs.value("attribute");
+                        if (attrName == QLatin1String("Charge") || attrName == QLatin1String("Radical")) {
+                            representsAtomAttr = true;
+                        }
+                    }
+                    ++gDepth;
+                } else if (xml.isEndElement()) {
+                    --gDepth;
+                }
+            }
+
+            if (hasBb && !representsAtomAttr) {
+                std::optional<ChemSymbolKind> symKind;
+                if (st.isEmpty() || st == QLatin1String("LonePair")) symKind = ChemSymbolKind::LonePairDots;
+                else if (st == QLatin1String("CirclePlus")) symKind = ChemSymbolKind::PlusCircle;
+                else if (st == QLatin1String("CircleMinus")) symKind = ChemSymbolKind::MinusCircle;
+                else if (st == QLatin1String("Electron") || st == QLatin1String("RadicalDot")) symKind = ChemSymbolKind::RadicalDot;
+                else if (st == QLatin1String("DoubleDagger")) symKind = ChemSymbolKind::DoubleDagger;
+                else if (st == QLatin1String("RadicalCation")) symKind = ChemSymbolKind::RadicalCation;
+                else if (st == QLatin1String("RadicalAnion")) symKind = ChemSymbolKind::RadicalAnion;
+                if (symKind) {
+                    ChemSymbolAnnotation sym;
+                    sym.kind = *symKind;
+                    // CDXML Symbol BoundingBox stores center in first point (b1) and radius/size reference in second point (b2)
+                    sym.pos = b1;
+                    const float refRad = distance(b1, b2);
+                    sym.sizePt = (refRad > 0.5f) ? std::clamp(refRad / 0.42f, 4.0f, 48.0f) : tmpStyle.fontSizePt;
+                    sym.lineWidthPt = tmpStyle.lineWidthPt;
+                    if (hasLw && std::isfinite(lwVal) && lwVal > 0.05f) {
+                        sym.lineWidthPt = lwVal;
+                    }
+                    if (hasCol) {
+                        if (auto col = lookupInkColor(colIdx)) sym.color = *col;
+                    }
+                    uint32_t nsid = tmpGraph.addSymbol(sym);
+                    if (xmlSymId != 0) idMaps.symbolToSymbol[xmlSymId] = nsid;
                 }
             }
         } else if (tag == "graphic" && !ownFile &&
@@ -6785,7 +6864,7 @@ bool IoChemBridge::exportSvg(const ChemGraph& graph, const StyleSheet& style, co
     if (outMetadataOmitted) *outMetadataOmitted = false;
     const bool hasAnyContent = graph.hasAnyDrawableContent();
     Rect2D bounds = (cropToContent && hasAnyContent)
-        ? graph.computeBounds()
+        ? graph.computeBounds(&style, autoFormulaSubscript)
         : pages.totalDocumentRect();
     std::string embeddedCdxml;
     if (hasAnyContent) {
@@ -6808,7 +6887,7 @@ bool IoChemBridge::exportSvg(const ChemGraph& graph, const StyleSheet& style, co
 bool IoChemBridge::exportRasterImage(const ChemGraph& graph, const StyleSheet& style, const std::string& filePath,
                                      const std::string& format, int dpi, bool transparentPng, bool autoFormulaSubscript,
                                      const PageGrid* pages) {
-    Rect2D bounds = graph.computeBounds();
+    Rect2D bounds = graph.computeBounds(&style, autoFormulaSubscript);
     bool isJpg = (format == "JPG" || format == "JPEG" || format == "jpg" || format == "jpeg");
     Rect2D renderedBounds = bounds;
     QImage img = renderToHiDpiImage(graph, style, bounds, dpi, isJpg ? false : transparentPng,

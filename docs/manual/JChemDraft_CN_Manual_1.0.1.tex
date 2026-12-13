@@ -19,7 +19,7 @@
 }
 \usepackage{xurl}
 \usepackage[colorlinks=true,linkcolor=accent,urlcolor=accent,bookmarksnumbered=true,
-            pdftitle={JChemDraft 1.0.0 用户手册},
+            pdftitle={JChemDraft 1.0.1 用户手册},
             pdfauthor={Jimmy Chen},
             pdfcreator={Jimmy Chen}]{hyperref}
 
@@ -57,7 +57,7 @@
 \vspace*{1.2cm}
 \includegraphics[width=3.4cm]{figures/jchemdraft_icon.png}\par\vspace{0.8cm}
 {\Huge\bfseries\color{accent} JChemDraft 用户手册\par}\vspace{0.4cm}
-{\large Version: 1.0.0\par}\vspace{0.4cm}
+{\large Version: 1.0.1\par}\vspace{0.4cm}
 {\large By Jimmy Chen\par}\vspace{0.4cm}
 {\large 适用于 Windows x86\_64、MacOS Apple Silicon、Linux x86\_64\par}\vspace{1.0cm}
 \includegraphics[width=\linewidth]{figures/main_window.png}\par\vspace{0.2cm}
@@ -88,15 +88,22 @@ JChemDraft 是一款开源免费（GNU GPL-3.0-or-later）、面向化学从业�
 \rowcolor{headbg}\textbf{平台} & \textbf{安装包} & \textbf{最低要求} \\
 \midrule
 \endhead
-Windows & \texttt{JChemDraft-1.0.0-Windows-x86\_64-Setup.exe} & 64 位 Windows 10 / 11 \\
-macOS & \texttt{JChemDraft-1.0.0-macOS-arm64.dmg} & Apple Silicon（M1 及以后），macOS 14 或更高版本 \\
-Linux & \texttt{JChemDraft-1.0.0-Linux-x86\_64.tar.gz} & x86\_64，X11 或 Wayland，glibc 版本见包内说明 \\
+Windows & \texttt{JChemDraft-1.0.1-Windows-x86\_64-Setup.exe} & 64 位 Windows 10 / 11 \\
+macOS & \texttt{JChemDraft-1.0.1-macOS-arm64.dmg} & Apple Silicon（M1 及以后），macOS 14 或更高版本 \\
+Linux & \texttt{JChemDraft-1.0.1-Linux-x86\_64.tar.gz} & x86\_64，X11 或 Wayland，glibc 版本见包内说明 \\
 \bottomrule
 \end{longtable}
 }
 Linux 的最低 glibc 版本见 README.txt。注意：后续不一定支持 Windows 版本更新，仅维护 Linux 和 macOS 版本。
 
-\subsection{v1.0.0 新增特性与改进变动}
+\subsection{v1.0.1 新增特性与改进变动}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{箭头绘制即时结束、空白处单击快速释放与圆弧中点弧度调节手柄}：绘制完反应箭头或弯箭头后即刻干净结束，不再自动选中新箭头并残留控制框；即便手动选中箭头，在画布空白处单击一次即可快速取消选中与操控状态。单独选中任意预设角度圆弧箭头（顺/逆时针 \texttt{90°/120°/180°/270°}）后，曲线中点会显示交互调节手柄，拖拽即可平滑跨越弦线两侧调节整体弯曲弧度（按住 \texttt{Shift} 可吸附预设角度）。
+\item \textbf{文本框自动折行重排（画布拉伸与原位编辑拉伸）}：单独选中画布上的已书写文本框时，拖拽四角或四边即可调整框宽与框高并自动折行重排文字，而不放大或缩小字号（旋转状态下同步锁定对角与对边）；多对象框选缩放则继续整体等比缩放字号与框体。进入原位文本编辑时，可拖动文本框右侧、底部及右下角手柄实时调整后续输入的换行宽度与框高，且完整兼容 CDXML \texttt{WordWrapWidth} 与 \texttt{LineStarts} 双向读写。
+\item \textbf{多元素原子标签按元素智能识别放置电荷与符号}：使用电荷、自由基或孤对电子工具悬停在多元素原子标签（如 \texttt{HI\textsubscript{3}}、\texttt{COOH}、\texttt{NH\textsubscript{2}}）上时，程序会按元素智能识别各个原子并高亮当前目标，避让文字后精准锚定到该元素；在旋转、镜像翻转、增删键或局部拖拽导致基团反向（如 \texttt{COOH} $\leftrightarrow$ \texttt{HOOC}）时自动跟随原目标元素，并通过标准 CDXML \texttt{\textless{}graphic GraphicType="Symbol"\textgreater{}} 无损往返。
+\end{itemize}
+
+\subsection{v1.0.0 主要特性回顾}
 \begin{itemize}\setlength{\itemsep}{0.2ex}
 \item \textbf{图片拖入与原位交互编辑}：支持直接拖拽 \texttt{.cdxml}/\texttt{.mol}/\texttt{.sdf}/\texttt{.svg} 或常见位图（PNG/JPG/BMP/GIF/TIFF）至画布，或通过“文件 $\rightarrow$ 插入图片…”插入图像；插入的图片经由 Vulkan GPU 管线渲染，并支持顶部手柄自由旋转（按住 \texttt{Shift} 15° 吸附、右键快捷角度）、四角等比缩放、四边独立拉伸（旋转状态下自动锁定对边）、画布原位裁剪（\texttt{Enter} 确认 / \texttt{Esc} 取消 / 完整撤销）及 \texttt{Ctrl+X}/\texttt{Ctrl+C}/\texttt{Ctrl+V} 剪切复制粘贴，且兼容 CDXML \texttt{\textless{}embeddedobject\textgreater{}}、SVG 与 PDF 导出。
 \item \textbf{跨窗口与外部程序无缝剪贴板互操作}：不同 JChemDraft 窗口间以及与外部化学绘图软件间支持直接复制粘贴可编辑结构（CDXML / MDL），同时支持 PNG \texttt{iTXt} 与 SVG \texttt{\textless{}metadata\textgreater{}} 内嵌结构恢复（双击画布上含内嵌化学结构的图片即可原位拆解为可编辑结构）；macOS 端同步保留原生系统剪贴板图像通道与可编辑 PNG 元数据，兼顾 Keynote/PowerPoint/Word 粘贴与二次还原。
@@ -108,13 +115,13 @@ Linux 的最低 glibc 版本见 README.txt。注意：后续不一定支持 Wind
 \section{安装与启动}
 \subsection{Windows}
 \begin{enumerate}\setlength{\itemsep}{0.2ex}
-\item 双击 \texttt{JChemDraft-1.0.0-Windows-x86\_64-Setup.exe}，按向导完成安装。不需要管理员权限，默认装在当前用户目录下。
+\item 双击 \texttt{JChemDraft-1.0.1-Windows-x86\_64-Setup.exe}，按向导完成安装。不需要管理员权限，默认装在当前用户目录下。
 \item 安装程序会创建开始菜单项和桌面快捷方式，并把 \texttt{.cdxml} 文件关联到 JChemDraft。
 \item 卸载：在“设置 $\rightarrow$ 应用”中找到 JChemDraft 卸载，或运行安装目录下的 \texttt{Uninstall.exe}。
 \end{enumerate}
 \subsection{macOS}
 \begin{enumerate}\setlength{\itemsep}{0.2ex}
-\item 双击 \texttt{JChemDraft-1.0.0-macOS-arm64.dmg}，把 JChemDraft 拖到旁边的“Applications”文件夹。如果之前装过旧版本，请先退出 JChemDraft，在提示时选择“替换”。
+\item 双击 \texttt{JChemDraft-1.0.1-macOS-arm64.dmg}，把 JChemDraft 拖到旁边的“Applications”文件夹。如果之前装过旧版本，请先退出 JChemDraft，在提示时选择“替换”。
 \item 第一次打开时，由于程序使用的是 ad-hoc 签名而不是 Apple 开发者签名，系统会提示“无法验证开发者”。处理方法为：
 \begin{itemize}\setlength{\itemsep}{0.1ex}
 \item macOS 15 及以后：先双击一次 JChemDraft（会被拦截），然后打开“系统设置 $\rightarrow$ 隐私与安全性”，在页面下方点 \textbf{“仍要打开”}，输入密码确认。
@@ -126,7 +133,7 @@ Linux 的最低 glibc 版本见 README.txt。注意：后续不一定支持 Wind
 \end{enumerate}
 \subsection{Linux}
 \begin{enumerate}\setlength{\itemsep}{0.2ex}
-\item 解压：\texttt{tar -xzf JChemDraft-1.0.0-Linux-x86\_64.tar.gz}
+\item 解压：\texttt{tar -xzf JChemDraft-1.0.1-Linux-x86\_64.tar.gz}
 \item \textbf{免安装运行}：进入 \texttt{JChemDraft} 文件夹，双击 \texttt{jchemdraft}（或 \texttt{JChemDraft.desktop}），或在终端运行 \texttt{./\allowbreak{}jchemdraft}。
 \item \textbf{安装到用户目录与系统菜单}（可选）：在解压后的 \texttt{JChemDraft} 文件夹中运行 \texttt{./\allowbreak{}install.sh}，会在应用菜单中添加带有小鸡图标的 JChemDraft，并自动关联 \texttt{.cdxml}、\texttt{.mol}、\texttt{.sdf} 文件。
 \item 卸载：运行 \texttt{./\allowbreak{}uninstall.sh}（见下文，同样支持自定义位置）。
@@ -135,7 +142,7 @@ p.s. 安装位置可以自己指定，按需抉择即可：
 
 \begin{Verbatim}
 # 解压到任意位置（把 ~/Apps 换成您想放的文件夹；文件夹不存在时先执行 mkdir -p ~/Apps）
-tar -xzf JChemDraft-1.0.0-Linux-x86_64.tar.gz -C ~/Apps
+tar -xzf JChemDraft-1.0.1-Linux-x86_64.tar.gz -C ~/Apps
 
 cd JChemDraft                      # 进入解压得到的 JChemDraft 文件夹
 
@@ -252,7 +259,7 @@ TLC 板 & 薄层色谱与实验记录组件 & 绘制 TLC 板（自动算 Rf）�
 \item 杂原子氢的位置：N、O、S、P 等杂原子上的 H 会按成键方向自动摆放。右侧空就写成 \texttt{NH}，左侧空就写成 \texttt{HN}；左右两侧都有键时（例如环顶端或底端的 N），H 会放在元素的正上方或正下方，方向朝向没有键的一侧。
 \item \textbf{自动补氢支持原位删改}（1.0.0）：切换元素或将键设为过渡态虚线键时，系统仍会自动按价态补齐隐式氢（如 \texttt{BrH}）；若实验或过渡态示意不需要显示该氢原子，点击原子原位编辑并直接删除或修改 \texttt{H}（例如 \texttt{BrH} $\rightarrow$ \texttt{Br}、\texttt{OH} $\rightarrow$ \texttt{O}、\texttt{NH\textsubscript{2}} $\rightarrow$ \texttt{NH}、\texttt{\textsuperscript{15}NH\textsubscript{2}} $\rightarrow$ \texttt{\textsuperscript{15}NH}、\texttt{NH\textsubscript{3}\textsuperscript{+}} $\rightarrow$ \texttt{N\textsuperscript{+}}），系统会记住显式氢数覆盖并随 CDXML（\texttt{NumHydrogens}）与 MDL V2000 持久化保存。
 \item 缩合基团（如纵向的 \texttt{Ph—B(OH)2}）会自动把成键原子对准键的端点。
-\item 文本框选中后，顶部会出现旋转手柄，可任意角度旋转（按住 \texttt{Shift} 以 15° 为步进）。
+\item \textbf{文本框自动折行与旋转}（1.0.1）：单独选中画布上的已书写文本框时，顶部显示旋转手柄（按住 \texttt{Shift} 以 15° 步进旋转），四角与四边显示折行重排手柄——拖拽即可改变框宽与框高并自动折行重排文字，而不放大缩小字号（旋转状态下对边与对角自动锁定）；多对象一起框选时，拖拽选区四角仍按比例缩放字号与框体。进入原位文本框编辑状态时，可直接拖拽编辑框右侧、底部或右下角手柄实时调整后续输入的换行宽度与框高（不受顶部小格式栏宽度限制），按 \texttt{Enter} 确认或 \texttt{Esc} 放弃。
 \end{itemize}
 \subsection{线条格式、颜色与箭头头部}
 顶部第一行工具栏同时作用于“接下来要画的对象”和“当前选中的对象”：
@@ -301,6 +308,7 @@ TLC 板 & 薄层色谱与实验记录组件 & 绘制 TLC 板（自动算 Rf）�
 \bottomrule
 \end{longtable}
 }
+\textbf{多元素标签按元素智能锚定（1.0.1）：} 使用电荷、自由基或孤对电子工具悬停在多元素原子标签（如 \texttt{HI\textsubscript{3}}、\texttt{COOH}、\texttt{NH\textsubscript{2}}）上时，系统会识别标签中的每个元素并用焦点框高亮当前鼠标指向的元素；点击后符号将避开已有字符精准放置到该元素旁（而非只套在整个词条外缘），并在分子旋转、水平/垂直翻转、键增删或局部拖拽引起基团反向（例如 \texttt{COOH} $\leftrightarrow$ \texttt{HOOC}）时自动跟随原目标元素。
 \subsection{面板三：轨道（34 种）}
 包括 s、p、d、dz\textsuperscript{2}（含节面环）、f（六叶）、fz\textsuperscript{3}、sp\textsuperscript{3}（主叶 / 次叶）、单叶水滴形，以及单 / 双椭圆形 π 成键轨道。每种轨道都有三种渲染风格：
 
@@ -332,7 +340,7 @@ TLC 板 & 薄层色谱与实验记录组件 & 绘制 TLC 板（自动算 Rf）�
 \bottomrule
 \end{longtable}
 }
-拖拽绘制圆弧或推电子箭头时，按住 \texttt{Shift} 可实时翻转弯曲方向；画好后可拖动控制点精细调整弧度。
+拖拽绘制圆弧或推电子箭头时，按住 \texttt{Shift} 可实时翻转弯曲方向；松开鼠标即刻干净结束绘制，不再残留选中框。需要微调时单击选中箭头：所有预设弯角圆弧箭头都会在曲线中点显示交互弧度调节手柄，拖动即可跨弦线两侧平滑调节整体弯角（按住 \texttt{Shift} 吸附预设角度）；完成编辑后单击画布空白处一次即可迅速释放选中状态。
 
 \subsection{面板五：线条、圆弧与边框（20 种）}
 {\small
@@ -700,7 +708,7 @@ macOS 版的全部功能与快捷键都和上表一致，只是修饰键的略�
 
 \textbf{macOS 提示“无法打开，因为无法验证开发者”。} macOS 15 及以后：双击一次后到“系统设置 $\rightarrow$ 隐私与安全性”点“仍要打开”；macOS 14：右键 JChemDraft 选择“打开”。也可执行 \texttt{xattr -dr com.apple.quarantine /\allowbreak{}Applications/\allowbreak{}JChemDraft.app}。
 
-\textbf{macOS 上画布不显示画线预览、选框，或程序卡住不响应。} 0.4.0 起的 Dev 中的 macOS 安装包已修复此问题，请用最新的 \texttt{JChemDraft-1.0.0-macOS-arm64.dmg} 覆盖安装。若仍有异常，可在终端运行 \texttt{/\allowbreak{}Applications/\allowbreak{}JChemDraft.app/\allowbreak{}Contents/\allowbreak{}MacOS/\allowbreak{}JChemDraft --probe-gpu} 查看显卡识别情况，或用 \texttt{open -a JChemDraft --args --software-canvas} 以软件画布启动，并把结果反馈给我们。
+\textbf{macOS 上画布不显示画线预览、选框，或程序卡住不响应。} 0.4.0 起的 Dev 中的 macOS 安装包已修复此问题，请用最新的 \texttt{JChemDraft-1.0.1-macOS-arm64.dmg} 覆盖安装。若仍有异常，可在终端运行 \texttt{/\allowbreak{}Applications/\allowbreak{}JChemDraft.app/\allowbreak{}Contents/\allowbreak{}MacOS/\allowbreak{}JChemDraft --probe-gpu} 查看显卡识别情况，或用 \texttt{open -a JChemDraft --args --software-canvas} 以软件画布启动，并把结果反馈给我们。
 
 \textbf{Mac 上按 \texttt{{\keysym ⌘}H} 程序窗口不见了。} 这是旧版本的问题（\texttt{{\keysym ⌘}H} 被系统当作“隐藏程序”）。新版本中画布获得焦点时 \texttt{{\keysym ⌘}H} 即虚楔键；点程序坞中的 JChemDraft 图标即可让隐藏的窗口重新出现。
 
@@ -808,7 +816,7 @@ cp build/jchemdraft ~/Apps/JChemDraft-dev/
 ~/Apps/JChemDraft-dev/jchemdraft
 \end{Verbatim}
 \begin{tipbox}想得到带图标和菜单项，且能与 \texttt{.cdxml} 文件关联的完整安装，请使用下面的 \texttt{packaging/\allowbreak{}build\_linux.py} 生成发行包，再按前文“Linux 安装”一节用 \texttt{./\allowbreak{}install.sh --prefix \textless{}目录\textgreater{}} 装到您指定的位置。\end{tipbox}
-以下命令均在仓库根目录下执行。更新手册时，在 TeXstudio 中同步编辑中文和英文 TeX 正本。文件名包含语言和项目版本，例如 \texttt{JChemDraft\_CN\_Manual\_1.0.0.tex}。新版本请同步更新两份正本的文件名和封面版本号，使其与 \texttt{CMakeLists.txt} 一致。Markdown 与 PDF 沿用各自正本的文件名。
+以下命令均在仓库根目录下执行。更新手册时，在 TeXstudio 中同步编辑中文和英文 TeX 正本。文件名包含语言和项目版本，例如 \texttt{JChemDraft\_CN\_Manual\_1.0.1.tex}。新版本请同步更新两份正本的文件名和封面版本号，使其与 \texttt{CMakeLists.txt} 一致。Markdown 与 PDF 沿用各自正本的文件名。
 
 {\small
 \begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.478\linewidth}>{\raggedright\arraybackslash}p{0.478\linewidth}@{}}

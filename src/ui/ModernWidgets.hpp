@@ -1817,6 +1817,9 @@ struct InlineRichEditResult {
     bool fontChanged = false;
     bool sizeChanged = false;
     bool colorChanged = false;
+    float wrapWidthPt = 0.0f;
+    float boxHeightPt = 0.0f;
+    bool layoutChanged = false;
 };
 
 class CanvasEditBackdropWidget : public QWidget {
@@ -2080,10 +2083,49 @@ public:
         edit_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         edit_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         edit_->setLineWrapMode(QTextEdit::NoWrap);
+        edit_->document()->setDocumentMargin(2.0);
         edit_->installEventFilter(this);
-        lay->addWidget(edit_);
 
-        connect(edit_, &QTextEdit::textChanged, this, [this]() { autoResizeToContent(); });
+        // Live resize grips on right edge, bottom edge, and bottom-right corner (multi-line caption mode)
+        auto makeGrip = [&](Qt::CursorShape cursor, const QString& tip, int w, int h, const QString& css) {
+            auto* g = new QWidget(this);
+            g->setCursor(cursor);
+            g->setToolTip(tip);
+            g->setFocusPolicy(Qt::NoFocus);
+            if (w > 0) g->setFixedWidth(w);
+            if (h > 0) g->setFixedHeight(h);
+            g->setStyleSheet(css);
+            g->installEventFilter(this);
+            return g;
+        };
+        rightGrip_ = makeGrip(Qt::SizeHorCursor,
+            i18n::tr(language_, "拖拽右边界调整换行宽度"), 7, 0,
+            "background: #E0F2FE; border: 1px solid #38BDF8; border-radius: 3px;");
+        bottomGrip_ = makeGrip(Qt::SizeVerCursor,
+            i18n::tr(language_, "拖拽下边界调整文本框高度"), 0, 7,
+            "background: #E0F2FE; border: 1px solid #38BDF8; border-radius: 3px;");
+        cornerGrip_ = makeGrip(Qt::SizeFDiagCursor,
+            i18n::tr(language_, "拖拽右下角同时调整换行宽度与高度"), 9, 9,
+            "background: #0284C7; border: 1px solid #FFFFFF; border-radius: 3px;");
+
+        auto* editGrid = new QGridLayout();
+        editGrid->setContentsMargins(0, 0, 0, 0);
+        editGrid->setSpacing(2);
+        editGrid->addWidget(edit_, 0, 0);
+        editGrid->addWidget(rightGrip_, 0, 1);
+        editGrid->addWidget(bottomGrip_, 1, 0);
+        editGrid->addWidget(cornerGrip_, 1, 1);
+
+        auto* editRow = new QHBoxLayout();
+        editRow->setContentsMargins(0, 0, 0, 0);
+        editRow->setSpacing(0);
+        editRow->addLayout(editGrid);
+        editRow->addStretch(1);
+        lay->addLayout(editRow);
+
+        connect(edit_, &QTextEdit::textChanged, this, [this]() {
+            if (!loadingState_) autoResizeToContent();
+        });
     }
 
     bool isEditing() const { return isVisible() && !committed_ && !cancelled_; }
@@ -2099,7 +2141,9 @@ public:
                          const QString& placeholder,
                          bool singleLineAtomMode,
                          std::function<void(const InlineRichEditResult&)> onCommit,
-                         std::function<void()> onCloseRestore) {
+                         std::function<void()> onCloseRestore,
+                         float initialWrapWidthPt = 0.0f,
+                         float initialBoxHeightPt = 0.0f) {
         if (isEditing()) commitAndClose();
         loadingState_ = true;
         cancelled_ = false;
@@ -2107,9 +2151,12 @@ public:
         hasActivePreedit_ = false;
         pendingOutsideClose_ = false;
         pendingHandoffCb_ = nullptr;
+        activeGripMode_ = 0;
         singleLine_ = singleLineAtomMode;
         docAnchorPt_ = docAnchorPt;
         pixelsPerPt_ = std::max(0.5f, pixelsPerPt);
+        wrapWidthPt_ = (!singleLine_ && initialWrapWidthPt > 0.5f) ? initialWrapWidthPt : 0.0f;
+        boxHeightPt_ = (!singleLine_ && initialBoxHeightPt > 0.5f) ? initialBoxHeightPt : 0.0f;
         commitCb_ = std::move(onCommit);
         closeRestoreCb_ = std::move(onCloseRestore);
 
@@ -2117,13 +2164,21 @@ public:
         res_.fontFamily = fontFamily;
         res_.fontSizePt = fontSizePt;
         res_.color = initialColor;
+        res_.wrapWidthPt = wrapWidthPt_;
+        res_.boxHeightPt = boxHeightPt_;
+        res_.layoutChanged = false;
+
+        rightGrip_->setVisible(!singleLine_);
+        bottomGrip_->setVisible(!singleLine_);
+        cornerGrip_->setVisible(!singleLine_);
 
         sizeSpin_->setValue(fontSizePt);
         QFont f(fontFamily);
-        f.setPixelSize(std::clamp(int(std::round(fontSizePt * pixelsPerPt_)), 13, 48));
+        f.setPixelSize(previewFontPx());
         edit_->setFont(f);
         edit_->setPlaceholderText(placeholder);
         updateTextEditPaletteColor(initialColor);
+        applyWrapModeToEdit();
 
         loadFromChemMarkup(initialMarkup, f);
         if (singleLineAtomMode && !initialMarkup.isEmpty()) {
@@ -2300,6 +2355,49 @@ public:
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override {
+        if (!singleLine_ && (watched == rightGrip_ || watched == bottomGrip_ || watched == cornerGrip_)) {
+            const int gripKind = (watched == rightGrip_) ? 1 : ((watched == bottomGrip_) ? 2 : 3);
+            if (event->type() == QEvent::MouseButtonPress) {
+                auto* me = static_cast<QMouseEvent*>(event);
+                if (me->button() == Qt::LeftButton) {
+                    activeGripMode_ = gripKind;
+                    gripPressGlobal_ = me->globalPosition();
+                    gripStartEditW_ = edit_->width();
+                    gripStartEditH_ = edit_->height();
+                    const float effPpp = effectivePixelsPerPt();
+                    gripStartWrapWidthPt_ = (wrapWidthPt_ > 0.5f)
+                        ? wrapWidthPt_
+                        : (float(std::max(10, gripStartEditW_ - horizChromePx())) / effPpp + 4.0f);
+                    gripStartBoxHeightPt_ = (boxHeightPt_ > 0.5f)
+                        ? boxHeightPt_
+                        : (float(std::max(10, gripStartEditH_ - vertChromePx())) / effPpp);
+                    return true;
+                }
+            } else if (event->type() == QEvent::MouseMove && activeGripMode_ == gripKind) {
+                auto* me = static_cast<QMouseEvent*>(event);
+                const QPointF delta = me->globalPosition() - gripPressGlobal_;
+                const float effPpp = effectivePixelsPerPt();
+                const float minWrapPt = std::max(res_.fontSizePt * 1.2f + 4.0f, 20.0f);
+                const float minBoxHPt = std::max(res_.fontSizePt * 1.32f, 12.0f);
+                if (gripKind == 1 || gripKind == 3) {
+                    wrapWidthPt_ = std::clamp(gripStartWrapWidthPt_ + float(delta.x()) / effPpp, minWrapPt, 2000.0f);
+                    res_.wrapWidthPt = wrapWidthPt_;
+                    res_.layoutChanged = true;
+                    applyWrapModeToEdit();
+                }
+                if (gripKind == 2 || gripKind == 3) {
+                    boxHeightPt_ = std::clamp(gripStartBoxHeightPt_ + float(delta.y()) / effPpp, minBoxHPt, 2000.0f);
+                    res_.boxHeightPt = boxHeightPt_;
+                    res_.layoutChanged = true;
+                }
+                autoResizeToContent();
+                return true;
+            } else if (event->type() == QEvent::MouseButtonRelease && activeGripMode_ == gripKind) {
+                activeGripMode_ = 0;
+                edit_->setFocus();
+                return true;
+            }
+        }
         if (watched == edit_) {
             if (event->type() == QEvent::InputMethod) {
                 auto* ime = static_cast<QInputMethodEvent*>(event);
@@ -2362,6 +2460,34 @@ protected:
 private:
     const i18n::Language language_ = i18n::current();
     static constexpr int kToolbarRowsH = 3 + 22 + 3 + 20 + 3; // margins + row 1 + spacing + row 2 + spacing
+    static constexpr int kMinToolbarW = 300;
+
+    int previewFontPx() const {
+        return std::clamp(int(std::round(res_.fontSizePt * pixelsPerPt_)), 13, 48);
+    }
+
+    float effectivePixelsPerPt() const {
+        return float(previewFontPx()) / std::max(1.0f, res_.fontSizePt);
+    }
+
+    int horizChromePx() const {
+        // border (2px) + CSS padding (8px) + documentMargin (2*2=4px)
+        return 14;
+    }
+
+    int vertChromePx() const {
+        // border (2px) + CSS padding (4px) + documentMargin (4px) + slight bottom descender room
+        return 12;
+    }
+
+    void applyWrapModeToEdit() {
+        if (!singleLine_ && wrapWidthPt_ > 0.5f) {
+            edit_->setLineWrapMode(QTextEdit::WidgetWidth);
+            edit_->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        } else {
+            edit_->setLineWrapMode(QTextEdit::NoWrap);
+        }
+    }
 
     void placeWidgetClamped(QPoint parentPos) {
         int x = std::max(4, parentPos.x() - 6);
@@ -2374,7 +2500,7 @@ private:
     }
 
     void updatePreviewFontPx() {
-        int px = std::clamp(int(std::round(res_.fontSizePt * pixelsPerPt_)), 13, 48);
+        int px = previewFontPx();
         QFont f = edit_->font();
         f.setFamily(res_.fontFamily);
         f.setPixelSize(px);
@@ -2383,9 +2509,8 @@ private:
         all.select(QTextCursor::Document);
         QTextCharFormat fmt;
         fmt.setFontFamilies({res_.fontFamily});
-        fmt.setFontPointSize(0);
+        fmt.clearProperty(QTextFormat::FontPointSize);
         // Preserve per-fragment bold/italic/script while updating rendered pixel size!
-        QFont curF = f;
         fmt.setProperty(QTextFormat::FontPixelSize, px);
         all.mergeCharFormat(fmt);
         edit_->mergeCurrentCharFormat(fmt);
@@ -2477,22 +2602,53 @@ private:
     }
 
     void autoResizeToContent() {
-        QFontMetrics fm(edit_->font());
-        QString txt = edit_->toPlainText();
-        txt.replace(QChar(0x2028), QChar('\n'));
-        txt.replace(QChar(0x2029), QChar('\n'));
-        if (txt.isEmpty()) txt = edit_->placeholderText();
-        QStringList lines = txt.split('\n');
-        int maxW = 300; // Wide enough for the two-row formatting bar
-        for (const QString& ln : lines) {
-            maxW = std::max(maxW, fm.horizontalAdvance(ln) + 38);
+        const QFontMetrics fm(edit_->font());
+        const float effPpp = effectivePixelsPerPt();
+        const int hChrome = horizChromePx();
+        const int vChrome = vertChromePx();
+        const int gripW = singleLine_ ? 0 : 11;
+        const int gripH = singleLine_ ? 0 : 11;
+
+        int editW = 280;
+        int editH = 30;
+        const int minBoxHPx = (!singleLine_ && boxHeightPt_ > 0.5f)
+            ? int(std::round(boxHeightPt_ * effPpp)) + vChrome
+            : 0;
+
+        if (!singleLine_ && wrapWidthPt_ > 0.5f) {
+            const float innerWrapPt = std::max(res_.fontSizePt * 0.85f, wrapWidthPt_ - 4.0f);
+            const int targetTextW = std::max(18, int(std::round(innerWrapPt * effPpp)));
+            editW = std::clamp(targetTextW + hChrome, 36, 760);
+            edit_->document()->setTextWidth(double(std::max(12, editW - hChrome)));
+            const int docH = int(std::ceil(edit_->document()->size().height())) + vChrome;
+            editH = std::clamp(std::max({docH, fm.lineSpacing() + vChrome + 4, minBoxHPx}), 28, 460);
+            edit_->setFixedSize(editW, editH);
+        } else {
+            edit_->document()->setTextWidth(-1);
+            QString txt = edit_->toPlainText();
+            txt.replace(QChar(0x2028), QChar('\n'));
+            txt.replace(QChar(0x2029), QChar('\n'));
+            if (txt.isEmpty()) txt = edit_->placeholderText();
+            QStringList lines = txt.split('\n');
+            int maxW = singleLine_ ? 286 : 180;
+            for (const QString& ln : lines) {
+                maxW = std::max(maxW, fm.horizontalAdvance(ln) + 28);
+            }
+            editW = std::clamp(maxW, singleLine_ ? 286 : 120, 640);
+            const int contentH = std::max(1, int(lines.size())) * (fm.lineSpacing() + 5) + 12;
+            editH = std::clamp(std::max(contentH, minBoxHPx), 28, 460);
+            edit_->setFixedSize(editW, editH);
         }
-        int editH = std::max(1, int(lines.size())) * (fm.lineSpacing() + 5) + 12;
-        edit_->setFixedHeight(std::clamp(editH, 28, 280));
-        setFixedSize(std::clamp(maxW, 300, 660), std::clamp(editH + kToolbarRowsH + 4, 86, 348));
+
+        const int outerW = std::clamp(std::max(kMinToolbarW, editW + gripW + 10), kMinToolbarW, 790);
+        const int outerH = std::clamp(editH + gripH + kToolbarRowsH + 8, 88, 530);
+        setFixedSize(outerW, outerH);
     }
 
     QTextEdit* edit_ = nullptr;
+    QWidget* rightGrip_ = nullptr;
+    QWidget* bottomGrip_ = nullptr;
+    QWidget* cornerGrip_ = nullptr;
     QDoubleSpinBox* sizeSpin_ = nullptr;
     InlineRichEditResult res_{};
     std::function<void(const InlineRichEditResult&)> commitCb_;
@@ -2500,6 +2656,14 @@ private:
     Vec2 docAnchorPt_{0.0f, 0.0f};
     QPointF pendingOutsideClickPx_{};
     std::function<void(QPointF)> pendingHandoffCb_;
+    QPointF gripPressGlobal_{};
+    int gripStartEditW_ = 0;
+    int gripStartEditH_ = 0;
+    float gripStartWrapWidthPt_ = 0.0f;
+    float gripStartBoxHeightPt_ = 0.0f;
+    int activeGripMode_ = 0; // 0=none, 1=right, 2=bottom, 3=corner
+    float wrapWidthPt_ = 0.0f;
+    float boxHeightPt_ = 0.0f;
     float pixelsPerPt_ = 1.65f;
     bool singleLine_ = false;
     bool loadingState_ = false;

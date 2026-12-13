@@ -31,7 +31,10 @@ enum class HitKind : uint8_t {
     ImageBody = 16,
     ImageCorner = 17,
     ImageEdge = 18,
-    ImageRotateHandle = 19
+    ImageRotateHandle = 19,
+    CaptionCorner = 20,
+    CaptionEdge = 21,
+    CaptionRotateHandle = 22
 };
 
 struct HitResult {
@@ -74,10 +77,80 @@ constexpr int LaneBase     = 10000; // 10000 + laneIdx (never collides even with
 constexpr int RfLabelBase  = 20000; // 20000 + spotIdx
 } // namespace TlcHitSub
 
-Rect2D estimateCaptionRect(const TextCaption& cap);
-Rect2D estimateCaptionWorldBounds(const TextCaption& cap);
+struct CaptionLayoutRun {
+    std::string utf8Text;
+    float xPt = 0.0f;      // Offset from caption.pos.x in document pt
+    float widthPt = 0.0f;  // Measured run advance width in document pt
+    float yShiftPt = 0.0f; // Subscript / superscript baseline shift in document pt
+    float scalePt = 9.5f;  // Effective font size in document pt
+    bool bold = false;
+    bool italic = false;
+    TextScriptMode script = TextScriptMode::Normal;
+};
+
+struct CaptionLayoutLine {
+    std::vector<CaptionLayoutRun> runs;
+    float baselineY = 0.0f;
+    float widthPt = 0.0f;
+};
+
+struct CaptionLayout {
+    std::vector<CaptionLayoutLine> lines;
+    float lineStepPt = 12.5f;
+    Rect2D inkRect{};
+    Rect2D boxRect{};
+};
+
+struct AtomLabelElementSpan {
+    std::string symbol;          // Element symbol, e.g. "H", "I", "N", "O", "C"
+    uint8_t atomicNumber = 0;    // 1..92
+    int16_t occurrenceIndex = 0; // 0-based index among spans sharing `symbol`
+    int plainStartCp = 0;        // Codepoint start in stripped label (-1 for stacked H)
+    int plainLenCp = 1;
+    bool isStackedHydrogen = false;
+    Rect2D glyphBoxPt{};         // Tight element glyph ink box in document pt
+    Rect2D hitBoxPt{};           // Element glyph + trailing count digits (e.g. "I3")
+    Vec2 centerPt{};             // Visual center of the bare element glyph
+};
+
+struct AtomLabelElementsLayout {
+    std::vector<AtomLabelElementSpan> elements;
+    std::vector<Rect2D> occupiedInkRectsPt;
+    Rect2D totalLabelBoxPt{};
+    bool reversedBidirectional = false;
+};
+
+CaptionLayout layoutTextCaption(const TextCaption& cap,
+                                const std::string& defaultFontFamily = "Arial",
+                                bool globalAutoSubscript = true);
+Rect2D estimateCaptionRect(const TextCaption& cap,
+                           const std::string& defaultFontFamily = "Arial",
+                           bool globalAutoSubscript = true);
+Rect2D estimateCaptionWorldBounds(const TextCaption& cap,
+                                  const std::string& defaultFontFamily = "Arial",
+                                  bool globalAutoSubscript = true);
+void computeCaptionHandlesWorld(const TextCaption& cap,
+                                float rotHandleStemPt,
+                                Vec2 outCorners[4],
+                                Vec2 outEdges[4],
+                                Vec2& outRotateHandle,
+                                const std::string& defaultFontFamily = "Arial",
+                                bool globalAutoSubscript = true);
 Rect2D estimateArrowBounds(const ReactionArrow& ar);
 Rect2D estimateAtomLabelRect(const ChemGraph& graph, const Atom& atom, float defaultFontSizePt = 10.0f);
+AtomLabelElementsLayout locateAtomLabelElements(const ChemGraph& graph,
+                                                const Atom& atom,
+                                                const std::string& defaultFontFamily = "Arial",
+                                                float defaultFontSizePt = 10.0f,
+                                                bool globalAutoSubscript = true);
+int pickAtomLabelElement(const AtomLabelElementsLayout& layout, Vec2 docPt);
+Vec2 computeElementAnchoredSymbolPos(const ChemGraph& graph,
+                                     const Atom& atom,
+                                     const AtomLabelElementsLayout& layout,
+                                     int elementIdx,
+                                     ChemSymbolKind kind,
+                                     float symbolSizePt,
+                                     Vec2 clickDocPt);
 void computeArrowHeadBarbHandles(const ReactionArrow& ar, float defaultLwPt, Vec2 outPts[4], Vec2 outBaseV0[4], Vec2 outTips[4], bool outValid[4]);
 void computeCurveHeadBarbHandles(const PenCurve& cv, Vec2 outPts[4], Vec2 outBaseV0[4], Vec2 outTips[4], bool outValid[4]);
 void computeImageHandlesWorld(const CanvasImageAnnotation& im,
@@ -106,13 +179,21 @@ public:
                       bool preferTextAndAnnotations = false,
                       float defaultLineWidthPt = 0.60f,
                       uint32_t activeImageForHandles = 0,
-                      float imageRotateStemPt = 14.0f) const;
+                      float imageRotateStemPt = 14.0f,
+                      uint32_t activeCaptionForHandles = 0,
+                      bool includeAtomLabelRects = false,
+                      const std::string& defaultFontFamily = "Arial",
+                      float defaultFontSizePt = 10.0f,
+                      bool globalAutoSubscript = true) const;
 
     // Fallback used ONLY on double-click when no border/atom/caption was directly hit:
     // selects the smallest enclosing FrameBox or BracketAnnotation containing `posPt`!
     HitResult hitTestContainerInterior(const ChemGraph& graph, Vec2 posPt) const;
 
-    ViewportQueryResult queryRect(const ChemGraph& graph, const Rect2D& rectPt) const;
+    ViewportQueryResult queryRect(const ChemGraph& graph,
+                                  const Rect2D& rectPt,
+                                  const std::string& defaultFontFamily = "Arial",
+                                  bool globalAutoSubscript = true) const;
 
     MagneticSnapResult computeMagneticSnap(const ChemGraph& graph,
                                            Vec2 rawPosPt,

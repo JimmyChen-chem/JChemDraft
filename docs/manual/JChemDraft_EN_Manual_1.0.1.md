@@ -2,7 +2,7 @@
 
 # JChemDraft User Manual
 
-Version: 1.0.0
+Version: 1.0.1
 
 By Jimmy Chen
 
@@ -31,13 +31,19 @@ JChemDraft is a free, open-source application (GNU GPL-3.0-or-later) for drawing
 
 | **Platform** | **Package** | **Minimum requirements** |
 | --- | --- | --- |
-| Windows | `JChemDraft-1.0.0-Windows-x86_64-Setup.exe` | 64-bit Windows 10 or 11 |
-| macOS | `JChemDraft-1.0.0-macOS-arm64.dmg` | Apple Silicon (M1 or later), macOS 14 or later |
-| Linux | `JChemDraft-1.0.0-Linux-x86_64.tar.gz` | x86_64, X11 or Wayland. See the package notes for the glibc version. |
+| Windows | `JChemDraft-1.0.1-Windows-x86_64-Setup.exe` | 64-bit Windows 10 or 11 |
+| macOS | `JChemDraft-1.0.1-macOS-arm64.dmg` | Apple Silicon (M1 or later), macOS 14 or later |
+| Linux | `JChemDraft-1.0.1-Linux-x86_64.tar.gz` | x86_64, X11 or Wayland. See the package notes for the glibc version. |
 
 The Linux package lists its minimum glibc version in README.txt. Ongoing maintenance focuses on Linux and macOS. Future Windows updates are not guaranteed.
 
-### What's New in v1.0.0
+### What's New in v1.0.1
+
+- **Smooth Arrow Finish, Instant Blank-Click Release, and Circular-Arc Midpoint Curvature Handle.** Finishing an arrow drag now ends cleanly without auto-selecting the new arrow or leaving sticky selection handles, and explicitly selected arrows deselect on a single click on blank canvas. Selecting any preset circular-arc arrow (CW/CCW `90°/120°/180°/270°`) displays an interactive midpoint handle directly on the curve; dragging it reshapes overall curvature smoothly across both sides of the chord (hold `Shift` to snap to preset sweep angles).
+- **Text Box Word-Wrap Reflow (Canvas Selection and Live Inline Editor).** Dragging the corners or edges of a sole-selected text box on the canvas adjusts box width and height and reflows existing written text without scaling font size (pinning the opposite edge or corner even when rotated), while multi-object selection scaling still scales font size and box geometry proportionally. Dragging the right, bottom, or bottom-right grips inside the live inline editor adjusts wrap width and box height for subsequent typing, with full CDXML `WordWrapWidth` and `LineStarts` interoperability.
+- **Element-Aware Charge and Symbol Targeting on Multi-Element Atom Labels.** Hovering with a charge, radical, or lone-pair tool over multi-element labels (such as `HI₃`, `COOH`, or `NH₂`) identifies each chemical element and highlights the hovered element. Placed symbols anchor collision-free to that specific element, stay attached through rotation, mirroring, bond edits, and bidirectional condensed-group reversals (`COOH` $\leftrightarrow$ `HOOC`), and round-trip via standard CDXML `<graphic GraphicType="Symbol">`.
+
+### Previous Release Highlights (v1.0.0)
 
 - **Drag-and-Drop Import and On-Canvas Image Editing.** Drag `.cdxml`, `.mol`, `.sdf`, `.svg`, or raster images (PNG, JPG, BMP, GIF, TIFF) directly onto the canvas, or insert images via **File → Insert Image…**. Inserted images render through the Vulkan GPU pipeline and support free rotation via the top handle (`Shift` 15° snap and context-menu quick angles), 4-corner proportional scaling, 4-edge independent stretching (opposite-edge pinning when rotated), interactive on-canvas cropping (`Enter` to apply, `Esc` to cancel, full undo), and `Ctrl+X`/`Ctrl+C`/`Ctrl+V` cut, copy, and paste, with CDXML `<embeddedobject>`, SVG, and PDF export compatibility.
 - **Cross-Window and External Clipboard Interoperability.** Copy and paste editable chemistry across JChemDraft windows and external chemical editors (CDXML / MDL), recover embedded structures from PNG `iTXt` and SVG `<metadata>` payloads (double-click embedded-chemistry images on the canvas to unpack them in place), and on macOS publish native Cocoa clipboard images alongside the editable PNG metadata for seamless pasting into Keynote, PowerPoint, and Word.
@@ -50,13 +56,13 @@ The Linux package lists its minimum glibc version in README.txt. Ongoing mainten
 
 ### Windows
 
-1. Double-click `JChemDraft-1.0.0-Windows-x86_64-Setup.exe` and follow the installer. The default installation is under the current user's directory and requires no administrator privileges.
+1. Double-click `JChemDraft-1.0.1-Windows-x86_64-Setup.exe` and follow the installer. The default installation is under the current user's directory and requires no administrator privileges.
 2. The installer creates a Start menu entry and a desktop shortcut, and associates `.cdxml` files with JChemDraft.
 3. To uninstall, find JChemDraft under Settings → Apps, or run `Uninstall.exe` in the installation directory.
 
 ### macOS
 
-1. Double-click `JChemDraft-1.0.0-macOS-arm64.dmg` and drag JChemDraft onto the Applications folder beside it. If you have an older version, quit it first and choose Replace when prompted.
+1. Double-click `JChemDraft-1.0.1-macOS-arm64.dmg` and drag JChemDraft onto the Applications folder beside it. If you have an older version, quit it first and choose Replace when prompted.
 2. The application carries an ad-hoc signature. On first launch macOS may report that the developer cannot be verified.
     - On macOS 15 or later, double-click JChemDraft once. If macOS blocks it, open System Settings → Privacy & Security, click **Open Anyway** near the bottom of the page and enter your password to confirm.
     - On macOS 14, right-click JChemDraft in Applications, choose **Open**, and click Open in the dialog.
@@ -66,7 +72,7 @@ The Linux package lists its minimum glibc version in README.txt. Ongoing mainten
 
 ### Linux
 
-1. Extract the package with `tar -xzf JChemDraft-1.0.0-Linux-x86_64.tar.gz`.
+1. Extract the package with `tar -xzf JChemDraft-1.0.1-Linux-x86_64.tar.gz`.
 2. **Run without installation.** Open the extracted `JChemDraft` folder and double-click `jchemdraft` or `JChemDraft.desktop`. You can also run `./jchemdraft` from a terminal in that folder.
 3. **Install for your account (optional).** Run `./install.sh` from the extracted folder. This adds JChemDraft and its chick icon to the applications menu and associates `.cdxml`, `.mol` and `.sdf` files with the program.
 4. To uninstall, run `./uninstall.sh`. The uninstaller also supports custom locations, as shown below.
@@ -75,7 +81,7 @@ Choose an installation directory and shortcut options to suit your setup.
 
 ```bash
 # Extract anywhere. To use ~/Apps, create it first with mkdir -p ~/Apps.
-tar -xzf JChemDraft-1.0.0-Linux-x86_64.tar.gz -C ~/Apps
+tar -xzf JChemDraft-1.0.1-Linux-x86_64.tar.gz -C ~/Apps
 
 # From the extraction directory (~/Apps above), enter the program folder.
 cd JChemDraft
@@ -185,7 +191,7 @@ Kekulé structure of naphthalene (left) and a six-membered ring viewed edge-on (
 - The hydrogen label on a heteroatom such as N, O, S or P follows the direction of its bonds. With space on the right the label reads `NH`, and with space on the left it reads `HN`. When bonds occupy both sides, as for nitrogen at the top or bottom of a ring, H appears directly above or below the element on its open side.
 - **Editable auto-added hydrogens (1.0.0).** Changing an element or switching a bond to a dashed transition-state bond still adds implicit hydrogens automatically (such as `BrH`). To remove or adjust a displayed hydrogen, click the atom in inline text editing and edit it directly (for example `BrH` → `Br`, `OH` → `O`, `NH₂` → `NH`, `¹⁵NH₂` → `¹⁵NH`, or `NH₃⁺` → `N⁺`). Explicit hydrogen overrides persist across CDXML (`NumHydrogens`) and MDL V2000 files.
 - In condensed groups such as a vertically drawn `Ph—B(OH)2`, the attachment atom aligns automatically with the bond endpoint.
-- Select a text box and drag the rotation handle above it to any angle. Hold `Shift` to rotate in 15° increments.
+- **Text box word-wrap reflow and rotation (1.0.1).** Select a single text box on the canvas to reveal its top rotation handle (hold `Shift` for 15° steps) together with corner and edge reflow handles: dragging them changes box width and height and re-wraps existing text without scaling font size (pinning the opposite edge or corner when rotated), whereas multi-object selection scaling continues to scale font size and box geometry together. While editing inside the live inline text box, drag its right, bottom, or bottom-right resize grips to set wrap width and box height for subsequent typing (independent of the top formatting toolbar width), then press `Enter` to commit or `Esc` to cancel.
 
 ### Line styles, colors and arrowheads
 
@@ -225,6 +231,8 @@ Press and hold a tool button marked with a small triangle on the left toolbar, o
 | Electrons and symbols | Lone pair (••), radical (•), radical cation (•+), radical anion (•−), rotatable Lewis lone-pair bar and asterisk (`*`). |
 | Automatic numbering | Choose a sequence such as 1,2,…, I,II,…, a,b,… or α,β,…. Each click places the next label. |
 
+**Element-aware targeting on multi-element labels (1.0.1):** Hovering over a multi-element atom label (such as `HI₃`, `COOH`, or `NH₂`) with a charge, radical, or lone-pair tool detects each individual chemical element and highlights the hovered target. Clicking anchors the symbol collision-free to that specific element instead of the entire label box, and keeps it pinned to the same logical element across rotation, flipping, bond changes, and bidirectional group reversals (`COOH` $\leftrightarrow$ `HOOC`).
+
 ### Orbitals (34 tools)
 
 The palette includes s, p and d orbitals, the d<sub>z²</sub> orbital with its equatorial ring, a six-lobed f orbital, f<sub>z³</sub>, and an sp³ hybrid with major and minor lobes. It also includes a single teardrop lobe and single- or double-ellipse π bonding orbitals. Orbital styles include the following.
@@ -251,7 +259,7 @@ The three menus at the top set the start arrowhead, shaft style and end arrowhea
 | CW / CCW lone-pair curved arrows (••) | Track two electrons in a polar mechanism in either orientation. |
 | Bond-forming double fishhook arrow | Show two radicals forming a bond together. |
 
-Hold `Shift` while dragging an arc or electron-pushing arrow to flip its curvature live. After drawing a curved arrow, drag its control point to refine the curvature.
+Hold `Shift` while dragging an arc or electron-pushing arrow to flip its curvature live. Releasing the mouse finishes arrow drawing cleanly without auto-selecting the arrow or leaving sticky handles. When an arrow is explicitly selected, clicking blank canvas once releases it immediately; for any preset circular-arc arrow, dragging the midpoint handle on the curve bends its overall sweep smoothly across both sides of the chord (hold `Shift` to snap to preset sweep angles).
 
 ### Lines, arcs and frames (20 tools)
 
@@ -566,7 +574,7 @@ The same actions are available on macOS. Use these Mac keyboard equivalents for 
 
 **macOS says that the app cannot be opened because the developer cannot be verified.** On macOS 15 or later, double-click the app once, then open System Settings → Privacy & Security and choose “Open Anyway.” On macOS 14, right-click JChemDraft and choose “Open.” The Terminal alternative is `xattr -dr com.apple.quarantine /Applications/JChemDraft.app`.
 
-**On macOS, the bond preview or selection frame is missing, or the app stops responding.** The fix is included in macOS development builds from 0.4.0 onward. Replace the installed app with the version in `JChemDraft-1.0.0-macOS-arm64.dmg`. If the problem persists, run `/Applications/JChemDraft.app/Contents/MacOS/JChemDraft --probe-gpu` in Terminal to check GPU detection. You can also start the software canvas using `open -a JChemDraft --args --software-canvas`. Send us the results.
+**On macOS, the bond preview or selection frame is missing, or the app stops responding.** The fix is included in macOS development builds from 0.4.0 onward. Replace the installed app with the version in `JChemDraft-1.0.1-macOS-arm64.dmg`. If the problem persists, run `/Applications/JChemDraft.app/Contents/MacOS/JChemDraft --probe-gpu` in Terminal to check GPU detection. You can also start the software canvas using `open -a JChemDraft --args --software-canvas`. Send us the results.
 
 **Pressing `⌘H` on a Mac hides the window.** Earlier versions let macOS interpret `⌘H` as Hide. In the current version, the shortcut selects a hashed wedge when the canvas has focus. Click the JChemDraft icon in the Dock to show hidden windows.
 
@@ -675,7 +683,7 @@ cp build/jchemdraft ~/Apps/JChemDraft-dev/
 
 > For a desktop icon, a menu entry and `.cdxml` file associations, create the Linux distribution with `packaging/build_linux.py`. Then run `./install.sh --prefix <directory>` as described under Linux installation.
 
-Run the following commands from the repository root. When updating the manuals, edit both TeX masters in TeXstudio. Each uses the language and project version in its filename, as in `JChemDraft_EN_Manual_1.0.0.tex`. For a new release, update the version in both filenames and on both covers to match `CMakeLists.txt`. Each generated Markdown or PDF file takes its name from the corresponding master.
+Run the following commands from the repository root. When updating the manuals, edit both TeX masters in TeXstudio. Each uses the language and project version in its filename, as in `JChemDraft_EN_Manual_1.0.1.tex`. For a new release, update the version in both filenames and on both covers to match `CMakeLists.txt`. Each generated Markdown or PDF file takes its name from the corresponding master.
 
 | **Command** | **Result** |
 | --- | --- |

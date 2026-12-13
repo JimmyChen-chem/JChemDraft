@@ -201,6 +201,20 @@ struct ReactionArrow {
         return a;
     }
 
+    static void syncCircularArcControls(ReactionArrow& a) {
+        if (a.kind != ArrowKind::CircularArc) return;
+        CircularArcGeom cg = computeChordCircularArc(a.p0, a.p3, a.arcAngleRad, a.arcFlip);
+        if (cg.valid) {
+            float midAng = cg.startAngleRad + cg.signedSweepRad * 0.5f;
+            Vec2 apex = cg.center + Vec2{std::cos(midAng), std::sin(midAng)} * cg.radius;
+            a.p1 = a.p0 * 0.5f + apex * 0.5f;
+            a.p2 = a.p3 * 0.5f + apex * 0.5f;
+        } else {
+            a.p1 = a.p0 + (a.p3 - a.p0) * (1.0f / 3.0f);
+            a.p2 = a.p0 + (a.p3 - a.p0) * (2.0f / 3.0f);
+        }
+    }
+
     bool isLinear() const {
         if (kind == ArrowKind::CircularArc) return false;
         return distPointToSegment(p1, p0, p3) < 0.25f && distPointToSegment(p2, p0, p3) < 0.25f;
@@ -262,6 +276,10 @@ struct ChemSymbolAnnotation {
     ChemSymbolKind kind = ChemSymbolKind::PlusCircle;
     uint32_t attachedAtomId = 0;
     Vec2 offsetFromAtom{0.0f, -9.0f};
+    int16_t attachedElementOccurrence = -1; // -1 = whole atom; >= 0 = occurrence index of attachedElementSymbol
+    std::string attachedElementSymbol;      // Element symbol (e.g., "I", "H", "N") for stable element re-targeting
+    Vec2 attachedElementRelOffsetPt{};      // Offset relative to the targeted element's center
+    bool attachedLabelWasReversed = false;  // Tracks bidirectional condensed-group reversal (e.g., COOH <-> HOOC)
     float angleRad = 0.0f;
     float sizePt = 9.5f;       // Scalable symbol size (adjust via Font Size spinbox or corner resize handles!)
     float lineWidthPt = 0.65f; // Scalable stroke thickness
@@ -275,6 +293,8 @@ struct TextCaption {
     std::string fontFamily; // Empty -> inherit StyleSheet::fontFamily
     float fontSizePt = 9.5f;
     float angleRad = 0.0f; // Arbitrary 2D text-box rotation in radians (top rotation handle + Shift 15° snap!)
+    float wrapWidthPt = 0.0f; // <= 0: auto width (no soft wrap); > 0: word-wrap box width in pt
+    float boxHeightPt = 0.0f; // <= 0: auto height; > 0: minimum editable box height in pt
     bool bold = false;
     bool italic = false;
     TextScriptMode scriptMode = TextScriptMode::Normal;
@@ -594,6 +614,7 @@ public:
         int anchorPlainLen = 1;    // Codepoint length of covalently bonded element token (1 for B/C/N/O, 2 for Si/Mg/Sn)
         int8_t stackedHydrogenSide = 0; // -1 above the element, +1 below, 0 inline
         std::string stackedHydrogenMarkup;
+        bool reversedBidirectional = false; // True when a bidirectional group (e.g. COOH -> HOOC) was reversed for display
 
         Vec2 stackedHydrogenCenter(Vec2 atomPos, float fontSizePt) const {
             return {atomPos.x, atomPos.y + stackedHydrogenSide * fontSizePt};
@@ -656,7 +677,7 @@ public:
                               uint32_t selectedCurveId = 0) const;
     GraphSelectionSet mergeSubgraphWithSelection(const ChemGraph& sub, Vec2 offsetPt);
     std::vector<uint32_t> mergeSubgraph(const ChemGraph& sub, Vec2 offsetPt);
-    Rect2D computeBounds() const;
+    Rect2D computeBounds(const StyleSheet* style = nullptr, bool globalAutoSubscript = true) const;
     bool hasAnyDrawableContent() const;
     bool hasContentInRect(const Rect2D& rect, const StyleSheet* style = nullptr) const;
 
@@ -777,6 +798,12 @@ public:
                                          float bondLengthPt,
                                          std::string* outError = nullptr);
 
+    void syncAttachedSymbols(const std::string& defaultFontFamily = "Arial",
+                             float defaultFontSizePt = 10.0f,
+                             bool globalAutoSubscript = true,
+                             bool reanchorElements = true,
+                             const std::unordered_set<uint32_t>* reanchorOnlyAtoms = nullptr);
+
     uint64_t revision() const { return revision_; }
     void bumpRevision();
     static uint64_t nextMonotonicRevision();
@@ -784,7 +811,6 @@ public:
 private:
     void addRingBonds(const std::vector<uint32_t>& ring, bool aromatic);
     void rebuildLookupTables();
-    void syncAttachedSymbols();
 
     uint32_t nextId_ = 1;
     uint64_t revision_ = 1;

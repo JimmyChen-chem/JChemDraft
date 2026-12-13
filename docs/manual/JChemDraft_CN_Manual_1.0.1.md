@@ -2,7 +2,7 @@
 
 # JChemDraft 用户手册
 
-Version: 1.0.0
+Version: 1.0.1
 
 By Jimmy Chen
 
@@ -33,13 +33,19 @@ JChemDraft 是一款开源免费（GNU GPL-3.0-or-later）、面向化学从业�
 
 | **平台** | **安装包** | **最低要求** |
 | --- | --- | --- |
-| Windows | `JChemDraft-1.0.0-Windows-x86_64-Setup.exe` | 64 位 Windows 10 / 11 |
-| macOS | `JChemDraft-1.0.0-macOS-arm64.dmg` | Apple Silicon（M1 及以后），macOS 14 或更高版本 |
-| Linux | `JChemDraft-1.0.0-Linux-x86_64.tar.gz` | x86_64，X11 或 Wayland，glibc 版本见包内说明 |
+| Windows | `JChemDraft-1.0.1-Windows-x86_64-Setup.exe` | 64 位 Windows 10 / 11 |
+| macOS | `JChemDraft-1.0.1-macOS-arm64.dmg` | Apple Silicon（M1 及以后），macOS 14 或更高版本 |
+| Linux | `JChemDraft-1.0.1-Linux-x86_64.tar.gz` | x86_64，X11 或 Wayland，glibc 版本见包内说明 |
 
 Linux 的最低 glibc 版本见 README.txt。注意：后续不一定支持 Windows 版本更新，仅维护 Linux 和 macOS 版本。
 
-### v1.0.0 新增特性与改进变动
+### v1.0.1 新增特性与改进变动
+
+- **箭头绘制即时结束、空白处单击快速释放与圆弧中点弧度调节手柄**：绘制完反应箭头或弯箭头后即刻干净结束，不再自动选中新箭头并残留控制框；即便手动选中箭头，在画布空白处单击一次即可快速取消选中与操控状态。单独选中任意预设角度圆弧箭头（顺/逆时针 `90°/120°/180°/270°`）后，曲线中点会显示交互调节手柄，拖拽即可平滑跨越弦线两侧调节整体弯曲弧度（按住 `Shift` 可吸附预设角度）。
+- **文本框自动折行重排（画布拉伸与原位编辑拉伸）**：单独选中画布上的已书写文本框时，拖拽四角或四边即可调整框宽与框高并自动折行重排文字，而不放大或缩小字号（旋转状态下同步锁定对角与对边）；多对象框选缩放则继续整体等比缩放字号与框体。进入原位文本编辑时，可拖动文本框右侧、底部及右下角手柄实时调整后续输入的换行宽度与框高，且完整兼容 CDXML `WordWrapWidth` 与 `LineStarts` 双向读写。
+- **多元素原子标签按元素智能识别放置电荷与符号**：使用电荷、自由基或孤对电子工具悬停在多元素原子标签（如 `HI₃`、`COOH`、`NH₂`）上时，程序会按元素智能识别各个原子并高亮当前目标，避让文字后精准锚定到该元素；在旋转、镜像翻转、增删键或局部拖拽导致基团反向（如 `COOH` $\leftrightarrow$ `HOOC`）时自动跟随原目标元素，并通过标准 CDXML `<graphic GraphicType="Symbol">` 无损往返。
+
+### v1.0.0 主要特性回顾
 
 - **图片拖入与原位交互编辑**：支持直接拖拽 `.cdxml`/`.mol`/`.sdf`/`.svg` 或常见位图（PNG/JPG/BMP/GIF/TIFF）至画布，或通过“文件 → 插入图片…”插入图像；插入的图片经由 Vulkan GPU 管线渲染，并支持顶部手柄自由旋转（按住 `Shift` 15° 吸附、右键快捷角度）、四角等比缩放、四边独立拉伸（旋转状态下自动锁定对边）、画布原位裁剪（`Enter` 确认 / `Esc` 取消 / 完整撤销）及 `Ctrl+X`/`Ctrl+C`/`Ctrl+V` 剪切复制粘贴，且兼容 CDXML `<embeddedobject>`、SVG 与 PDF 导出。
 - **跨窗口与外部程序无缝剪贴板互操作**：不同 JChemDraft 窗口间以及与外部化学绘图软件间支持直接复制粘贴可编辑结构（CDXML / MDL），同时支持 PNG `iTXt` 与 SVG `<metadata>` 内嵌结构恢复（双击画布上含内嵌化学结构的图片即可原位拆解为可编辑结构）；macOS 端同步保留原生系统剪贴板图像通道与可编辑 PNG 元数据，兼顾 Keynote/PowerPoint/Word 粘贴与二次还原。
@@ -52,13 +58,13 @@ Linux 的最低 glibc 版本见 README.txt。注意：后续不一定支持 Wind
 
 ### Windows
 
-1. 双击 `JChemDraft-1.0.0-Windows-x86_64-Setup.exe`，按向导完成安装。不需要管理员权限，默认装在当前用户目录下。
+1. 双击 `JChemDraft-1.0.1-Windows-x86_64-Setup.exe`，按向导完成安装。不需要管理员权限，默认装在当前用户目录下。
 2. 安装程序会创建开始菜单项和桌面快捷方式，并把 `.cdxml` 文件关联到 JChemDraft。
 3. 卸载：在“设置 → 应用”中找到 JChemDraft 卸载，或运行安装目录下的 `Uninstall.exe`。
 
 ### macOS
 
-1. 双击 `JChemDraft-1.0.0-macOS-arm64.dmg`，把 JChemDraft 拖到旁边的“Applications”文件夹。如果之前装过旧版本，请先退出 JChemDraft，在提示时选择“替换”。
+1. 双击 `JChemDraft-1.0.1-macOS-arm64.dmg`，把 JChemDraft 拖到旁边的“Applications”文件夹。如果之前装过旧版本，请先退出 JChemDraft，在提示时选择“替换”。
 2. 第一次打开时，由于程序使用的是 ad-hoc 签名而不是 Apple 开发者签名，系统会提示“无法验证开发者”。处理方法为：
     - macOS 15 及以后：先双击一次 JChemDraft（会被拦截），然后打开“系统设置 → 隐私与安全性”，在页面下方点 **“仍要打开”**，输入密码确认。
     - macOS 14：在“应用程序”中**右键 JChemDraft → 打开**，再在弹窗中点“打开”。
@@ -68,7 +74,7 @@ Linux 的最低 glibc 版本见 README.txt。注意：后续不一定支持 Wind
 
 ### Linux
 
-1. 解压：`tar -xzf JChemDraft-1.0.0-Linux-x86_64.tar.gz`
+1. 解压：`tar -xzf JChemDraft-1.0.1-Linux-x86_64.tar.gz`
 2. **免安装运行**：进入 `JChemDraft` 文件夹，双击 `jchemdraft`（或 `JChemDraft.desktop`），或在终端运行 `./jchemdraft`。
 3. **安装到用户目录与系统菜单**（可选）：在解压后的 `JChemDraft` 文件夹中运行 `./install.sh`，会在应用菜单中添加带有小鸡图标的 JChemDraft，并自动关联 `.cdxml`、`.mol`、`.sdf` 文件。
 4. 卸载：运行 `./uninstall.sh`（见下文，同样支持自定义位置）。
@@ -77,7 +83,7 @@ p.s. 安装位置可以自己指定，按需抉择即可：
 
 ```bash
 # 解压到任意位置（把 ~/Apps 换成您想放的文件夹；文件夹不存在时先执行 mkdir -p ~/Apps）
-tar -xzf JChemDraft-1.0.0-Linux-x86_64.tar.gz -C ~/Apps
+tar -xzf JChemDraft-1.0.1-Linux-x86_64.tar.gz -C ~/Apps
 
 cd JChemDraft                      # 进入解压得到的 JChemDraft 文件夹
 
@@ -186,7 +192,7 @@ JChemDraft 的窗口由六部分组成：
 - 杂原子氢的位置：N、O、S、P 等杂原子上的 H 会按成键方向自动摆放。右侧空就写成 `NH`，左侧空就写成 `HN`；左右两侧都有键时（例如环顶端或底端的 N），H 会放在元素的正上方或正下方，方向朝向没有键的一侧。
 - **自动补氢支持原位删改**（1.0.0）：切换元素或将键设为过渡态虚线键时，系统仍会自动按价态补齐隐式氢（如 `BrH`）；若实验或过渡态示意不需要显示该氢原子，点击原子原位编辑并直接删除或修改 `H`（例如 `BrH` → `Br`、`OH` → `O`、`NH₂` → `NH`、`¹⁵NH₂` → `¹⁵NH`、`NH₃⁺` → `N⁺`），系统会记住显式氢数覆盖并随 CDXML（`NumHydrogens`）与 MDL V2000 持久化保存。
 - 缩合基团（如纵向的 `Ph—B(OH)2`）会自动把成键原子对准键的端点。
-- 文本框选中后，顶部会出现旋转手柄，可任意角度旋转（按住 `Shift` 以 15° 为步进）。
+- **文本框自动折行与旋转**（1.0.1）：单独选中画布上的已书写文本框时，顶部显示旋转手柄（按住 `Shift` 以 15° 步进旋转），四角与四边显示折行重排手柄——拖拽即可改变框宽与框高并自动折行重排文字，而不放大缩小字号（旋转状态下对边与对角自动锁定）；多对象一起框选时，拖拽选区四角仍按比例缩放字号与框体。进入原位文本框编辑状态时，可直接拖拽编辑框右侧、底部或右下角手柄实时调整后续输入的换行宽度与框高（不受顶部小格式栏宽度限制），按 `Enter` 确认或 `Esc` 放弃。
 
 ### 线条格式、颜色与箭头头部
 
@@ -226,6 +232,8 @@ JChemDraft 的窗口由六部分组成：
 | 电子 | 孤对电子 `••`、自由基 `•`、自由基正离子 `•+`、自由基负离子 `•−`、路易斯孤对横杆（可旋转）、星号 `*` |
 | 自动编号 | `1,2…`、`I,II…`、`a,b…`、`α,β…`，每点一次自动递增 |
 
+**多元素标签按元素智能锚定（1.0.1）：** 使用电荷、自由基或孤对电子工具悬停在多元素原子标签（如 `HI₃`、`COOH`、`NH₂`）上时，系统会识别标签中的每个元素并用焦点框高亮当前鼠标指向的元素；点击后符号将避开已有字符精准放置到该元素旁（而非只套在整个词条外缘），并在分子旋转、水平/垂直翻转、键增删或局部拖拽引起基团反向（例如 `COOH` $\leftrightarrow$ `HOOC`）时自动跟随原目标元素。
+
 ### 面板三：轨道（34 种）
 
 包括 s、p、d、dz²（含节面环）、f（六叶）、fz³、sp³（主叶 / 次叶）、单叶水滴形，以及单 / 双椭圆形 π 成键轨道。每种轨道都有三种渲染风格：
@@ -252,7 +260,7 @@ JChemDraft 的窗口由六部分组成：
 | 顺时针 / 逆时针孤对电子弯箭头（`••`） | 极性机理（2 个电子，支持双向绘制） |
 | 双鱼钩协同成键 | 两个自由基协同成键 |
 
-拖拽绘制圆弧或推电子箭头时，按住 `Shift` 可实时翻转弯曲方向；画好后可拖动控制点精细调整弧度。
+拖拽绘制圆弧或推电子箭头时，按住 `Shift` 可实时翻转弯曲方向；松开鼠标即刻干净结束绘制，不再残留选中框。需要微调时单击选中箭头：所有预设弯角圆弧箭头都会在曲线中点显示交互弧度调节手柄，拖动即可跨弦线两侧平滑调节整体弯角（按住 `Shift` 吸附预设角度）；完成编辑后单击画布空白处一次即可迅速释放选中状态。
 
 ### 面板五：线条、圆弧与边框（20 种）
 
@@ -569,7 +577,7 @@ macOS 版的全部功能与快捷键都和上表一致，只是修饰键的略�
 
 **macOS 提示“无法打开，因为无法验证开发者”。** macOS 15 及以后：双击一次后到“系统设置 → 隐私与安全性”点“仍要打开”；macOS 14：右键 JChemDraft 选择“打开”。也可执行 `xattr -dr com.apple.quarantine /Applications/JChemDraft.app`。
 
-**macOS 上画布不显示画线预览、选框，或程序卡住不响应。** 0.4.0 起的 Dev 中的 macOS 安装包已修复此问题，请用最新的 `JChemDraft-1.0.0-macOS-arm64.dmg` 覆盖安装。若仍有异常，可在终端运行 `/Applications/JChemDraft.app/Contents/MacOS/JChemDraft --probe-gpu` 查看显卡识别情况，或用 `open -a JChemDraft --args --software-canvas` 以软件画布启动，并把结果反馈给我们。
+**macOS 上画布不显示画线预览、选框，或程序卡住不响应。** 0.4.0 起的 Dev 中的 macOS 安装包已修复此问题，请用最新的 `JChemDraft-1.0.1-macOS-arm64.dmg` 覆盖安装。若仍有异常，可在终端运行 `/Applications/JChemDraft.app/Contents/MacOS/JChemDraft --probe-gpu` 查看显卡识别情况，或用 `open -a JChemDraft --args --software-canvas` 以软件画布启动，并把结果反馈给我们。
 
 **Mac 上按 `⌘H` 程序窗口不见了。** 这是旧版本的问题（`⌘H` 被系统当作“隐藏程序”）。新版本中画布获得焦点时 `⌘H` 即虚楔键；点程序坞中的 JChemDraft 图标即可让隐藏的窗口重新出现。
 
@@ -678,7 +686,7 @@ cp build/jchemdraft ~/Apps/JChemDraft-dev/
 
 > 想得到带图标和菜单项，且能与 `.cdxml` 文件关联的完整安装，请使用下面的 `packaging/build_linux.py` 生成发行包，再按前文“Linux 安装”一节用 `./install.sh --prefix <目录>` 装到您指定的位置。
 
-以下命令均在仓库根目录下执行。更新手册时，在 TeXstudio 中同步编辑中文和英文 TeX 正本。文件名包含语言和项目版本，例如 `JChemDraft_CN_Manual_1.0.0.tex`。新版本请同步更新两份正本的文件名和封面版本号，使其与 `CMakeLists.txt` 一致。Markdown 与 PDF 沿用各自正本的文件名。
+以下命令均在仓库根目录下执行。更新手册时，在 TeXstudio 中同步编辑中文和英文 TeX 正本。文件名包含语言和项目版本，例如 `JChemDraft_CN_Manual_1.0.1.tex`。新版本请同步更新两份正本的文件名和封面版本号，使其与 `CMakeLists.txt` 一致。Markdown 与 PDF 沿用各自正本的文件名。
 
 | **相对命令** | **作用** |
 | --- | --- |

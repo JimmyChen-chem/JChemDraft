@@ -3,42 +3,404 @@
 
 #include "SpatialIndex.hpp"
 #include "Stoichiometry.hpp"
+#include <QCoreApplication>
+#include <QFont>
+#include <QFontMetricsF>
+#include <QGuiApplication>
+#include <QString>
+#include <QTextCharFormat>
+#include <QTextLayout>
+#include <QTextOption>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <limits>
+#include <unordered_map>
 
 namespace xdc {
 
-Rect2D estimateCaptionRect(const TextCaption& cap) {
-    std::string clean = stripChemMarkup(cap.text);
-    int lines = 1;
-    float maxEm = 0.0f, curEm = 0.0f;
-    for (size_t i = 0; i < clean.size(); ++i) {
-        unsigned char uch = static_cast<unsigned char>(clean[i]);
-        if (uch == '\n') {
-            ++lines;
-            maxEm = std::max(maxEm, curEm);
-            curEm = 0.0f;
-        } else if (uch < 0x80) {
-            curEm += 0.56f;
-        } else if ((uch & 0xC0) != 0x80) {
-            // UTF-8 multi-byte codepoint start (CJK / Greek / symbol -> full-width ~1.0 em)
-            curEm += (uch >= 0xE0) ? 1.02f : 0.65f;
-        }
+namespace {
+
+constexpr double kTextLayoutScale = 8.0;
+
+struct RichSpanAttr {
+    bool bold = false;
+    bool italic = false;
+    TextScriptMode script = TextScriptMode::Normal;
+    bool operator==(const RichSpanAttr& o) const {
+        return bold == o.bold && italic == o.italic && script == o.script;
     }
-    maxEm = std::max(maxEm, std::max(curEm, 1.2f));
-    float w = maxEm * cap.fontSizePt + 6.0f;
-    float h = float(lines) * cap.fontSizePt * 1.32f;
-    return {
-        cap.pos.x - 2.0f,
-        cap.pos.y - cap.fontSizePt * 0.90f,
-        cap.pos.x + w,
-        cap.pos.y - cap.fontSizePt * 0.90f + h
-    };
+};
+
+float fallbackGlyphAdvancePt(char32_t cp, float scalePt) {
+    if (cp == U' ' || cp == U'\t') return 0.30f * scalePt;
+    if (cp < 0x80) {
+        if (cp >= U'0' && cp <= U'9') return 0.54f * scalePt;
+        if (cp == U'i' || cp == U'l' || cp == U'I' || cp == U'!' || cp == U'.' || cp == U',' || cp == U':' || cp == U';') {
+            return 0.28f * scalePt;
+        }
+        if (cp == U'W' || cp == U'M' || cp == U'm' || cp == U'w') return 0.80f * scalePt;
+        return 0.56f * scalePt;
+    }
+    return (cp >= 0x2E80u) ? (1.02f * scalePt) : (0.65f * scalePt);
 }
 
-Rect2D estimateCaptionWorldBounds(const TextCaption& cap) {
-    Rect2D local = estimateCaptionRect(cap);
+QFont makeLayoutFont(const QString& family, float fontSizePt, bool bold, bool italic) {
+    QFont f(family.isEmpty() ? QStringLiteral("Arial") : family);
+    f.setPixelSize(std::max(12, int(std::round(double(fontSizePt) * kTextLayoutScale))));
+    f.setBold(bold);
+    f.setItalic(italic);
+    return f;
+}
+
+void buildStyledParagraph(const std::string& paraMarkup,
+                          bool baseBold,
+                          bool baseItalic,
+                          TextScriptMode baseScript,
+                          bool autoSub,
+                          bool isAtomLabelWithCharge,
+                          QString& outPlain,
+                          std::vector<RichSpanAttr>& outUtf16Attrs) {
+    outPlain.clear();
+    outUtf16Attrs.clear();
+    auto runs = parseChemRichTextLine(paraMarkup, baseBold, baseItalic, baseScript, autoSub);
+    for (size_t ri = 0; ri < runs.size(); ++ri) {
+        const auto& r = runs[ri];
+        QString qstr = QString::fromUtf8(r.utf8Text.data(), static_cast<qsizetype>(r.utf8Text.size()));
+        if (qstr.isEmpty()) continue;
+        const QList<uint> ucs4 = qstr.toUcs4();
+        for (qsizetype ci = 0; ci < ucs4.size(); ++ci) {
+            char32_t cp = static_cast<char32_t>(ucs4[ci]);
+            bool forceItalic = r.italic;
+            if (cp == U'm' && ci + 2 < ucs4.size() && ucs4[ci + 1] == U'/' && ucs4[ci + 2] == U'z') forceItalic = true;
+            if (cp == U'z' && ci >= 2 && ucs4[ci - 1] == U'/' && ucs4[ci - 2] == U'm') forceItalic = true;
+            TextScriptMode sc = r.script;
+            if (isAtomLabelWithCharge && sc == TextScriptMode::Normal &&
+                ri + 1 == runs.size() && ci + 1 == ucs4.size() && (cp == U'+' || cp == U'-')) {
+                sc = TextScriptMode::Superscript;
+            }
+            QString piece = QString::fromUcs4(&cp, 1);
+            RichSpanAttr attr{r.bold, forceItalic, sc};
+            outPlain += piece;
+            for (qsizetype k = 0; k < piece.size(); ++k) outUtf16Attrs.push_back(attr);
+        }
+    }
+}
+
+void appendFallbackWrappedLines(const QString& plainPara,
+                                const std::vector<RichSpanAttr>& attrs,
+                                float fs,
+                                float innerWrapPt,
+                                bool wrapActive,
+                                float startBaselineY,
+                                float lineStepPt,
+                                std::vector<CaptionLayoutLine>& outLines) {
+    if (plainPara.isEmpty()) {
+        CaptionLayoutLine emptyLn;
+        emptyLn.baselineY = startBaselineY + float(outLines.size()) * lineStepPt;
+        outLines.push_back(std::move(emptyLn));
+        return;
+    }
+    struct CpUnit {
+        qsizetype utf16Start = 0;
+        qsizetype utf16Len = 1;
+        char32_t cp = 0;
+        RichSpanAttr attr{};
+        float advPt = 0.0f;
+    };
+    std::vector<CpUnit> units;
+    units.reserve(size_t(plainPara.size()));
+    for (qsizetype i = 0; i < plainPara.size();) {
+        qsizetype len = 1;
+        char32_t cp = plainPara[i].unicode();
+        if (plainPara[i].isHighSurrogate() && i + 1 < plainPara.size() && plainPara[i + 1].isLowSurrogate()) {
+            cp = QChar::surrogateToUcs4(plainPara[i], plainPara[i + 1]);
+            len = 2;
+        }
+        RichSpanAttr a = (size_t(i) < attrs.size()) ? attrs[size_t(i)] : RichSpanAttr{};
+        float scPt = (a.script == TextScriptMode::Normal) ? fs : (fs * 0.72f);
+        units.push_back({i, len, cp, a, fallbackGlyphAdvancePt(cp, scPt)});
+        i += len;
+    }
+
+    size_t idx = 0;
+    while (idx < units.size()) {
+        size_t lineStart = idx;
+        size_t lineEnd = idx;
+        float curW = 0.0f;
+        size_t lastBreakOpportunity = std::string::npos;
+        if (!wrapActive) {
+            lineEnd = units.size();
+            for (size_t k = lineStart; k < lineEnd; ++k) curW += units[k].advPt;
+        } else {
+            while (lineEnd < units.size()) {
+                float nextW = curW + units[lineEnd].advPt;
+                if (lineEnd > lineStart && nextW > innerWrapPt + 1e-3f) break;
+                curW = nextW;
+                char32_t cp = units[lineEnd].cp;
+                if (cp == U' ' || cp == U'\t' || cp == U'-' || cp == U'/' || cp >= 0x2E80u) {
+                    lastBreakOpportunity = lineEnd + 1;
+                }
+                ++lineEnd;
+            }
+            if (lineEnd < units.size() && lastBreakOpportunity != std::string::npos && lastBreakOpportunity > lineStart) {
+                lineEnd = lastBreakOpportunity;
+            }
+            if (lineEnd == lineStart) lineEnd = lineStart + 1;
+        }
+        size_t visEnd = lineEnd;
+        if (wrapActive && lineEnd < units.size()) {
+            while (visEnd > lineStart && (units[visEnd - 1].cp == U' ' || units[visEnd - 1].cp == U'\t')) --visEnd;
+        }
+        CaptionLayoutLine ln;
+        ln.baselineY = startBaselineY + float(outLines.size()) * lineStepPt;
+        float penX = 0.0f;
+        size_t k = lineStart;
+        while (k < visEnd) {
+            size_t runEnd = k + 1;
+            float runW = units[k].advPt;
+            while (runEnd < visEnd && units[runEnd].attr == units[k].attr) {
+                runW += units[runEnd].advPt;
+                ++runEnd;
+            }
+            qsizetype u0 = units[k].utf16Start;
+            qsizetype u1 = units[runEnd - 1].utf16Start + units[runEnd - 1].utf16Len;
+            QString seg = plainPara.mid(u0, u1 - u0);
+            const RichSpanAttr& a = units[k].attr;
+            float scPt = (a.script == TextScriptMode::Normal) ? fs : (fs * 0.72f);
+            float yShift = (a.script == TextScriptMode::Subscript) ? (fs * 0.23f)
+                         : ((a.script == TextScriptMode::Superscript) ? (-fs * 0.36f) : 0.0f);
+            ln.runs.push_back({seg.toStdString(), penX, runW, yShift, scPt, a.bold, a.italic, a.script});
+            penX += runW;
+            k = runEnd;
+        }
+        ln.widthPt = penX;
+        outLines.push_back(std::move(ln));
+        idx = lineEnd;
+        if (wrapActive && idx < units.size()) {
+            while (idx < units.size() && (units[idx].cp == U' ' || units[idx].cp == U'\t')) ++idx;
+        }
+    }
+}
+
+bool isOrganicAbbreviationAt(const std::string& plain, size_t pos, bool allowElementPrecedence, size_t& outLen) {
+    static const char* const kStrictAbbrs[] = {
+        "TBDMS", "Fmoc", "TIPS", "MOM", "PMB", "TMS", "TBS", "Boc", "Cbz", "Piv",
+        "tBu", "sBu", "iBu", "nBu", "iPr", "nPr", "pin",
+        "Me", "Et", "Bu", "Ph", "Bn", "Bz", "Ts", "Ms", "Tf"
+    };
+    static const char* const kAmbiguousElementAbbrs[] = {
+        "Pr", "Ac", "Ar"
+    };
+    auto tryList = [&](const char* const* list, size_t count) -> bool {
+        for (size_t i = 0; i < count; ++i) {
+            const char* w = list[i];
+            size_t wl = std::char_traits<char>::length(w);
+            if (pos + wl > plain.size()) continue;
+            if (plain.compare(pos, wl, w) != 0) continue;
+            // Must not cut into the middle of a lowercase tail (e.g. "Ar" must not match "Ars")
+            if (pos + wl < plain.size() && std::islower(static_cast<unsigned char>(plain[pos + wl]))) continue;
+            outLen = wl;
+            return true;
+        }
+        return false;
+    };
+    if (tryList(kStrictAbbrs, sizeof(kStrictAbbrs) / sizeof(kStrictAbbrs[0]))) return true;
+    if (!allowElementPrecedence) {
+        if (tryList(kAmbiguousElementAbbrs, sizeof(kAmbiguousElementAbbrs) / sizeof(kAmbiguousElementAbbrs[0]))) return true;
+    }
+    return false;
+}
+
+float symbolFootprintRadiusPt(ChemSymbolKind kind, float sizePt) {
+    float sc = std::clamp(sizePt / 9.5f, 0.35f, 5.5f);
+    switch (kind) {
+        case ChemSymbolKind::RadicalDot:    return 2.2f * sc;
+        case ChemSymbolKind::LonePairDots:
+        case ChemSymbolKind::LonePairBar:   return 3.4f * sc;
+        case ChemSymbolKind::PlusCircle:
+        case ChemSymbolKind::MinusCircle:   return 4.1f * sc;
+        case ChemSymbolKind::PartialPlus:
+        case ChemSymbolKind::PartialMinus:
+        case ChemSymbolKind::RadicalCation:
+        case ChemSymbolKind::RadicalAnion:  return 4.5f * sc;
+        case ChemSymbolKind::DoubleDagger:
+        case ChemSymbolKind::Asterisk:      return 3.8f * sc;
+        case ChemSymbolKind::NewmanBackDisc:return 6.0f * sc;
+    }
+    return 4.0f * sc;
+}
+
+float rectOverlapArea(const Rect2D& a, const Rect2D& b) {
+    float ox = std::min(a.maxX, b.maxX) - std::max(a.minX, b.minX);
+    float oy = std::min(a.maxY, b.maxY) - std::max(a.minY, b.minY);
+    return (ox > 0.0f && oy > 0.0f) ? (ox * oy) : 0.0f;
+}
+
+float distPointToRect(Vec2 p, const Rect2D& r) {
+    float dx = 0.0f;
+    if (p.x < r.minX) dx = r.minX - p.x;
+    else if (p.x > r.maxX) dx = p.x - r.maxX;
+    float dy = 0.0f;
+    if (p.y < r.minY) dy = r.minY - p.y;
+    else if (p.y > r.maxY) dy = p.y - r.maxY;
+    return std::hypot(dx, dy);
+}
+
+} // namespace
+
+CaptionLayout layoutTextCaption(const TextCaption& cap,
+                                const std::string& defaultFontFamily,
+                                bool globalAutoSubscript) {
+    CaptionLayout out;
+    const float fs = std::max(3.0f, cap.fontSizePt);
+    out.lineStepPt = fs * 1.32f;
+    const bool effAutoSub = cap.autoFormulaSubscript && globalAutoSubscript;
+    const bool wrapActive = (cap.wrapWidthPt > 0.5f);
+    const float minW = std::max(fs * 1.2f, 8.0f);
+    const float boxW = wrapActive ? std::max(cap.wrapWidthPt, minW + 4.0f) : 0.0f;
+    const float innerWrapPt = wrapActive ? std::max(fs * 0.85f, boxW - 4.0f) : 0.0f;
+
+    const std::string& famStr = cap.fontFamily.empty() ? defaultFontFamily : cap.fontFamily;
+    const QString qFam = QString::fromStdString(famStr.empty() ? "Arial" : famStr);
+    const bool hasGui = (qobject_cast<QGuiApplication*>(QCoreApplication::instance()) != nullptr);
+
+    // Split on explicit '\n' preserving blank paragraphs
+    std::vector<std::string> paragraphs;
+    {
+        size_t pos = 0;
+        while (true) {
+            size_t nl = cap.text.find('\n', pos);
+            if (nl == std::string::npos) {
+                paragraphs.push_back(cap.text.substr(pos));
+                break;
+            }
+            paragraphs.push_back(cap.text.substr(pos, nl - pos));
+            pos = nl + 1;
+        }
+    }
+    if (paragraphs.empty()) paragraphs.emplace_back();
+
+    for (const std::string& para : paragraphs) {
+        QString plainPara;
+        std::vector<RichSpanAttr> attrs;
+        buildStyledParagraph(para, cap.bold, cap.italic, cap.scriptMode, effAutoSub, false, plainPara, attrs);
+
+        if (plainPara.isEmpty()) {
+            CaptionLayoutLine emptyLn;
+            emptyLn.baselineY = cap.pos.y + float(out.lines.size()) * out.lineStepPt;
+            out.lines.push_back(std::move(emptyLn));
+            continue;
+        }
+
+        if (!hasGui) {
+            appendFallbackWrappedLines(plainPara, attrs, fs, innerWrapPt, wrapActive, cap.pos.y, out.lineStepPt, out.lines);
+            continue;
+        }
+
+        QFont baseFont = makeLayoutFont(qFam, fs, cap.bold, cap.italic);
+        QTextLayout tLayout(plainPara, baseFont);
+        QTextOption opt;
+        opt.setAlignment(Qt::AlignLeft);
+        opt.setWrapMode(wrapActive ? QTextOption::WrapAtWordBoundaryOrAnywhere : QTextOption::NoWrap);
+        tLayout.setTextOption(opt);
+
+        QList<QTextLayout::FormatRange> ranges;
+        qsizetype pIdx = 0;
+        while (pIdx < plainPara.size()) {
+            qsizetype pEnd = pIdx + 1;
+            const RichSpanAttr& a = attrs[size_t(pIdx)];
+            while (pEnd < plainPara.size() && attrs[size_t(pEnd)] == a) ++pEnd;
+            QTextLayout::FormatRange fr;
+            fr.start = int(pIdx);
+            fr.length = int(pEnd - pIdx);
+            float sc = (a.script == TextScriptMode::Normal) ? 1.0f : 0.72f;
+            fr.format.setFont(makeLayoutFont(qFam, fs * sc, a.bold, a.italic));
+            ranges.push_back(fr);
+            pIdx = pEnd;
+        }
+        tLayout.setFormats(ranges);
+        tLayout.beginLayout();
+        while (true) {
+            QTextLine line = tLayout.createLine();
+            if (!line.isValid()) break;
+            line.setLineWidth(wrapActive ? (double(innerWrapPt) * kTextLayoutScale) : 1e6);
+            line.setPosition(QPointF(0.0, 0.0));
+            const int start = line.textStart();
+            const int len = line.textLength();
+            if (len <= 0) break;
+            int visEnd = start + len;
+            const bool softWrapped = wrapActive && (visEnd < plainPara.size());
+            if (softWrapped) {
+                while (visEnd > start && (plainPara[visEnd - 1] == QChar(' ') || plainPara[visEnd - 1] == QChar('\t'))) {
+                    --visEnd;
+                }
+            }
+
+            CaptionLayoutLine ln;
+            ln.baselineY = cap.pos.y + float(out.lines.size()) * out.lineStepPt;
+            float maxRightPt = 0.0f;
+            int segStart = start;
+            while (segStart < visEnd) {
+                int segEnd = segStart + 1;
+                const RichSpanAttr& a = attrs[size_t(segStart)];
+                while (segEnd < visEnd && attrs[size_t(segEnd)] == a) ++segEnd;
+                const float c0Pt = float(line.cursorToX(segStart)) / float(kTextLayoutScale);
+                const float c1Pt = float(line.cursorToX(segEnd)) / float(kTextLayoutScale);
+                const float x0Pt = std::min(c0Pt, c1Pt);
+                const float x1Pt = std::max(c0Pt, c1Pt);
+                const float wPt = x1Pt - x0Pt;
+                const float scPt = (a.script == TextScriptMode::Normal) ? fs : (fs * 0.72f);
+                const float yShift = (a.script == TextScriptMode::Subscript) ? (fs * 0.23f)
+                                   : ((a.script == TextScriptMode::Superscript) ? (-fs * 0.36f) : 0.0f);
+                ln.runs.push_back({
+                    plainPara.mid(segStart, segEnd - segStart).toStdString(),
+                    x0Pt,
+                    wPt,
+                    yShift,
+                    scPt,
+                    a.bold,
+                    a.italic,
+                    a.script
+                });
+                maxRightPt = std::max(maxRightPt, x1Pt);
+                segStart = segEnd;
+            }
+            ln.widthPt = std::max(maxRightPt, softWrapped ? 0.0f : float(line.naturalTextWidth() / kTextLayoutScale));
+            out.lines.push_back(std::move(ln));
+        }
+        tLayout.endLayout();
+    }
+
+    if (out.lines.empty()) {
+        CaptionLayoutLine emptyLn;
+        emptyLn.baselineY = cap.pos.y;
+        out.lines.push_back(std::move(emptyLn));
+    }
+
+    float maxLineW = 0.0f;
+    for (const auto& ln : out.lines) maxLineW = std::max(maxLineW, ln.widthPt);
+    const float topY = cap.pos.y - fs * 0.90f;
+    const float inkW = std::max(maxLineW, minW);
+    const float inkH = float(out.lines.size()) * out.lineStepPt;
+    out.inkRect = {cap.pos.x - 2.0f, topY, cap.pos.x + inkW + 2.0f, topY + inkH};
+
+    const float finalBoxW = wrapActive ? std::max(boxW, minW + 4.0f) : (inkW + 4.0f);
+    const float finalBoxH = (cap.boxHeightPt > 0.5f) ? std::max(cap.boxHeightPt, inkH) : inkH;
+    out.boxRect = {cap.pos.x - 2.0f, topY, (cap.pos.x - 2.0f) + finalBoxW, topY + finalBoxH};
+    return out;
+}
+
+Rect2D estimateCaptionRect(const TextCaption& cap,
+                           const std::string& defaultFontFamily,
+                           bool globalAutoSubscript) {
+    return layoutTextCaption(cap, defaultFontFamily, globalAutoSubscript).boxRect;
+}
+
+Rect2D estimateCaptionWorldBounds(const TextCaption& cap,
+                                  const std::string& defaultFontFamily,
+                                  bool globalAutoSubscript) {
+    Rect2D local = estimateCaptionRect(cap, defaultFontFamily, globalAutoSubscript);
     if (std::abs(cap.angleRad) <= 1e-4f) return local;
     Vec2 piv = local.center();
     const Vec2 corners[4] = {
@@ -53,17 +415,57 @@ Rect2D estimateCaptionWorldBounds(const TextCaption& cap) {
     return out;
 }
 
+void computeCaptionHandlesWorld(const TextCaption& cap,
+                                float rotHandleStemPt,
+                                Vec2 outCorners[4],
+                                Vec2 outEdges[4],
+                                Vec2& outRotateHandle,
+                                const std::string& defaultFontFamily,
+                                bool globalAutoSubscript) {
+    constexpr float kCaptionHandlePadPt = 3.0f;
+    const Rect2D r = estimateCaptionRect(cap, defaultFontFamily, globalAutoSubscript).expanded(kCaptionHandlePadPt);
+    const Vec2 ctr = r.center();
+    const bool rotated = (std::abs(cap.angleRad) >= 1e-4f);
+    const float cs = rotated ? std::cos(cap.angleRad) : 1.0f;
+    const float sn = rotated ? std::sin(cap.angleRad) : 0.0f;
+    auto toWorld = [&](Vec2 localPt) -> Vec2 {
+        if (!rotated) return localPt;
+        Vec2 d = localPt - ctr;
+        return {ctr.x + d.x * cs - d.y * sn, ctr.y + d.x * sn + d.y * cs};
+    };
+    outCorners[0] = toWorld({r.minX, r.minY}); // TL
+    outCorners[1] = toWorld({r.maxX, r.minY}); // TR
+    outCorners[2] = toWorld({r.maxX, r.maxY}); // BR
+    outCorners[3] = toWorld({r.minX, r.maxY}); // BL
+
+    outEdges[0] = toWorld({ctr.x, r.minY}); // Top
+    outEdges[1] = toWorld({r.maxX, ctr.y}); // Right
+    outEdges[2] = toWorld({ctr.x, r.maxY}); // Bottom
+    outEdges[3] = toWorld({r.minX, ctr.y}); // Left
+
+    outRotateHandle = toWorld({ctr.x, r.minY - std::max(4.0f, rotHandleStemPt)});
+}
+
 Rect2D estimateArrowBounds(const ReactionArrow& ar) {
     Rect2D box{ar.p0.x, ar.p0.y, ar.p0.x, ar.p0.y};
     box.include(ar.p3);
     if (ar.kind == ArrowKind::CircularArc && ar.arcAngleRad > 0.05f) {
         CircularArcGeom cg = computeChordCircularArc(ar.p0, ar.p3, ar.arcAngleRad, ar.arcFlip);
         if (cg.valid) {
-            constexpr int kN = 16;
-            for (int i = 1; i < kN; ++i) {
-                float a = cg.startAngleRad + cg.signedSweepRad * (float(i) / float(kN));
-                box.include(cg.center + Vec2{std::cos(a), std::sin(a)} * cg.radius);
+            const float a0 = cg.startAngleRad;
+            const float a1 = cg.startAngleRad + cg.signedSweepRad;
+            const float aMin = std::min(a0, a1);
+            const float aMax = std::max(a0, a1);
+            const float halfPi = kPi * 0.5f;
+            const int kStart = int(std::ceil(aMin / halfPi));
+            const int kEnd = int(std::floor(aMax / halfPi));
+            for (int k = kStart; k <= kEnd; ++k) {
+                const float ang = float(k) * halfPi;
+                box.include(cg.center + Vec2{std::cos(ang), std::sin(ang)} * cg.radius);
             }
+            // Also include exact arc midpoint
+            const float midAng = a0 + cg.signedSweepRad * 0.5f;
+            box.include(cg.center + Vec2{std::cos(midAng), std::sin(midAng)} * cg.radius);
             return box;
         }
     }
@@ -201,6 +603,398 @@ Rect2D estimateAtomLabelRect(const ChemGraph& graph, const Atom& atom, float def
     return box;
 }
 
+AtomLabelElementsLayout locateAtomLabelElements(const ChemGraph& graph,
+                                                const Atom& atom,
+                                                const std::string& defaultFontFamily,
+                                                float defaultFontSizePt,
+                                                bool globalAutoSubscript) {
+    AtomLabelElementsLayout out;
+    const float fs = (atom.customFontSizePt > 1.0f) ? atom.customFontSizePt : defaultFontSizePt;
+    std::string lbl;
+    ChemGraph::AtomAnchorLayout anchor;
+    if (!graph.formatAtomLabel(atom.id, lbl, nullptr, &anchor) || lbl.empty()) {
+        const float r = fs * 0.42f;
+        out.totalLabelBoxPt = {atom.pos.x - r, atom.pos.y - r, atom.pos.x + r, atom.pos.y + r};
+        return out;
+    }
+    out.reversedBidirectional = anchor.reversedBidirectional;
+
+    const std::string& famStr = atom.customFontFamily.empty() ? defaultFontFamily : atom.customFontFamily;
+    const QString qFam = QString::fromStdString(famStr.empty() ? "Arial" : famStr);
+    const bool effAutoSub = atom.autoSubscriptOverride.value_or(globalAutoSubscript);
+    const bool hasGui = (qobject_cast<QGuiApplication*>(QCoreApplication::instance()) != nullptr);
+
+    struct MeasuredChar {
+        char32_t cp = 0;
+        float advPt = 0.0f;
+        float yShiftPt = 0.0f;
+        float capHPt = 0.0f;
+        float descPt = 0.0f;
+        float inkLeftOffPt = 0.0f;
+        float inkRightOffPt = 0.0f;
+        bool isSpace = false;
+        Rect2D boxPt{};
+    };
+
+    auto measureLine = [&](const std::string& lineMarkup,
+                           Vec2 centerPt,
+                           const ChemGraph::AtomAnchorLayout& lineAnchor,
+                           bool isMainAtomLine,
+                           std::vector<MeasuredChar>& outChars,
+                           std::string& outAsciiOrUtf8Plain,
+                           std::vector<size_t>& outByteToCharIdx) -> Rect2D {
+        outChars.clear();
+        outAsciiOrUtf8Plain.clear();
+        outByteToCharIdx.clear();
+        QString plainQ;
+        std::vector<RichSpanAttr> attrs;
+        buildStyledParagraph(lineMarkup, atom.bold, atom.italic, atom.scriptMode, effAutoSub, isMainAtomLine, plainQ, attrs);
+        if (plainQ.isEmpty()) return {centerPt.x, centerPt.y, centerPt.x, centerPt.y};
+
+        float totalW = 0.0f;
+        for (qsizetype i = 0; i < plainQ.size();) {
+            qsizetype ulen = 1;
+            char32_t cp = plainQ[i].unicode();
+            if (plainQ[i].isHighSurrogate() && i + 1 < plainQ.size() && plainQ[i + 1].isLowSurrogate()) {
+                cp = QChar::surrogateToUcs4(plainQ[i], plainQ[i + 1]);
+                ulen = 2;
+            }
+            RichSpanAttr a = (size_t(i) < attrs.size()) ? attrs[size_t(i)] : RichSpanAttr{};
+            float sc = (a.script == TextScriptMode::Normal) ? 1.0f : 0.72f;
+            float scPt = fs * sc;
+            float ySh = (a.script == TextScriptMode::Subscript) ? (fs * 0.23f)
+                      : ((a.script == TextScriptMode::Superscript) ? (-fs * 0.36f) : 0.0f);
+            MeasuredChar mc;
+            mc.cp = cp;
+            mc.yShiftPt = ySh;
+            mc.isSpace = (cp == U' ' || cp == U'\t');
+            QString gs = QString::fromUcs4(&cp, 1);
+            if (hasGui) {
+                QFont f = makeLayoutFont(qFam, scPt, a.bold, a.italic);
+                QFontMetricsF fm(f);
+                const float adv = float(fm.horizontalAdvance(gs) / kTextLayoutScale);
+                mc.advPt = (adv > 0.05f * scPt) ? adv : fallbackGlyphAdvancePt(cp, scPt);
+                mc.capHPt = std::max(scPt * 0.55f, float(fm.capHeight() / kTextLayoutScale));
+                mc.descPt = std::max(scPt * 0.08f, float(fm.descent() / kTextLayoutScale) * 0.35f);
+                QRectF tbr = fm.tightBoundingRect(gs);
+                if (tbr.width() > 0.05 * kTextLayoutScale) {
+                    mc.inkLeftOffPt = float(tbr.left() / kTextLayoutScale);
+                    mc.inkRightOffPt = float(tbr.right() / kTextLayoutScale);
+                } else {
+                    mc.inkLeftOffPt = 0.0f;
+                    mc.inkRightOffPt = mc.advPt;
+                }
+            } else {
+                mc.advPt = fallbackGlyphAdvancePt(cp, scPt);
+                mc.capHPt = scPt * 0.72f;
+                mc.descPt = scPt * 0.12f;
+                mc.inkLeftOffPt = 0.0f;
+                mc.inkRightOffPt = mc.advPt;
+            }
+            size_t chIdx = outChars.size();
+            outChars.push_back(mc);
+            std::string utf8 = gs.toStdString();
+            outAsciiOrUtf8Plain += utf8;
+            for (size_t b = 0; b < utf8.size(); ++b) outByteToCharIdx.push_back(chIdx);
+            totalW += mc.advPt;
+            i += ulen;
+        }
+
+        float startX = centerPt.x - totalW * 0.5f;
+        if (!outChars.empty()) {
+            if (lineAnchor.anchorPlainStart >= 0 && lineAnchor.anchorPlainStart < int(outChars.size())) {
+                size_t sIdx = size_t(lineAnchor.anchorPlainStart);
+                size_t eIdx = std::min(outChars.size(), sIdx + size_t(std::max(1, lineAnchor.anchorPlainLen)));
+                float xBefore = 0.0f;
+                for (size_t k = 0; k < sIdx; ++k) xBefore += outChars[k].advPt;
+                float spanAdv = 0.0f;
+                for (size_t k = sIdx; k < eIdx; ++k) spanAdv += outChars[k].advPt;
+                const auto& gFirst = outChars[sIdx];
+                const auto& gLast = outChars[eIdx - 1];
+                if (!gFirst.isSpace && !gLast.isSpace) {
+                    float inkLeft = xBefore + gFirst.inkLeftOffPt;
+                    float lastPen = xBefore + spanAdv - gLast.advPt;
+                    float inkRight = lastPen + gLast.inkRightOffPt;
+                    startX = centerPt.x - (inkLeft + inkRight) * 0.5f;
+                } else {
+                    startX = centerPt.x - (xBefore + spanAdv * 0.5f);
+                }
+            } else if (lineAnchor.align == AtomLabelAlign::FirstAtomAnchor) {
+                startX = centerPt.x - outChars.front().advPt * 0.5f;
+            } else if (lineAnchor.align == AtomLabelAlign::LastAtomAnchor) {
+                float xBeforeLast = 0.0f;
+                float lastAdv = outChars.back().advPt;
+                float cur = 0.0f;
+                for (const auto& mc : outChars) {
+                    if (std::abs(mc.yShiftPt) < 0.02f && !mc.isSpace) {
+                        xBeforeLast = cur;
+                        lastAdv = mc.advPt;
+                    }
+                    cur += mc.advPt;
+                }
+                startX = centerPt.x - (xBeforeLast + lastAdv * 0.5f);
+            }
+        }
+
+        const float baseY = centerPt.y + fs * 0.35f;
+        float penX = startX;
+        bool boxInit = false;
+        Rect2D lineBox{};
+        for (auto& mc : outChars) {
+            float x0 = penX + std::min(0.0f, mc.inkLeftOffPt);
+            float x1 = penX + std::max(mc.advPt, mc.inkRightOffPt);
+            float y0 = baseY + mc.yShiftPt - mc.capHPt;
+            float y1 = baseY + mc.yShiftPt + mc.descPt;
+            mc.boxPt = {x0, y0, x1, y1};
+            if (!mc.isSpace) {
+                out.occupiedInkRectsPt.push_back(mc.boxPt);
+                if (!boxInit) { lineBox = mc.boxPt; boxInit = true; }
+                else { lineBox.include({x0, y0}); lineBox.include({x1, y1}); }
+            }
+            penX += mc.advPt;
+        }
+        if (!boxInit) lineBox = {centerPt.x - fs * 0.4f, centerPt.y - fs * 0.5f, centerPt.x + fs * 0.4f, centerPt.y + fs * 0.5f};
+        return lineBox;
+    };
+
+    std::vector<MeasuredChar> mainChars;
+    std::string mainPlain;
+    std::vector<size_t> byteToChar;
+    out.totalLabelBoxPt = measureLine(lbl, atom.pos, anchor, true, mainChars, mainPlain, byteToChar);
+
+    std::unordered_map<std::string, int16_t> occCount;
+    const bool allowElementPrecedence = atom.customLabel.empty();
+    for (size_t pos = 0; pos < mainPlain.size();) {
+        size_t abbrLen = 0;
+        if (isOrganicAbbreviationAt(mainPlain, pos, allowElementPrecedence, abbrLen)) {
+            pos += abbrLen;
+            continue;
+        }
+        unsigned char c0 = static_cast<unsigned char>(mainPlain[pos]);
+        if (std::isupper(c0)) {
+            uint8_t z = 0, iso = 0;
+            size_t matchLen = 0;
+            if (pos + 2 <= mainPlain.size() &&
+                std::islower(static_cast<unsigned char>(mainPlain[pos + 1])) &&
+                parseElementOrHydrogenIsotope(std::string_view(mainPlain).substr(pos, 2), z, iso) && iso == 0) {
+                matchLen = 2;
+            } else if (parseElementOrHydrogenIsotope(std::string_view(mainPlain).substr(pos, 1), z, iso)) {
+                // Only match 1-letter element if NOT immediately followed by a lowercase letter that belongs to an unknown word
+                if (pos + 1 >= mainPlain.size() || !std::islower(static_cast<unsigned char>(mainPlain[pos + 1]))) {
+                    matchLen = 1;
+                }
+            }
+            if (matchLen > 0) {
+                std::string sym = mainPlain.substr(pos, matchLen);
+                size_t cStart = byteToChar[pos];
+                size_t cEnd = byteToChar[pos + matchLen - 1] + 1;
+                Rect2D gBox = mainChars[cStart].boxPt;
+                for (size_t ci = cStart + 1; ci < cEnd; ++ci) {
+                    gBox.include({mainChars[ci].boxPt.minX, mainChars[ci].boxPt.minY});
+                    gBox.include({mainChars[ci].boxPt.maxX, mainChars[ci].boxPt.maxY});
+                }
+                Rect2D hBox = gBox;
+                size_t after = pos + matchLen;
+                while (after < mainPlain.size() && std::isdigit(static_cast<unsigned char>(mainPlain[after]))) {
+                    size_t dci = byteToChar[after];
+                    hBox.include({mainChars[dci].boxPt.minX, mainChars[dci].boxPt.minY});
+                    hBox.include({mainChars[dci].boxPt.maxX, mainChars[dci].boxPt.maxY});
+                    ++after;
+                }
+                AtomLabelElementSpan span;
+                span.symbol = sym;
+                span.atomicNumber = z;
+                span.occurrenceIndex = occCount[sym]++;
+                span.plainStartCp = int(cStart);
+                span.plainLenCp = int(cEnd - cStart);
+                span.isStackedHydrogen = false;
+                span.glyphBoxPt = gBox;
+                span.hitBoxPt = hBox;
+                span.centerPt = gBox.center();
+                out.elements.push_back(std::move(span));
+                pos = after;
+                continue;
+            }
+        }
+        ++pos;
+    }
+
+    if (anchor.stackedHydrogenSide != 0 && !anchor.stackedHydrogenMarkup.empty()) {
+        std::vector<MeasuredChar> hChars;
+        std::string hPlain;
+        std::vector<size_t> hByteToChar;
+        Rect2D hLineBox = measureLine(anchor.stackedHydrogenMarkup,
+                                      anchor.stackedHydrogenCenter(atom.pos, fs),
+                                      {}, false, hChars, hPlain, hByteToChar);
+        out.totalLabelBoxPt.include({hLineBox.minX, hLineBox.minY});
+        out.totalLabelBoxPt.include({hLineBox.maxX, hLineBox.maxY});
+        if (!hChars.empty()) {
+            Rect2D gBox = hChars[0].boxPt;
+            Rect2D hBox = hLineBox;
+            AtomLabelElementSpan hSpan;
+            hSpan.symbol = "H";
+            hSpan.atomicNumber = 1;
+            hSpan.occurrenceIndex = occCount["H"]++;
+            hSpan.plainStartCp = -1;
+            hSpan.plainLenCp = 1;
+            hSpan.isStackedHydrogen = true;
+            hSpan.glyphBoxPt = gBox;
+            hSpan.hitBoxPt = hBox;
+            hSpan.centerPt = gBox.center();
+            out.elements.push_back(std::move(hSpan));
+        }
+    }
+
+    return out;
+}
+
+int pickAtomLabelElement(const AtomLabelElementsLayout& layout, Vec2 docPt) {
+    if (layout.elements.empty()) return -1;
+    if (layout.elements.size() == 1) return 0;
+
+    // 1. Exact hit inside a span's hitBoxPt (element glyph + its trailing count digits) wins immediately
+    int bestExact = -1;
+    float bestExactDist = 1e9f;
+    for (int i = 0; i < int(layout.elements.size()); ++i) {
+        const auto& sp = layout.elements[size_t(i)];
+        if (sp.hitBoxPt.expanded(0.8f).contains(docPt)) {
+            float d = distPointToRect(docPt, sp.glyphBoxPt) + distance(docPt, sp.centerPt) * 0.15f;
+            if (d < bestExactDist) {
+                bestExactDist = d;
+                bestExact = i;
+            }
+        }
+    }
+    if (bestExact >= 0) return bestExact;
+
+    // 2. Otherwise pick nearest span with a gentle heavy-atom tie-break only when nearly equidistant
+    float minDist = 1e9f;
+    for (const auto& sp : layout.elements) {
+        minDist = std::min(minDist, distPointToRect(docPt, sp.hitBoxPt));
+    }
+    int bestIdx = 0;
+    float bestScore = 1e9f;
+    for (int i = 0; i < int(layout.elements.size()); ++i) {
+        const auto& sp = layout.elements[size_t(i)];
+        float d = distPointToRect(docPt, sp.hitBoxPt);
+        float score = d;
+        if (sp.atomicNumber != 1 && (d - minDist) <= 1.5f) {
+            score -= 0.75f;
+        }
+        if (score < bestScore) {
+            bestScore = score;
+            bestIdx = i;
+        }
+    }
+    return bestIdx;
+}
+
+Vec2 computeElementAnchoredSymbolPos(const ChemGraph& graph,
+                                     const Atom& atom,
+                                     const AtomLabelElementsLayout& layout,
+                                     int elementIdx,
+                                     ChemSymbolKind kind,
+                                     float symbolSizePt,
+                                     Vec2 clickDocPt) {
+    if (elementIdx < 0 || elementIdx >= int(layout.elements.size())) {
+        Vec2 outDir = graph.computeSproutDirection(atom.id, clickDocPt);
+        return atom.pos + outDir * (symbolSizePt * 0.85f);
+    }
+
+    const AtomLabelElementSpan& sp = layout.elements[size_t(elementIdx)];
+    const Rect2D& gb = sp.glyphBoxPt;
+    const Vec2 ctr = sp.centerPt;
+    const float symR = symbolFootprintRadiusPt(kind, symbolSizePt);
+    const float pad = 1.2f;
+    const float cornerX = symR * 0.72f + pad;
+    const float cornerY = symR * 0.72f + pad;
+
+    struct Cand {
+        Vec2 pos;
+        float priorBias;
+    };
+    const bool isCharge = (kind == ChemSymbolKind::PlusCircle || kind == ChemSymbolKind::MinusCircle ||
+                           kind == ChemSymbolKind::PartialPlus || kind == ChemSymbolKind::PartialMinus ||
+                           kind == ChemSymbolKind::RadicalCation || kind == ChemSymbolKind::RadicalAnion);
+    const float trBias = isCharge ? -1.4f : -0.4f;
+    const float tcBias = isCharge ? -0.9f : -0.8f;
+
+    const Cand cands[8] = {
+        {{gb.maxX + cornerX, gb.minY - cornerY}, trBias},         // 0: Top-Right (classic IUPAC charge corner)
+        {{ctr.x,             gb.minY - symR - pad}, tcBias},      // 1: Top-Center
+        {{gb.minX - cornerX, gb.minY - cornerY}, -0.3f},          // 2: Top-Left
+        {{gb.maxX + symR + pad, ctr.y}, 0.1f},                    // 3: Right
+        {{gb.minX - symR - pad, ctr.y}, 0.2f},                    // 4: Left
+        {{ctr.x,             gb.maxY + symR + pad}, 0.4f},        // 5: Bottom-Center
+        {{gb.maxX + cornerX, gb.maxY + cornerY}, 0.6f},           // 6: Bottom-Right
+        {{gb.minX - cornerX, gb.maxY + cornerY}, 0.7f}            // 7: Bottom-Left
+    };
+
+    const auto incBonds = graph.incidentBonds(atom.id);
+    std::vector<std::pair<Vec2, Vec2>> bondSegs;
+    bondSegs.reserve(incBonds.size());
+    for (uint32_t bid : incBonds) {
+        if (const Bond* b = graph.findBond(bid)) {
+            const Atom* a0 = graph.findAtom(b->atomA);
+            const Atom* a1 = graph.findAtom(b->atomB);
+            if (a0 && a1) bondSegs.emplace_back(a0->pos, a1->pos);
+        }
+    }
+
+    const Vec2 clickVec = clickDocPt - ctr;
+    const bool hasClickAim = (clickVec.length() > std::max(2.0f, gb.width() * 0.45f));
+    const Vec2 clickDir = hasClickAim ? clickVec.normalized() : Vec2{0.0f, -1.0f};
+
+    Vec2 bestPos = cands[0].pos;
+    float bestScore = 1e30f;
+    for (const Cand& c : cands) {
+        float score = c.priorBias;
+        Rect2D symBox{c.pos.x - symR, c.pos.y - symR, c.pos.x + symR, c.pos.y + symR};
+
+        // 1. Strongly penalize overlapping ANY rendered glyph or subscript in the label (e.g., 'H' or '3' in 'HI3')
+        for (const Rect2D& occ : layout.occupiedInkRectsPt) {
+            float area = rectOverlapArea(symBox.expanded(0.6f), occ);
+            if (area > 0.0f) {
+                score += 18.0f + area * 3.5f;
+            } else {
+                float d = distPointToRect(c.pos, occ);
+                if (d < symR + 0.8f) score += (symR + 0.8f - d) * 3.0f;
+            }
+        }
+
+        // 2. Penalize colliding with incident covalent bonds
+        for (const auto& [b0, b1] : bondSegs) {
+            float d = distPointToSegment(c.pos, b0, b1);
+            if (d < symR + 2.2f) {
+                score += (symR + 2.2f - d) * 8.0f;
+            }
+        }
+
+        // 3. Penalize colliding with existing symbols already attached to this atom
+        for (const auto& existing : graph.symbols()) {
+            if (existing.attachedAtomId != atom.id) continue;
+            float existR = symbolFootprintRadiusPt(existing.kind, existing.sizePt);
+            float minSep = symR + existR + 1.5f;
+            float d = distance(c.pos, existing.pos);
+            if (d < minSep) {
+                score += 24.0f + (minSep - d) * 6.0f;
+            }
+        }
+
+        // 4. Gentle preference for the side of the element where the user aimed
+        if (hasClickAim) {
+            Vec2 cDir = (c.pos - ctr).normalized();
+            score -= cDir.dot(clickDir) * 1.8f;
+        }
+
+        if (score < bestScore) {
+            bestScore = score;
+            bestPos = c.pos;
+        }
+    }
+    return bestPos;
+}
+
 SpatialIndex::CellCoord SpatialIndex::toCell(Vec2 p) const {
     return {
         static_cast<int32_t>(std::floor(p.x / cellSizePt_)),
@@ -234,8 +1028,8 @@ void SpatialIndex::syncWithGraph(const ChemGraph& graph) {
     }
 
     for (const auto& a : graph.atoms()) {
-        if (!a.customLabel.empty() || a.atomicNumber != 6 || a.isotope > 0 || a.charge != 0) {
-            insertRectList(estimateAtomLabelRect(graph, a), a.id, 0);
+        if (!a.customLabel.empty() || a.atomicNumber != 6 || a.isotope > 0 || a.charge != 0 || a.explicitHydrogens.has_value()) {
+            insertRectList(estimateAtomLabelRect(graph, a).expanded(4.0f), a.id, 0);
         } else {
             cells_[toCell(a.pos)].atoms.push_back(a.id);
         }
@@ -344,7 +1138,12 @@ HitResult SpatialIndex::hitTest(const ChemGraph& graph,
                                 bool preferTextAndAnnotations,
                                 float defaultLineWidthPt,
                                 uint32_t activeImageForHandles,
-                                float imageRotateStemPt) const {
+                                float imageRotateStemPt,
+                                uint32_t activeCaptionForHandles,
+                                bool includeAtomLabelRects,
+                                const std::string& defaultFontFamily,
+                                float defaultFontSizePt,
+                                bool globalAutoSubscript) const {
     HitResult best;
 
     // 1. Control handles & Barb-Wing Arrowhead Size Handles on currently selected Curve / Arrow / Box
@@ -373,26 +1172,38 @@ HitResult SpatialIndex::hitTest(const ChemGraph& graph,
 
     if (activeArrowForHandles != 0) {
         if (const ReactionArrow* ar = graph.findArrow(activeArrowForHandles)) {
+            // Compare distances across ALL arrow handles (barbs, endpoints/Bezier controls, circular-arc midpoint)
+            // using a tight ~5.5 pt tolerance so short-arc midpoints never get shadowed by barbs and selection-frame
+            // corners (7.8 pt away from endpoints) never get hijacked by arrow endpoints!
+            const float arrowHandleTol = std::min(tolerancePt * 0.55f, 6.2f);
+            HitResult bestArHandle{};
+
             Vec2 bPts[4], bV0[4], bTips[4]; bool bVal[4];
             computeArrowHeadBarbHandles(*ar, defaultLineWidthPt, bPts, bV0, bTips, bVal);
             for (int k = 0; k < 4; ++k) {
                 if (!bVal[k]) continue;
                 float d = distance(posPt, bPts[k]);
-                if (d <= tolerancePt * 1.15f && d < best.distancePt) {
-                    best = {HitKind::ArrowHeadSizeHandle, ar->id, k, d};
+                if (d <= arrowHandleTol && d < bestArHandle.distancePt) {
+                    bestArHandle = {HitKind::ArrowHeadSizeHandle, ar->id, k, d};
                 }
             }
-            if (best.kind == HitKind::ArrowHeadSizeHandle) return best;
 
             const Vec2 pts[4] = {ar->p0, ar->p1, ar->p2, ar->p3};
             for (int i = 0; i < 4; ++i) {
                 if (ar->kind == ArrowKind::CircularArc && (i == 1 || i == 2)) continue;
                 float d = distance(posPt, pts[i]);
-                if (d <= tolerancePt * 1.2f && d < best.distancePt) {
-                    best = {HitKind::ArrowControlPoint, ar->id, i, d};
+                if (d <= arrowHandleTol && d < bestArHandle.distancePt) {
+                    bestArHandle = {HitKind::ArrowControlPoint, ar->id, i, d};
                 }
             }
-            if (best.kind == HitKind::ArrowControlPoint) return best;
+            if (ar->kind == ArrowKind::CircularArc && ar->arcAngleRad > 0.05f && distance(ar->p0, ar->p3) > 1e-2f) {
+                Vec2 arcMid = ChemGraph::arrowAnchorMidpoint(*ar);
+                float dMid = distance(posPt, arcMid);
+                if (dMid <= arrowHandleTol * 1.15f && dMid < bestArHandle.distancePt) {
+                    bestArHandle = {HitKind::ArrowControlPoint, ar->id, 4, dMid};
+                }
+            }
+            if (bestArHandle.kind != HitKind::None) return bestArHandle;
         }
     }
 
@@ -442,6 +1253,34 @@ HitResult SpatialIndex::hitTest(const ChemGraph& graph,
         }
     }
 
+    if (activeCaptionForHandles != 0) {
+        if (const TextCaption* tc = graph.findCaption(activeCaptionForHandles)) {
+            Vec2 corners[4], edges[4], rotHandle{};
+            computeCaptionHandlesWorld(*tc, imageRotateStemPt, corners, edges, rotHandle,
+                                       defaultFontFamily, globalAutoSubscript);
+            // Tight handle tolerance (~4 pt at 100% zoom) so perimeter handles never swallow clicks inside short labels like "(R)"
+            const float capHandleTol = std::clamp(tolerancePt * 0.42f, 2.2f, 4.5f);
+            HitResult bestCapHandle{};
+            const float dRot = distance(posPt, rotHandle);
+            if (dRot <= capHandleTol * 1.25f) {
+                bestCapHandle = {HitKind::CaptionRotateHandle, tc->id, 0, dRot};
+            }
+            for (int i = 0; i < 4; ++i) {
+                const float d = distance(posPt, corners[i]);
+                if (d <= capHandleTol * 1.05f && d + 0.05f < bestCapHandle.distancePt) {
+                    bestCapHandle = {HitKind::CaptionCorner, tc->id, i, d};
+                }
+            }
+            for (int i = 0; i < 4; ++i) {
+                const float d = distance(posPt, edges[i]);
+                if (d <= capHandleTol && d + 0.05f < bestCapHandle.distancePt) {
+                    bestCapHandle = {HitKind::CaptionEdge, tc->id, i, d};
+                }
+            }
+            if (bestCapHandle.kind != HitKind::None) return bestCapHandle;
+        }
+    }
+
     // 1b. Foreground Embedded Raster Images (zOrder > 0, painted on top of chemistry: hit-test in reverse paint order)
     if (!graph.images().empty()) {
         int bestFgIdx = -1;
@@ -476,10 +1315,17 @@ HitResult SpatialIndex::hitTest(const ChemGraph& graph,
                 if (!testedAtoms.insert(aid).second) continue;
                 if (const Atom* a = graph.findAtom(aid)) {
                     float d = distance(posPt, a->pos);
-                    if (preferTextAndAnnotations && (!a->customLabel.empty() || a->atomicNumber != 6 || a->isotope > 0 || a->charge != 0)) {
-                        Rect2D lbox = estimateAtomLabelRect(graph, *a);
+                    if ((preferTextAndAnnotations || includeAtomLabelRects) &&
+                        (!a->customLabel.empty() || a->atomicNumber != 6 || a->isotope > 0 || a->charge != 0 || a->explicitHydrogens.has_value())) {
+                        Rect2D lbox = estimateAtomLabelRect(graph, *a, defaultFontSizePt);
                         if (lbox.expanded(1.5f).contains(posPt)) {
                             d = std::min(d, 2.2f);
+                        } else if (includeAtomLabelRects) {
+                            auto elLay = locateAtomLabelElements(graph, *a, defaultFontFamily, defaultFontSizePt, globalAutoSubscript);
+                            float dBox = distPointToRect(posPt, elLay.totalLabelBoxPt);
+                            if (dBox <= std::max(2.0f, tolerancePt * 0.45f)) {
+                                d = std::min(d, std::max(1.0f, dBox));
+                            }
                         }
                     }
                     if (d <= tolerancePt && d < bestAtom.distancePt) {
@@ -519,7 +1365,7 @@ HitResult SpatialIndex::hitTest(const ChemGraph& graph,
         // (including rotated text boxes, `(R)/(S)` stereochemical labels & reaction conditions!) wins unless clicking right on an atom core!
         if (bestAtom.kind != HitKind::Atom || bestAtom.distancePt > 3.2f) {
             for (auto it = graph.captions().rbegin(); it != graph.captions().rend(); ++it) {
-                Rect2D localBox = estimateCaptionRect(*it);
+                Rect2D localBox = estimateCaptionRect(*it, defaultFontFamily, globalAutoSubscript);
                 Vec2 piv = localBox.center();
                 Vec2 testPt = (std::abs(it->angleRad) > 1e-4f)
                     ? (piv + (posPt - piv).rotated(-it->angleRad))
@@ -584,9 +1430,11 @@ HitResult SpatialIndex::hitTest(const ChemGraph& graph,
                 if (!testedArrows.insert(arid).second) continue;
                 const ReactionArrow* ar = graph.findArrow(arid);
                 if (!ar) continue;
+                bool testedArc = false;
                 if (ar->kind == ArrowKind::CircularArc && ar->arcAngleRad > 0.05f) {
                     CircularArcGeom cg = computeChordCircularArc(ar->p0, ar->p3, ar->arcAngleRad, ar->arcFlip);
                     if (cg.valid) {
+                        testedArc = true;
                         constexpr int kSamples = 24;
                         Vec2 prev = ar->p0;
                         for (int s = 1; s <= kSamples; ++s) {
@@ -598,18 +1446,19 @@ HitResult SpatialIndex::hitTest(const ChemGraph& graph,
                             }
                             prev = cur;
                         }
-                        continue;
                     }
                 }
-                constexpr int kSamples = 16;
-                Vec2 prev = ar->p0;
-                for (int s = 1; s <= kSamples; ++s) {
-                    Vec2 cur = evalCubicBezier(ar->p0, ar->p1, ar->p2, ar->p3, float(s) / float(kSamples));
-                    float d = distPointToSegment(posPt, prev, cur);
-                    if (d <= tolerancePt && d < best.distancePt) {
-                        best = {HitKind::Arrow, arid, -1, d};
+                if (!testedArc) {
+                    constexpr int kSamples = 16;
+                    Vec2 prev = ar->p0;
+                    for (int s = 1; s <= kSamples; ++s) {
+                        Vec2 cur = evalCubicBezier(ar->p0, ar->p1, ar->p2, ar->p3, float(s) / float(kSamples));
+                        float d = distPointToSegment(posPt, prev, cur);
+                        if (d <= tolerancePt && d < best.distancePt) {
+                            best = {HitKind::Arrow, arid, -1, d};
+                        }
+                        prev = cur;
                     }
-                    prev = cur;
                 }
                 // Also test arrowhead barb flanks so clicking wide arrowheads hits cleanly!
                 Vec2 bPts[4], bV0[4], bTips[4]; bool bVal[4];
@@ -637,7 +1486,7 @@ HitResult SpatialIndex::hitTest(const ChemGraph& graph,
     if (best.kind == HitKind::Symbol) return best;
 
     for (auto it = graph.captions().rbegin(); it != graph.captions().rend(); ++it) {
-        Rect2D localBox = estimateCaptionRect(*it);
+        Rect2D localBox = estimateCaptionRect(*it, defaultFontFamily, globalAutoSubscript);
         Vec2 piv = localBox.center();
         Vec2 testPt = (std::abs(it->angleRad) > 1e-4f)
             ? (piv + (posPt - piv).rotated(-it->angleRad))
@@ -846,7 +1695,10 @@ HitResult SpatialIndex::hitTestContainerInterior(const ChemGraph& graph, Vec2 po
     return best;
 }
 
-ViewportQueryResult SpatialIndex::queryRect(const ChemGraph& graph, const Rect2D& rectPt) const {
+ViewportQueryResult SpatialIndex::queryRect(const ChemGraph& graph,
+                                            const Rect2D& rectPt,
+                                            const std::string& defaultFontFamily,
+                                            bool globalAutoSubscript) const {
     ViewportQueryResult out;
 
     for (const auto& br : graph.brackets()) {
@@ -856,7 +1708,7 @@ ViewportQueryResult SpatialIndex::queryRect(const ChemGraph& graph, const Rect2D
         if (rectPt.contains(s.pos)) out.symbolIds.push_back(s.id);
     }
     for (const auto& tc : graph.captions()) {
-        if (rectPt.intersects(estimateCaptionWorldBounds(tc))) out.captionIds.push_back(tc.id);
+        if (rectPt.intersects(estimateCaptionWorldBounds(tc, defaultFontFamily, globalAutoSubscript))) out.captionIds.push_back(tc.id);
     }
     for (const auto& ob : graph.orbitals()) {
         Rect2D orbBox{ob.center.x - ob.lengthPt, ob.center.y - ob.lengthPt,

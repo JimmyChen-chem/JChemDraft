@@ -17,6 +17,8 @@ namespace xdc {
 struct CanvasOverlayState {
     HitResult hoverHit{};
     bool eraserHoverActive = false;
+    bool hoverElementTargetActive = false;
+    Rect2D hoverElementTargetRectPt{};
     bool showHoverSproutDot = false;
     Vec2 hoverSproutPosPt{};
     std::vector<Vec2> hoverCandidateDotsPt;
@@ -29,11 +31,25 @@ struct CanvasOverlayState {
     // Unified Selection Set across ALL canvas object types!
     GraphSelectionSet sel;
 
-    // Single-object handle convenience helpers
-    uint32_t singleSelectedArrowId() const { return (sel.arrows.size() == 1) ? *sel.arrows.begin() : 0; }
-    uint32_t singleSelectedCurveId() const { return (sel.curves.size() == 1) ? *sel.curves.begin() : 0; }
-    uint32_t singleSelectedBoxId() const   { return (sel.boxes.size() == 1) ? *sel.boxes.begin() : 0; }
-    uint32_t singleSelectedImageId() const { return (sel.images.size() == 1) ? *sel.images.begin() : 0; }
+    size_t totalSelectedObjectCount() const {
+        return sel.atoms.size() + sel.bonds.size() + sel.arrows.size() + sel.curves.size() +
+               sel.boxes.size() + sel.brackets.size() + sel.captions.size() + sel.symbols.size() +
+               sel.orbitals.size() + sel.tlcPlates.size() + sel.stoichiometryTables.size() +
+               sel.images.size();
+    }
+
+    // True sole-selection helpers (guarantee no other object types are selected alongside)
+    uint32_t soleSelectedArrowId() const   { return (sel.arrows.size() == 1 && totalSelectedObjectCount() == 1) ? *sel.arrows.begin() : 0; }
+    uint32_t soleSelectedCurveId() const   { return (sel.curves.size() == 1 && totalSelectedObjectCount() == 1) ? *sel.curves.begin() : 0; }
+    uint32_t soleSelectedBoxId() const     { return (sel.boxes.size() == 1 && totalSelectedObjectCount() == 1) ? *sel.boxes.begin() : 0; }
+    uint32_t soleSelectedImageId() const   { return (sel.images.size() == 1 && totalSelectedObjectCount() == 1) ? *sel.images.begin() : 0; }
+    uint32_t soleSelectedCaptionId() const { return (sel.captions.size() == 1 && totalSelectedObjectCount() == 1) ? *sel.captions.begin() : 0; }
+
+    // Legacy single-type convenience helpers (retained for callers that only check one set)
+    uint32_t singleSelectedArrowId() const { return soleSelectedArrowId(); }
+    uint32_t singleSelectedCurveId() const { return soleSelectedCurveId(); }
+    uint32_t singleSelectedBoxId() const   { return soleSelectedBoxId(); }
+    uint32_t singleSelectedImageId() const { return soleSelectedImageId(); }
     // Objects the top rotation handle can turn (molecules, curves, arrows, captions, symbols, orbitals, images);
     // disabled when the selection includes axis-aligned-only annotations (boxes, brackets, TLC plates, tables).
     bool selectionIsRotatable() const {

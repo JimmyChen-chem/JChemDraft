@@ -8,7 +8,7 @@
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20MacOS%20arm64%20%7C%20Windows%20x64-brightgreen.svg)](#从源码编译与运行测试)
 
-[English README](README.md) | [中文用户手册 (PDF)](docs/manual/JChemDraft_CN_Manual_1.0.0.pdf) | [English Manual (PDF)](docs/manual/JChemDraft_EN_Manual_1.0.0.pdf) | [更新日志](CHANGELOG.md) | [第三方许可声明](THIRD_PARTY_LICENSES.md) | [源码获取说明](SOURCE-AVAILABILITY.md)
+[English README](README.md) | [中文用户手册 (PDF)](docs/manual/JChemDraft_CN_Manual_1.0.1.pdf) | [English Manual (PDF)](docs/manual/JChemDraft_EN_Manual_1.0.1.pdf) | [更新日志](CHANGELOG.md) | [第三方许可声明](THIRD_PARTY_LICENSES.md) | [源码获取说明](SOURCE-AVAILABILITY.md)
 
 <p align="center">
   <img src="docs/manual/figures/main_window.png" alt="JChemDraft MacOS 版本主界面" width="100%">
@@ -32,7 +32,20 @@
 
 ---
 
-## v1.0.0 新增特性与改进变动
+## v1.0.1 新增特性与改进变动
+
+### 新增功能
+- **圆弧箭头中点弧度调节手柄**：选中任意预设弯角圆弧箭头（顺/逆时针 `90°`/`120°`/`180°`/`270°`）后，曲线中点将显示交互手柄，可直接拖拽平滑调节整体弯曲弧度与凸向（按住 `Shift` 吸附预设角度）。
+- **文本框自动折行重排（选区拉伸与原位编辑拉伸）**：单独选中画布上的已书写文本框时，拖拽四角或四边即可调整框宽/框高并自动重排文字（不缩放字号，旋转态同步锁定对边/对角）；进入原位文本编辑时，拖拽右侧、底部或右下角手柄可实时调节后续排版换行宽度与高度，并支持 CDXML `WordWrapWidth` 与 `LineStarts` 双向兼容。
+- **多元素原子标签的按元素智能定位电荷与符号**：在多元素原子标签（如 `HI3`、`COOH`、`NH2`）上放置电荷、自由基或孤对电子时，自动按元素识别各个原子并高亮当前悬停目标，避让文字后精准锚定到对应元素；支持在旋转、翻转、增删键及局部拖拽导致基团反向（如 `COOH` ↔ `HOOC`）时自动跟随原目标元素，并兼容标准 CDXML `<graphic GraphicType="Symbol">` 读写。
+
+### 改进与修复
+- **丝滑结束箭头绘制与空白处单击快速释放**：绘制完箭头后立即干净收尾，不再自动框选残留控制点；即便手动选中箭头，在画布空白处单击一次即可快速取消选中与操控状态。
+- **CDXML、框选与预览稳定性修复**：避免外部 CDXML 含 `<represent attribute="Charge"/>` 的符号图形与原子电荷重复显示、保留外部符号缩放尺寸、修正空段落 `LineStarts` 索引、统一继承字体与自动下标开关下的裁剪导出与框选/套索命中范围、修复选中方框内角与外框缩放角手柄优先级冲突，并完善软件画布下共振与可逆平衡箭头的拖拽预览。
+
+---
+
+## 历史版本亮点（v1.0.0）
 
 ### 新增功能
 - **图片拖入插入、GPU 渲染与旋转/拉伸/裁剪/剪切**：支持拖拽或通过`文件 → 插入图片…`导入 PNG/JPG/BMP/GIF/SVG/TIFF 图像，接入 Vulkan GPU 渲染并兼容 CDXML `<embeddedobject>`、SVG 与 PDF 导出；支持顶部手柄自由旋转（按住 `Shift` 15° 吸附）、四角等比缩放、四边独立拉伸（旋转态对边锁定）、画布原位交互裁剪（`Enter` 确认 / `Esc` 取消 / 完整撤销）及 `Ctrl+X` 剪切复制。

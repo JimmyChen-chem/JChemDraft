@@ -617,11 +617,14 @@ void ChemCanvasController::setSelectionFontFamily(const std::string& family) {
                 autoSizeStoichiometryTableRect(*st, {st->rect.minX, st->rect.minY}, family);
             }
         }
+        graph_.syncAttachedSymbols(style_.fontFamily, style_.fontSizePt, overlay_.autoFormulaSubscript);
         spatial_.syncWithGraph(graph_);
         recomputeSelectionFrame(true);
     } else if (overlay_.hoverHit.kind == HitKind::Atom) {
         undo_.pushState(graph_);
         if (Atom* a = graph_.findAtomMutable(overlay_.hoverHit.id)) a->customFontFamily = family;
+        graph_.syncAttachedSymbols(style_.fontFamily, style_.fontSizePt, overlay_.autoFormulaSubscript);
+        spatial_.syncWithGraph(graph_);
     } else if (overlay_.hoverHit.kind == HitKind::Caption) {
         undo_.pushState(graph_);
         if (TextCaption* tc = graph_.findCaptionMutable(overlay_.hoverHit.id)) tc->fontFamily = family;
@@ -683,11 +686,14 @@ void ChemCanvasController::setSelectionFontSizeOrScale(float sizePt) {
                 autoSizeStoichiometryTableRect(*st, {st->rect.minX, st->rect.minY}, style_.fontFamily);
             }
         }
+        graph_.syncAttachedSymbols(style_.fontFamily, style_.fontSizePt, overlay_.autoFormulaSubscript);
         spatial_.syncWithGraph(graph_);
         recomputeSelectionFrame(true);
     } else if (overlay_.hoverHit.kind == HitKind::Atom) {
         undo_.pushState(graph_);
         if (Atom* a = graph_.findAtomMutable(overlay_.hoverHit.id)) a->customFontSizePt = sizePt;
+        graph_.syncAttachedSymbols(style_.fontFamily, style_.fontSizePt, overlay_.autoFormulaSubscript);
+        spatial_.syncWithGraph(graph_);
     } else if (overlay_.hoverHit.kind == HitKind::Caption) {
         undo_.pushState(graph_);
         if (TextCaption* tc = graph_.findCaptionMutable(overlay_.hoverHit.id)) tc->fontSizePt = sizePt;
@@ -742,6 +748,7 @@ void ChemCanvasController::toggleSelectionBold() {
     } else if (overlay_.hoverHit.kind == HitKind::Caption) {
         if (TextCaption* tc = graph_.findCaptionMutable(overlay_.hoverHit.id)) tc->bold = !tc->bold;
     }
+    graph_.syncAttachedSymbols(style_.fontFamily, style_.fontSizePt, overlay_.autoFormulaSubscript);
     emit selectionTypographyChanged();
     emit sceneChanged();
 }
@@ -765,6 +772,7 @@ void ChemCanvasController::toggleSelectionItalic() {
     } else if (overlay_.hoverHit.kind == HitKind::Caption) {
         if (TextCaption* tc = graph_.findCaptionMutable(overlay_.hoverHit.id)) tc->italic = !tc->italic;
     }
+    graph_.syncAttachedSymbols(style_.fontFamily, style_.fontSizePt, overlay_.autoFormulaSubscript);
     emit selectionTypographyChanged();
     emit sceneChanged();
 }
@@ -788,6 +796,7 @@ void ChemCanvasController::setSelectionScriptMode(TextScriptMode mode) {
     } else if (overlay_.hoverHit.kind == HitKind::Caption) {
         if (TextCaption* tc = graph_.findCaptionMutable(overlay_.hoverHit.id)) tc->scriptMode = target;
     }
+    graph_.syncAttachedSymbols(style_.fontFamily, style_.fontSizePt, overlay_.autoFormulaSubscript);
     emit selectionTypographyChanged();
     emit sceneChanged();
 }
@@ -809,6 +818,7 @@ void ChemCanvasController::setAutoFormulaSubscript(bool enabled) {
             if (TextCaption* tc = graph_.findCaptionMutable(cid)) tc->autoFormulaSubscript = enabled;
         }
     }
+    graph_.syncAttachedSymbols(style_.fontFamily, style_.fontSizePt, overlay_.autoFormulaSubscript);
     emit selectionTypographyChanged();
     emit sceneChanged();
 }
@@ -1203,6 +1213,7 @@ static bool flipSelectionAlongAxis(ChemGraph& graph,
         std::vector<uint32_t> atomVec(effAtomSet.begin(), effAtomSet.end());
         if (horizontal) graph.flipAtomsHorizontal(atomVec, mirrorX);
         else graph.flipAtomsVertical(atomVec, mirrorY);
+        graph.syncAttachedSymbols(style.fontFamily, style.fontSizePt, true, true);
     }
 
     for (uint32_t arid : sel.arrows) {
@@ -2137,6 +2148,7 @@ void ChemCanvasController::commitInlineAtomLabel(uint32_t atomId,
         if (fontSizePt > 1.0f) a->customFontSizePt = fontSizePt;
         if (customColor.has_value()) a->customColor = *customColor;
     }
+    graph_.syncAttachedSymbols(style_.fontFamily, style_.fontSizePt, overlay_.autoFormulaSubscript);
     IoChemBridge::refreshAutoCIP(graph_, style_.fontSizePt);
     spatial_.syncWithGraph(graph_);
     recomputeSelectionFrame();
@@ -2151,7 +2163,9 @@ void ChemCanvasController::commitInlineCaption(Vec2 posPt,
                                                float fontSizePt,
                                                std::optional<ColorRGBA> customColor,
                                                CaptionOwnerKind newOwnerKind,
-                                               uint32_t newOwnerId) {
+                                               uint32_t newOwnerId,
+                                               std::optional<float> wrapWidthPt,
+                                               std::optional<float> boxHeightPt) {
     QString trimmed = rawText.trimmed();
     std::string raw = trimmed.toStdString();
     bool plainEmpty = QString::fromStdString(stripChemMarkup(raw)).trimmed().isEmpty();
@@ -2162,7 +2176,9 @@ void ChemCanvasController::commitInlineCaption(Vec2 posPt,
         bool fontChanged = !fontFamily.empty() && (fontFamily != ctc->fontFamily);
         bool sizeChanged = (fontSizePt > 1.0f) && (std::abs(fontSizePt - ctc->fontSizePt) > 0.05f);
         bool colorChanged = customColor.has_value() && (customColor->toHexRGB() != ctc->color.toHexRGB());
-        if (!textChanged && !fontChanged && !sizeChanged && !colorChanged) return;
+        bool wrapChanged = wrapWidthPt.has_value() && (std::abs(std::max(0.0f, *wrapWidthPt) - ctc->wrapWidthPt) > 0.1f);
+        bool heightChanged = boxHeightPt.has_value() && (std::abs(std::max(0.0f, *boxHeightPt) - ctc->boxHeightPt) > 0.1f);
+        if (!textChanged && !fontChanged && !sizeChanged && !colorChanged && !wrapChanged && !heightChanged) return;
 
         std::string oldPlain = stripChemMarkup(ctc->text);
         undo_.pushState(graph_);
@@ -2185,7 +2201,10 @@ void ChemCanvasController::commitInlineCaption(Vec2 posPt,
             if (!fontFamily.empty()) tc->fontFamily = fontFamily;
             if (fontSizePt > 1.0f) tc->fontSizePt = fontSizePt;
             if (customColor.has_value()) tc->color = *customColor;
+            if (wrapWidthPt.has_value()) tc->wrapWidthPt = (*wrapWidthPt > 0.5f) ? *wrapWidthPt : 0.0f;
+            if (boxHeightPt.has_value()) tc->boxHeightPt = (*boxHeightPt > 0.5f) ? *boxHeightPt : 0.0f;
             graph_.syncOwnedCaptions();
+            graph_.bumpRevision();
         }
     } else if (!plainEmpty) {
         undo_.pushState(graph_);
@@ -2196,6 +2215,8 @@ void ChemCanvasController::commitInlineCaption(Vec2 posPt,
         tc.fontSizePt = (fontSizePt > 1.0f)
             ? fontSizePt
             : ((activeTextFontSizePt_ > 1.0f) ? activeTextFontSizePt_ : (style_.fontSizePt * 0.95f));
+        if (wrapWidthPt.has_value() && *wrapWidthPt > 0.5f) tc.wrapWidthPt = *wrapWidthPt;
+        if (boxHeightPt.has_value() && *boxHeightPt > 0.5f) tc.boxHeightPt = *boxHeightPt;
         tc.autoFormulaSubscript = overlay_.autoFormulaSubscript;
         tc.color = customColor.value_or(activeInkColor_);
         tc.ownerKind = newOwnerKind;
@@ -2203,7 +2224,7 @@ void ChemCanvasController::commitInlineCaption(Vec2 posPt,
         if ((newOwnerKind == CaptionOwnerKind::ArrowAbove || newOwnerKind == CaptionOwnerKind::ArrowBelow) && newOwnerId != 0) {
             if (const ReactionArrow* ar = graph_.findArrow(newOwnerId)) {
                 Vec2 mid = ChemGraph::arrowAnchorMidpoint(*ar);
-                Rect2D est = estimateCaptionRect(tc);
+                Rect2D est = estimateCaptionRect(tc, style_.fontFamily, overlay_.autoFormulaSubscript);
                 tc.pos.x = mid.x - est.width() * 0.5f;
                 tc.pos.y = (newOwnerKind == CaptionOwnerKind::ArrowAbove)
                     ? (mid.y - est.height() + tc.fontSizePt * 0.78f - 4.5f)
@@ -2291,7 +2312,8 @@ bool ChemCanvasController::triggerInlineEditAtScreenPos(QPointF localPx) {
     spatial_.syncWithGraph(graph_);
     HitResult hit = spatial_.hitTest(
         graph_, docPt, std::clamp(10.5f / std::max(0.28f, zoom_), 4.8f, 15.5f),
-        0, 0, 0, /*preferTextAndAnnotations=*/true);
+        0, 0, 0, /*preferTextAndAnnotations=*/true, style_.lineWidthPt, 0, 14.0f, 0, false,
+        style_.fontFamily, style_.fontSizePt, overlay_.autoFormulaSubscript);
 
     if (hit.kind == HitKind::Caption) {
         if (const TextCaption* tc = graph_.findCaption(hit.id)) {
@@ -2454,7 +2476,9 @@ void ChemCanvasController::recomputeSelectionFrame(bool preserveCustomPivot) {
         if (const BracketAnnotation* br = graph_.findBracket(brid)) includeRect(br->rect);
     }
     for (uint32_t tcid : overlay_.sel.captions) {
-        if (const TextCaption* tc = graph_.findCaption(tcid)) includeRect(estimateCaptionWorldBounds(*tc));
+        if (const TextCaption* tc = graph_.findCaption(tcid)) {
+            includeRect(estimateCaptionWorldBounds(*tc, style_.fontFamily, overlay_.autoFormulaSubscript));
+        }
     }
     for (uint32_t sid : overlay_.sel.symbols) {
         if (const ChemSymbolAnnotation* s = graph_.findSymbol(sid)) {
@@ -2493,7 +2517,8 @@ void ChemCanvasController::recomputeSelectionFrame(bool preserveCustomPivot) {
                                  overlay_.sel.tlcPlates.empty() && overlay_.sel.stoichiometryTables.empty() &&
                                  overlay_.sel.boxes.empty() && overlay_.sel.images.empty());
     bool onlySingleImage = (totalSelCount == 1 && overlay_.sel.images.size() == 1);
-    if (!init || onlySingleAtomOrBond || onlySingleImage) {
+    bool onlySingleCaption = (totalSelCount == 1 && overlay_.sel.captions.size() == 1);
+    if (!init || onlySingleAtomOrBond || onlySingleImage || onlySingleCaption) {
         overlay_.customRotationPivotSet = false;
         emit selectionTypographyChanged();
         return;
@@ -3095,6 +3120,7 @@ void ChemCanvasController::deleteSelectionOrHovered() {
         }
         overlay_.hoverHit = {};
     }
+    graph_.syncAttachedSymbols(style_.fontFamily, style_.fontSizePt, overlay_.autoFormulaSubscript, true);
     IoChemBridge::refreshAutoCIP(graph_, style_.fontSizePt);
     spatial_.syncWithGraph(graph_);
     recomputeSelectionFrame();
@@ -3124,7 +3150,7 @@ bool ChemCanvasController::copySelectionAs(ClipboardCopyFormat fmt) {
                                 !sub.orbitals().empty() || !sub.tlcPlates().empty() ||
                                 !sub.stoichiometryTables().empty() || !sub.symbols().empty();
 
-    Rect2D bounds = sub.computeBounds();
+    Rect2D bounds = sub.computeBounds(&style_);
     auto* mime = new QMimeData();
     const bool autoSub = overlay_.autoFormulaSubscript;
 
@@ -3922,7 +3948,7 @@ Rect2D ChemCanvasController::scrollableBoundsPt() const {
         cachedBoundsRev_ = rev;
         cachedHasContentBounds_ = graph_.hasAnyDrawableContent();
         if (cachedHasContentBounds_) {
-            cachedContentBounds_ = graph_.computeBounds();
+            cachedContentBounds_ = graph_.computeBounds(&style_);
         }
     }
     if (cachedHasContentBounds_ && cachedContentBounds_.isValid()) {
@@ -4108,7 +4134,8 @@ void ChemCanvasController::applyEraserAtPoint(Vec2 docPt) {
     spatial_.syncWithGraph(graph_);
     HitResult h = spatial_.hitTest(
         graph_, docPt, std::clamp(9.5f / std::max(0.3f, zoom_), 4.5f, 14.0f),
-        0, 0, 0, /*preferTextAndAnnotations=*/true);
+        0, 0, 0, /*preferTextAndAnnotations=*/true, style_.lineWidthPt, 0, 14.0f, 0, false,
+        style_.fontFamily, style_.fontSizePt, overlay_.autoFormulaSubscript);
     if (h.kind == HitKind::None) return;
 
     if (!undoPushedForDrag_) {
@@ -4156,6 +4183,7 @@ void ChemCanvasController::applyEraserAtPoint(Vec2 docPt) {
             break;
         default: break;
     }
+    graph_.syncAttachedSymbols(style_.fontFamily, style_.fontSizePt, overlay_.autoFormulaSubscript, true);
     IoChemBridge::refreshAutoCIP(graph_, style_.fontSizePt);
     spatial_.syncWithGraph(graph_);
     clearSelection();
@@ -4229,16 +4257,37 @@ void ChemCanvasController::updateHoverState(Vec2 docPt) {
     bool preferTextAndAnnotations = (tool_ == ActiveTool::AtomOrCaptionText ||
                                      tool_ == ActiveTool::Eraser ||
                                      isSelectionOrPanTool());
+    bool includeAtomLabelRects = (tool_ == ActiveTool::PlaceSymbol && counterStyle_ == CounterStyle::None);
     overlay_.hoverHit = spatial_.hitTest(
         graph_, docPt, baseTolPt,
-        overlay_.singleSelectedArrowId(),
-        overlay_.singleSelectedBoxId(),
-        overlay_.singleSelectedCurveId(),
+        overlay_.soleSelectedArrowId(),
+        overlay_.soleSelectedBoxId(),
+        overlay_.soleSelectedCurveId(),
         preferTextAndAnnotations,
         style_.lineWidthPt,
-        overlay_.hasSelectionFrame ? 0u : overlay_.singleSelectedImageId(),
-        overlay_.imageRotateHandleStemPt);
+        overlay_.hasSelectionFrame ? 0u : overlay_.soleSelectedImageId(),
+        overlay_.imageRotateHandleStemPt,
+        overlay_.hasSelectionFrame ? 0u : overlay_.soleSelectedCaptionId(),
+        includeAtomLabelRects,
+        style_.fontFamily,
+        style_.fontSizePt,
+        overlay_.autoFormulaSubscript);
     overlay_.eraserHoverActive = (tool_ == ActiveTool::Eraser && overlay_.hoverHit.kind != HitKind::None);
+    overlay_.hoverElementTargetActive = false;
+    overlay_.hoverElementTargetRectPt = {};
+    if (includeAtomLabelRects && overlay_.hoverHit.kind == HitKind::Atom) {
+        if (const Atom* a = graph_.findAtom(overlay_.hoverHit.id)) {
+            AtomLabelElementsLayout elLay = locateAtomLabelElements(
+                graph_, *a, style_.fontFamily, style_.fontSizePt, overlay_.autoFormulaSubscript);
+            if (elLay.elements.size() >= 2) {
+                int elIdx = pickAtomLabelElement(elLay, docPt);
+                if (elIdx >= 0 && elIdx < int(elLay.elements.size())) {
+                    overlay_.hoverElementTargetActive = true;
+                    overlay_.hoverElementTargetRectPt = elLay.elements[size_t(elIdx)].glyphBoxPt;
+                }
+            }
+        }
+    }
     overlay_.showHoverSproutDot = false;
     overlay_.hoverCandidateDotsPt.clear();
     overlay_.hasPreviewTemplate = false;
@@ -4291,7 +4340,21 @@ void ChemCanvasController::updateHoverState(Vec2 docPt) {
         const float rotDeg = im ? im->rotationDeg : 0.0f;
         emit cursorShapeRequested(rotatedResizeCursor(
             (overlay_.hoverHit.subIndex == 0 || overlay_.hoverHit.subIndex == 2) ? 2 : 0, rotDeg));
-    } else if (overlay_.hoverHit.kind == HitKind::ArrowHeadSizeHandle) {
+    } else if (overlay_.hoverHit.kind == HitKind::CaptionRotateHandle) {
+        emit cursorShapeRequested(Qt::PointingHandCursor);
+    } else if (overlay_.hoverHit.kind == HitKind::CaptionCorner) {
+        const TextCaption* tc = graph_.findCaption(overlay_.hoverHit.id);
+        const float rotDeg = tc ? (tc->angleRad * kRadToDeg) : 0.0f;
+        emit cursorShapeRequested(rotatedResizeCursor(
+            (overlay_.hoverHit.subIndex == 1 || overlay_.hoverHit.subIndex == 3) ? 3 : 1, rotDeg));
+    } else if (overlay_.hoverHit.kind == HitKind::CaptionEdge) {
+        const TextCaption* tc = graph_.findCaption(overlay_.hoverHit.id);
+        const float rotDeg = tc ? (tc->angleRad * kRadToDeg) : 0.0f;
+        emit cursorShapeRequested(rotatedResizeCursor(
+            (overlay_.hoverHit.subIndex == 0 || overlay_.hoverHit.subIndex == 2) ? 2 : 0, rotDeg));
+    } else if (overlay_.hoverHit.kind == HitKind::ArrowHeadSizeHandle ||
+               overlay_.hoverHit.kind == HitKind::ArrowControlPoint ||
+               overlay_.hoverHit.kind == HitKind::CurveAnchorPoint) {
         emit cursorShapeRequested(Qt::PointingHandCursor);
     } else if (tool_ == ActiveTool::Perspective3D) {
         emit cursorShapeRequested(Qt::OpenHandCursor);
@@ -4637,6 +4700,96 @@ void ChemCanvasController::onMousePressed(QPointF localPx, Qt::MouseButton butto
         }
     }
 
+    // Single-Object Control Handles (Arrow Control/Arc Midpoint, Curve Anchor, Box Corner, Image & Caption Box Handles)
+    // Dispatched BEFORE generic selection-frame corners and BEFORE PanCanvas so handles stay responsive in every mode!
+    if (tool_ != ActiveTool::Eraser) {
+        if (overlay_.hoverHit.kind == HitKind::CurveAnchorPoint) {
+            dragAction_ = DragAction::MoveCurveAnchorPoint;
+            dragTargetId_ = overlay_.hoverHit.id;
+            dragSubIndex_ = overlay_.hoverHit.subIndex;
+            return;
+        }
+        if (overlay_.hoverHit.kind == HitKind::ArrowControlPoint) {
+            dragAction_ = DragAction::MoveArrowControlPoint;
+            dragTargetId_ = overlay_.hoverHit.id;
+            dragSubIndex_ = overlay_.hoverHit.subIndex;
+            dragArrowMidGrabOffset_ = {0.0f, 0.0f};
+            if (dragSubIndex_ == 4) {
+                if (const ReactionArrow* ar = graph_.findArrow(dragTargetId_)) {
+                    dragArrowMidGrabOffset_ = ChemGraph::arrowAnchorMidpoint(*ar) - docPt;
+                }
+            }
+            return;
+        }
+        if (overlay_.hoverHit.kind == HitKind::ImageRotateHandle) {
+            if (const CanvasImageAnnotation* im = graph_.findImage(overlay_.hoverHit.id)) {
+                dragAction_ = DragAction::RotateImage;
+                dragTargetId_ = im->id;
+                dragRotationPivot_ = im->rect.center();
+                dragImageOrigRotDeg_ = im->rotationDeg;
+                dragImageStartAngleRad_ = std::atan2(docPt.y - dragRotationPivot_.y, docPt.x - dragRotationPivot_.x);
+                emit cursorShapeRequested(Qt::ClosedHandCursor);
+                return;
+            }
+        }
+        if (overlay_.hoverHit.kind == HitKind::ImageCorner) {
+            if (const CanvasImageAnnotation* im = graph_.findImage(overlay_.hoverHit.id)) {
+                dragAction_ = DragAction::ResizeImageCorner;
+                dragTargetId_ = im->id;
+                dragSubIndex_ = overlay_.hoverHit.subIndex;
+                dragImageOrigRect_ = im->rect;
+                return;
+            }
+        }
+        if (overlay_.hoverHit.kind == HitKind::ImageEdge) {
+            if (const CanvasImageAnnotation* im = graph_.findImage(overlay_.hoverHit.id)) {
+                dragAction_ = DragAction::StretchImageEdge;
+                dragTargetId_ = im->id;
+                dragSubIndex_ = overlay_.hoverHit.subIndex;
+                dragImageOrigRect_ = im->rect;
+                return;
+            }
+        }
+        if (overlay_.hoverHit.kind == HitKind::CaptionRotateHandle) {
+            if (const TextCaption* tc = graph_.findCaption(overlay_.hoverHit.id)) {
+                dragAction_ = DragAction::RotateCaption;
+                dragTargetId_ = tc->id;
+                dragCaptionOrigBox_ = estimateCaptionRect(*tc, style_.fontFamily, overlay_.autoFormulaSubscript);
+                dragRotationPivot_ = dragCaptionOrigBox_.center();
+                dragCaptionOrigAngleRad_ = tc->angleRad;
+                dragCaptionStartAngleRad_ = std::atan2(docPt.y - dragRotationPivot_.y, docPt.x - dragRotationPivot_.x);
+                emit cursorShapeRequested(Qt::ClosedHandCursor);
+                return;
+            }
+        }
+        if (overlay_.hoverHit.kind == HitKind::CaptionCorner) {
+            if (const TextCaption* tc = graph_.findCaption(overlay_.hoverHit.id)) {
+                dragAction_ = DragAction::ResizeCaptionCorner;
+                dragTargetId_ = tc->id;
+                dragSubIndex_ = overlay_.hoverHit.subIndex;
+                dragCaptionOrigBox_ = estimateCaptionRect(*tc, style_.fontFamily, overlay_.autoFormulaSubscript);
+                dragCaptionOrigAngleRad_ = tc->angleRad;
+                dragCaptionOrigWrapW_ = tc->wrapWidthPt;
+                dragCaptionOrigBoxH_ = tc->boxHeightPt;
+                dragCaptionOrigPos_ = tc->pos;
+                return;
+            }
+        }
+        if (overlay_.hoverHit.kind == HitKind::CaptionEdge) {
+            if (const TextCaption* tc = graph_.findCaption(overlay_.hoverHit.id)) {
+                dragAction_ = DragAction::StretchCaptionEdge;
+                dragTargetId_ = tc->id;
+                dragSubIndex_ = overlay_.hoverHit.subIndex;
+                dragCaptionOrigBox_ = estimateCaptionRect(*tc, style_.fontFamily, overlay_.autoFormulaSubscript);
+                dragCaptionOrigAngleRad_ = tc->angleRad;
+                dragCaptionOrigWrapW_ = tc->wrapWidthPt;
+                dragCaptionOrigBoxH_ = tc->boxHeightPt;
+                dragCaptionOrigPos_ = tc->pos;
+                return;
+            }
+        }
+    }
+
     // Universal Selection Handles: 4 Corner Resize Handles + Top Rotation Handle + Pivot (works in BOTH Selection & Pan modes!)
     if (isSelectionOrPanTool() && overlay_.hasSelectionFrame) {
         float handleTol = 5.5f / std::max(0.3f, zoom_);
@@ -4692,37 +4845,17 @@ void ChemCanvasController::onMousePressed(QPointF localPx, Qt::MouseButton butto
         }
     }
 
+    // BoxCorner runs after generic selection-frame handles so clicking a visible selection-frame corner
+    // on a selected box scales proportionally rather than being intercepted by the inner box corner.
+    if (tool_ != ActiveTool::Eraser && overlay_.hoverHit.kind == HitKind::BoxCorner) {
+        dragAction_ = DragAction::ResizeBoxCorner;
+        dragTargetId_ = overlay_.hoverHit.id;
+        dragSubIndex_ = overlay_.hoverHit.subIndex;
+        return;
+    }
+
     // Atom and bond presses share the selection tools' click/drag threshold. Blank canvas pans the page.
     if (tool_ == ActiveTool::PanCanvas) {
-        if (overlay_.hoverHit.kind == HitKind::ImageRotateHandle) {
-            if (const CanvasImageAnnotation* im = graph_.findImage(overlay_.hoverHit.id)) {
-                dragAction_ = DragAction::RotateImage;
-                dragTargetId_ = im->id;
-                dragRotationPivot_ = im->rect.center();
-                dragImageOrigRotDeg_ = im->rotationDeg;
-                dragImageStartAngleRad_ = std::atan2(docPt.y - dragRotationPivot_.y, docPt.x - dragRotationPivot_.x);
-                emit cursorShapeRequested(Qt::ClosedHandCursor);
-                return;
-            }
-        }
-        if (overlay_.hoverHit.kind == HitKind::ImageCorner) {
-            if (const CanvasImageAnnotation* im = graph_.findImage(overlay_.hoverHit.id)) {
-                dragAction_ = DragAction::ResizeImageCorner;
-                dragTargetId_ = im->id;
-                dragSubIndex_ = overlay_.hoverHit.subIndex;
-                dragImageOrigRect_ = im->rect;
-                return;
-            }
-        }
-        if (overlay_.hoverHit.kind == HitKind::ImageEdge) {
-            if (const CanvasImageAnnotation* im = graph_.findImage(overlay_.hoverHit.id)) {
-                dragAction_ = DragAction::StretchImageEdge;
-                dragTargetId_ = im->id;
-                dragSubIndex_ = overlay_.hoverHit.subIndex;
-                dragImageOrigRect_ = im->rect;
-                return;
-            }
-        }
         pressHit_ = overlay_.hoverHit;
         if (pressHit_.kind == HitKind::Atom || pressHit_.kind == HitKind::Bond) {
             dragAction_ = DragAction::PendingClickOrMoveHit;
@@ -4921,55 +5054,6 @@ void ChemCanvasController::onMousePressed(QPointF localPx, Qt::MouseButton butto
         return;
     }
 
-    // Single-Object Control Handles (Curve Anchor / Arrow Bezier Point / Box Corner)
-    if (overlay_.hoverHit.kind == HitKind::CurveAnchorPoint) {
-        dragAction_ = DragAction::MoveCurveAnchorPoint;
-        dragTargetId_ = overlay_.hoverHit.id;
-        dragSubIndex_ = overlay_.hoverHit.subIndex;
-        return;
-    }
-    if (overlay_.hoverHit.kind == HitKind::ArrowControlPoint) {
-        dragAction_ = DragAction::MoveArrowControlPoint;
-        dragTargetId_ = overlay_.hoverHit.id;
-        dragSubIndex_ = overlay_.hoverHit.subIndex;
-        return;
-    }
-    if (overlay_.hoverHit.kind == HitKind::BoxCorner) {
-        dragAction_ = DragAction::ResizeBoxCorner;
-        dragTargetId_ = overlay_.hoverHit.id;
-        dragSubIndex_ = overlay_.hoverHit.subIndex;
-        return;
-    }
-    if (overlay_.hoverHit.kind == HitKind::ImageRotateHandle) {
-        if (const CanvasImageAnnotation* im = graph_.findImage(overlay_.hoverHit.id)) {
-            dragAction_ = DragAction::RotateImage;
-            dragTargetId_ = im->id;
-            dragRotationPivot_ = im->rect.center();
-            dragImageOrigRotDeg_ = im->rotationDeg;
-            dragImageStartAngleRad_ = std::atan2(docPt.y - dragRotationPivot_.y, docPt.x - dragRotationPivot_.x);
-            emit cursorShapeRequested(Qt::ClosedHandCursor);
-            return;
-        }
-    }
-    if (overlay_.hoverHit.kind == HitKind::ImageCorner) {
-        if (const CanvasImageAnnotation* im = graph_.findImage(overlay_.hoverHit.id)) {
-            dragAction_ = DragAction::ResizeImageCorner;
-            dragTargetId_ = im->id;
-            dragSubIndex_ = overlay_.hoverHit.subIndex;
-            dragImageOrigRect_ = im->rect;
-            return;
-        }
-    }
-    if (overlay_.hoverHit.kind == HitKind::ImageEdge) {
-        if (const CanvasImageAnnotation* im = graph_.findImage(overlay_.hoverHit.id)) {
-            dragAction_ = DragAction::StretchImageEdge;
-            dragTargetId_ = im->id;
-            dragSubIndex_ = overlay_.hoverHit.subIndex;
-            dragImageOrigRect_ = im->rect;
-            return;
-        }
-    }
-
     // PPT-Style Direct In-Place Canvas Text Box / Atom / Stereo / TLC / Arrow Condition Insertion!
     // Deferred to mouse release (`PendingTextClick`) so Wayland / X11 mouse release never races with inline editor focus!
     if (tool_ == ActiveTool::AtomOrCaptionText) {
@@ -5036,9 +5120,29 @@ void ChemCanvasController::onMousePressed(QPointF localPx, Qt::MouseButton butto
             if (overlay_.hoverHit.kind == HitKind::Atom) {
                 if (const Atom* a = graph_.findAtom(overlay_.hoverHit.id)) {
                     sym.attachedAtomId = a->id;
-                    Vec2 outDir = graph_.computeSproutDirection(a->id, docPt);
-                    sym.pos = a->pos + outDir * (style_.fontSizePt * 0.85f);
-                    sym.angleRad = std::atan2(outDir.y, outDir.x);
+                    AtomLabelElementsLayout elLay = locateAtomLabelElements(
+                        graph_, *a, style_.fontFamily, style_.fontSizePt, overlay_.autoFormulaSubscript);
+                    int elIdx = pickAtomLabelElement(elLay, docPt);
+                    if (elIdx >= 0 && elIdx < int(elLay.elements.size())) {
+                        const auto& sp = elLay.elements[size_t(elIdx)];
+                        sym.pos = computeElementAnchoredSymbolPos(
+                            graph_, *a, elLay, elIdx, sym.kind, sym.sizePt, docPt);
+                        sym.offsetFromAtom = sym.pos - a->pos;
+                        if (elLay.elements.size() >= 2) {
+                            // Multi-element label (e.g. HI3, COOH, NH2): anchor to the specific element so rotation/flip tracks it!
+                            sym.attachedElementOccurrence = sp.occurrenceIndex;
+                            sym.attachedElementSymbol = sp.symbol;
+                            sym.attachedElementRelOffsetPt = sym.pos - sp.centerPt;
+                            sym.attachedLabelWasReversed = elLay.reversedBidirectional;
+                        }
+                        Vec2 aim = sym.pos - sp.centerPt;
+                        sym.angleRad = (aim.lengthSq() > 1e-4f) ? std::atan2(aim.y, aim.x) : 0.0f;
+                    } else {
+                        Vec2 outDir = graph_.computeSproutDirection(a->id, docPt);
+                        sym.pos = a->pos + outDir * (style_.fontSizePt * 0.85f);
+                        sym.offsetFromAtom = sym.pos - a->pos;
+                        sym.angleRad = std::atan2(outDir.y, outDir.x);
+                    }
                 }
             } else {
                 sym.pos = docPt;
@@ -5106,6 +5210,9 @@ void ChemCanvasController::onMousePressed(QPointF localPx, Qt::MouseButton butto
     }
 
     if (tool_ == ActiveTool::DrawArrow) {
+        if (!overlay_.sel.empty()) {
+            clearSelection();
+        }
         Vec2 startPt = magneticSnapEnabled_ ? spatial_.computeMagneticSnap(graph_, docPt, 4.0f).snappedPos : docPt;
         dragStartDocPt_ = startPt;
         dragAction_ = DragAction::CreateArrow;
@@ -5133,6 +5240,7 @@ void ChemCanvasController::onMousePressed(QPointF localPx, Qt::MouseButton butto
         overlay_.previewArrow.headScale = activeArrowHeadScale_;
         overlay_.previewArrow.pattern = activeStrokePattern_;
         overlay_.previewArrow.customLineWidthPt = activeStrokeWidthPt_;
+        emit sceneChanged();
         return;
     }
 
@@ -5293,6 +5401,7 @@ void ChemCanvasController::onMouseMoved(QPointF localPx, Qt::MouseButtons /*butt
     }
 
     if (dragAction_ == DragAction::ResizeArrowHead) {
+        if (!undoPushedForDrag_ && maxDragDistPx_ < 1.5f) return;
         if (!undoPushedForDrag_) { undo_.pushState(graph_); undoPushedForDrag_ = true; }
         Vec2 desiredBarb = docPt - dragBarbClickOffset_;
         float denom = std::max(1e-4f, dragBarbBaseV0_.lengthSq());
@@ -5621,7 +5730,10 @@ void ChemCanvasController::onMouseMoved(QPointF localPx, Qt::MouseButtons /*butt
                 return {dragRotationPivot_.x + rel.x * cA - rel.y * sA,
                         dragRotationPivot_.y + rel.x * sA + rel.y * cA};
             };
-            if (!dragAtomList_.empty()) graph_.rotateAtoms(dragAtomList_, dragRotationPivot_, applyAng);
+            if (!dragAtomList_.empty()) {
+                graph_.rotateAtoms(dragAtomList_, dragRotationPivot_, applyAng);
+                graph_.syncAttachedSymbols(style_.fontFamily, style_.fontSizePt, overlay_.autoFormulaSubscript, true);
+            }
             std::unordered_set<uint32_t> rotatedAtomSet(dragAtomList_.begin(), dragAtomList_.end());
             for (uint32_t obid : overlay_.sel.orbitals) {
                 if (OrbitalAnnotation* ob = graph_.findOrbitalMutable(obid)) {
@@ -5710,20 +5822,58 @@ void ChemCanvasController::onMouseMoved(QPointF localPx, Qt::MouseButtons /*butt
     }
 
     if (dragAction_ == DragAction::MoveArrowControlPoint) {
+        if (!undoPushedForDrag_ && maxDragDistPx_ < 1.5f) return;
         if (!undoPushedForDrag_) { undo_.pushState(graph_); undoPushedForDrag_ = true; }
         if (ReactionArrow* ar = graph_.findArrowMutable(dragTargetId_)) {
-            Vec2 target = docPt;
-            if (snapThresh > 0.0f && (dragSubIndex_ == 0 || dragSubIndex_ == 3)) {
-                auto snap = spatial_.computeMagneticSnap(graph_, docPt, snapThresh);
-                target = snap.snappedPos;
-                overlay_.snapGuideXActive = snap.snappedX; overlay_.snapGuideX = snap.guideX;
-                overlay_.snapGuideYActive = snap.snappedY; overlay_.snapGuideY = snap.guideY;
+            if (ar->kind == ArrowKind::CircularArc && dragSubIndex_ == 4) {
+                const Vec2 chord = ar->p3 - ar->p0;
+                const float L = chord.length();
+                if (L > 1e-2f) {
+                    const float c = L * 0.5f;
+                    const Vec2 midChord = (ar->p0 + ar->p3) * 0.5f;
+                    const Vec2 dir = chord / L;
+                    const Vec2 nUp{dir.y, -dir.x};
+                    const Vec2 targetMid = docPt + dragArrowMidGrabOffset_;
+                    const float s = (targetMid - midChord).dot(nUp);
+                    float absSweep = std::clamp(4.0f * std::atan2(std::abs(s), c), 0.15f, 2.0f * kPi - 0.18f);
+                    const bool flip = (s < 0.0f);
+                    if (mods & Qt::ShiftModifier) {
+                        static constexpr float kSnapDegs[] = {45.0f, 60.0f, 90.0f, 120.0f, 150.0f, 180.0f, 210.0f, 240.0f, 270.0f};
+                        float curDeg = absSweep * kRadToDeg;
+                        float bestDeg = kSnapDegs[0];
+                        float bestDiff = 1e9f;
+                        for (float sd : kSnapDegs) {
+                            float diff = std::abs(curDeg - sd);
+                            if (diff < bestDiff) { bestDiff = diff; bestDeg = sd; }
+                        }
+                        absSweep = bestDeg * kDegToRad;
+                    }
+                    ar->arcAngleRad = absSweep;
+                    ar->arcFlip = flip;
+                    ReactionArrow::syncCircularArcControls(*ar);
+                    emit statusMessageRequested(
+                        i18n::tr(language_, "弯曲箭头弧度: %1°（按住 Shift 吸附常用角度）")
+                            .arg(double(absSweep * kRadToDeg), 0, 'f', 1));
+                }
+            } else {
+                Vec2 target = docPt;
+                if (snapThresh > 0.0f && (dragSubIndex_ == 0 || dragSubIndex_ == 3)) {
+                    auto snap = spatial_.computeMagneticSnap(graph_, docPt, snapThresh);
+                    target = snap.snappedPos;
+                    overlay_.snapGuideXActive = snap.snappedX; overlay_.snapGuideX = snap.guideX;
+                    overlay_.snapGuideYActive = snap.snappedY; overlay_.snapGuideY = snap.guideY;
+                }
+                if (dragSubIndex_ == 0) ar->p0 = target;
+                else if (dragSubIndex_ == 1) ar->p1 = target;
+                else if (dragSubIndex_ == 2) ar->p2 = target;
+                else if (dragSubIndex_ == 3) ar->p3 = target;
+                if (ar->kind == ArrowKind::CircularArc) {
+                    ReactionArrow::syncCircularArcControls(*ar);
+                }
             }
-            if (dragSubIndex_ == 0) ar->p0 = target;
-            else if (dragSubIndex_ == 1) ar->p1 = target;
-            else if (dragSubIndex_ == 2) ar->p2 = target;
-            else if (dragSubIndex_ == 3) ar->p3 = target;
+            graph_.bumpRevision();
             graph_.syncOwnedCaptions({}, {ar->id});
+            recomputeSelectionFrame(true);
             emit sceneChanged();
         }
         return;
@@ -5876,6 +6026,181 @@ void ChemCanvasController::onMouseMoved(QPointF localPx, Qt::MouseButtons /*butt
                 im->rotationDeg = nextDeg;
                 graph_.bumpRevision();
                 emit statusMessageRequested(i18n::tr(language_, "图片旋转角度: %1°（按住 Shift 吸附 15°）").arg(nextDeg, 0, 'f', 1));
+                emit sceneChanged();
+            }
+        }
+        return;
+    }
+
+    auto syncMovedCaptionOwnerOffset = [&](TextCaption& tc) {
+        if (tc.ownerKind == CaptionOwnerKind::StereoAtom && tc.ownerId != 0) {
+            if (const Atom* a = graph_.findAtom(tc.ownerId)) {
+                tc.localOffsetPt = tc.pos - a->pos;
+                tc.hasCustomOffset = true;
+            }
+        } else if (tc.ownerKind == CaptionOwnerKind::StereoBond && tc.ownerId != 0) {
+            if (const Bond* b = graph_.findBond(tc.ownerId)) {
+                const Atom* a0 = graph_.findAtom(b->atomA);
+                const Atom* a1 = graph_.findAtom(b->atomB);
+                if (a0 && a1) {
+                    tc.localOffsetPt = tc.pos - ((a0->pos + a1->pos) * 0.5f);
+                    tc.hasCustomOffset = true;
+                }
+            }
+        } else if ((tc.ownerKind == CaptionOwnerKind::ArrowAbove || tc.ownerKind == CaptionOwnerKind::ArrowBelow) &&
+                   tc.ownerId != 0) {
+            if (const ReactionArrow* ar = graph_.findArrow(tc.ownerId)) {
+                tc.localOffsetPt = tc.pos - ChemGraph::arrowAnchorMidpoint(*ar);
+                tc.hasCustomOffset = true;
+            }
+        }
+    };
+
+    if (dragAction_ == DragAction::ResizeCaptionCorner) {
+        if (!undoPushedForDrag_ && maxDragDistPx_ < 1.5f) return;
+        if (!undoPushedForDrag_) { undo_.pushState(graph_); undoPushedForDrag_ = true; }
+        if (TextCaption* tc = graph_.findCaptionMutable(dragTargetId_)) {
+            const Rect2D& orig = dragCaptionOrigBox_;
+            const float rad = dragCaptionOrigAngleRad_;
+            const bool rotated = (std::abs(rad) >= 1e-4f);
+            const float cs = rotated ? std::cos(rad) : 1.0f;
+            const float sn = rotated ? std::sin(rad) : 0.0f;
+            auto rotAround = [&](Vec2 pt, Vec2 c, float sgn) -> Vec2 {
+                if (!rotated) return pt;
+                Vec2 d = pt - c;
+                float s = sn * sgn;
+                return {c.x + d.x * cs - d.y * s, c.y + d.x * s + d.y * cs};
+            };
+            const Vec2 localP = rotAround(docPt, orig.center(), -1.0f);
+            const Vec2 origCorners[4] = {
+                {orig.minX, orig.minY}, {orig.maxX, orig.minY},
+                {orig.maxX, orig.maxY}, {orig.minX, orig.maxY}
+            };
+            const int oppIdx = (dragSubIndex_ + 2) & 3;
+            const Vec2 anchor = origCorners[oppIdx];
+            const float sxSign = (dragSubIndex_ == 0 || dragSubIndex_ == 3) ? -1.0f : 1.0f;
+            const float sySign = (dragSubIndex_ == 0 || dragSubIndex_ == 1) ? -1.0f : 1.0f;
+            const float minW = std::max(tc->fontSizePt * 1.2f + 4.0f, 18.0f);
+            const float minH = std::max(tc->fontSizePt * 1.32f, 10.0f);
+            constexpr float kCapHandlePad = 3.0f;
+            tc->wrapWidthPt = std::max(minW, (localP.x - sxSign * kCapHandlePad - anchor.x) * sxSign);
+            tc->boxHeightPt = std::max(minH, (localP.y - sySign * kCapHandlePad - anchor.y) * sySign);
+
+            const CaptionLayout lay = layoutTextCaption(*tc, style_.fontFamily, overlay_.autoFormulaSubscript);
+            const float actualW = lay.boxRect.width();
+            const float actualH = lay.boxRect.height();
+            const Vec2 moved{anchor.x + sxSign * actualW, anchor.y + sySign * actualH};
+            Rect2D nextRect{
+                std::min(anchor.x, moved.x), std::min(anchor.y, moved.y),
+                std::max(anchor.x, moved.x), std::max(anchor.y, moved.y)
+            };
+            if (rotated) {
+                const Vec2 worldAnchorOld = rotAround(anchor, orig.center(), 1.0f);
+                const Vec2 nextCorners[4] = {
+                    {nextRect.minX, nextRect.minY}, {nextRect.maxX, nextRect.minY},
+                    {nextRect.maxX, nextRect.maxY}, {nextRect.minX, nextRect.maxY}
+                };
+                const Vec2 worldAnchorNew = rotAround(nextCorners[oppIdx], nextRect.center(), 1.0f);
+                const Vec2 shift = worldAnchorOld - worldAnchorNew;
+                nextRect.minX += shift.x; nextRect.maxX += shift.x;
+                nextRect.minY += shift.y; nextRect.maxY += shift.y;
+            }
+            tc->pos = {nextRect.minX + 2.0f, nextRect.minY + tc->fontSizePt * 0.90f};
+            syncMovedCaptionOwnerOffset(*tc);
+            graph_.bumpRevision();
+            emit sceneChanged();
+        }
+        return;
+    }
+
+    if (dragAction_ == DragAction::StretchCaptionEdge) {
+        if (!undoPushedForDrag_ && maxDragDistPx_ < 1.5f) return;
+        if (!undoPushedForDrag_) { undo_.pushState(graph_); undoPushedForDrag_ = true; }
+        if (TextCaption* tc = graph_.findCaptionMutable(dragTargetId_)) {
+            const Rect2D& orig = dragCaptionOrigBox_;
+            const float rad = dragCaptionOrigAngleRad_;
+            const bool rotated = (std::abs(rad) >= 1e-4f);
+            const float cs = rotated ? std::cos(rad) : 1.0f;
+            const float sn = rotated ? std::sin(rad) : 0.0f;
+            auto rotAround = [&](Vec2 pt, Vec2 c, float sgn) -> Vec2 {
+                if (!rotated) return pt;
+                Vec2 d = pt - c;
+                float s = sn * sgn;
+                return {c.x + d.x * cs - d.y * s, c.y + d.x * s + d.y * cs};
+            };
+            const Vec2 localP = rotAround(docPt, orig.center(), -1.0f);
+            const float minW = std::max(tc->fontSizePt * 1.2f + 4.0f, 18.0f);
+            const float minH = std::max(tc->fontSizePt * 1.32f, 10.0f);
+
+            constexpr float kCapHandlePad = 3.0f;
+            int pinCornerIdx = 0;
+            if (dragSubIndex_ == 1) { // Right edge -> update wrap width, keep top-left pinned
+                tc->wrapWidthPt = std::max(minW, (localP.x - kCapHandlePad) - orig.minX);
+                tc->boxHeightPt = dragCaptionOrigBoxH_;
+                pinCornerIdx = 0; // TL
+            } else if (dragSubIndex_ == 3) { // Left edge -> update wrap width, keep top-right pinned
+                tc->wrapWidthPt = std::max(minW, orig.maxX - (localP.x + kCapHandlePad));
+                tc->boxHeightPt = dragCaptionOrigBoxH_;
+                pinCornerIdx = 1; // TR
+            } else if (dragSubIndex_ == 2) { // Bottom edge -> update min box height ONLY (never lock auto-width!)
+                tc->wrapWidthPt = dragCaptionOrigWrapW_;
+                tc->boxHeightPt = std::max(minH, (localP.y - kCapHandlePad) - orig.minY);
+                pinCornerIdx = 0; // TL
+            } else { // Top edge (0) -> update min box height ONLY, keep bottom-left pinned
+                tc->wrapWidthPt = dragCaptionOrigWrapW_;
+                tc->boxHeightPt = std::max(minH, orig.maxY - (localP.y + kCapHandlePad));
+                pinCornerIdx = 3; // BL
+            }
+
+            const CaptionLayout lay = layoutTextCaption(*tc, style_.fontFamily, overlay_.autoFormulaSubscript);
+            const float actualW = lay.boxRect.width();
+            const float actualH = lay.boxRect.height();
+            Rect2D nextRect{};
+            if (pinCornerIdx == 0) {
+                nextRect = {orig.minX, orig.minY, orig.minX + actualW, orig.minY + actualH};
+            } else if (pinCornerIdx == 1) {
+                nextRect = {orig.maxX - actualW, orig.minY, orig.maxX, orig.minY + actualH};
+            } else {
+                nextRect = {orig.minX, orig.maxY - actualH, orig.minX + actualW, orig.maxY};
+            }
+            if (rotated) {
+                const Vec2 origCorners[4] = {
+                    {orig.minX, orig.minY}, {orig.maxX, orig.minY},
+                    {orig.maxX, orig.maxY}, {orig.minX, orig.maxY}
+                };
+                const Vec2 nextCorners[4] = {
+                    {nextRect.minX, nextRect.minY}, {nextRect.maxX, nextRect.minY},
+                    {nextRect.maxX, nextRect.maxY}, {nextRect.minX, nextRect.maxY}
+                };
+                const Vec2 worldAnchorOld = rotAround(origCorners[pinCornerIdx], orig.center(), 1.0f);
+                const Vec2 worldAnchorNew = rotAround(nextCorners[pinCornerIdx], nextRect.center(), 1.0f);
+                const Vec2 shift = worldAnchorOld - worldAnchorNew;
+                nextRect.minX += shift.x; nextRect.maxX += shift.x;
+                nextRect.minY += shift.y; nextRect.maxY += shift.y;
+            }
+            tc->pos = {nextRect.minX + 2.0f, nextRect.minY + tc->fontSizePt * 0.90f};
+            syncMovedCaptionOwnerOffset(*tc);
+            graph_.bumpRevision();
+            emit sceneChanged();
+        }
+        return;
+    }
+
+    if (dragAction_ == DragAction::RotateCaption) {
+        if (TextCaption* tc = graph_.findCaptionMutable(dragTargetId_)) {
+            const float curAngle = std::atan2(docPt.y - dragRotationPivot_.y, docPt.x - dragRotationPivot_.x);
+            float nextRad = dragCaptionOrigAngleRad_ + (curAngle - dragCaptionStartAngleRad_);
+            if (mods & Qt::ShiftModifier) {
+                const float step = 15.0f * kDegToRad;
+                nextRad = std::round(nextRad / step) * step;
+            }
+            if (std::abs(nextRad - tc->angleRad) > 1e-4f) {
+                if (!undoPushedForDrag_) { undo_.pushState(graph_); undoPushedForDrag_ = true; }
+                tc->angleRad = nextRad;
+                graph_.bumpRevision();
+                emit statusMessageRequested(
+                    i18n::tr(language_, "文本框旋转角度: %1°（按住 Shift 吸附 15°）")
+                        .arg(double(normalizeAngleDeg(nextRad * kRadToDeg)), 0, 'f', 1));
                 emit sceneChanged();
             }
         }
@@ -6058,7 +6383,7 @@ void ChemCanvasController::onMouseMoved(QPointF localPx, Qt::MouseButtons /*butt
             std::min(dragStartDocPt_.x, docPt.x), std::min(dragStartDocPt_.y, docPt.y),
             std::max(dragStartDocPt_.x, docPt.x), std::max(dragStartDocPt_.y, docPt.y)
         };
-        ViewportQueryResult q = spatial_.queryRect(graph_, overlay_.marqueeRectPt);
+        ViewportQueryResult q = spatial_.queryRect(graph_, overlay_.marqueeRectPt, style_.fontFamily, overlay_.autoFormulaSubscript);
         overlay_.sel = dragInitialSel_;
         for (uint32_t aid : q.atomIds) overlay_.sel.atoms.insert(aid);
         for (uint32_t bid : q.bondIds) {
@@ -6140,7 +6465,7 @@ void ChemCanvasController::onMouseMoved(QPointF localPx, Qt::MouseButtons /*butt
                         overlay_.lassoPointsPt[0].x, overlay_.lassoPointsPt[0].y};
             for (const Vec2& lp : overlay_.lassoPointsPt) lbox.include(lp);
 
-            ViewportQueryResult q = spatial_.queryRect(graph_, lbox);
+            ViewportQueryResult q = spatial_.queryRect(graph_, lbox, style_.fontFamily, overlay_.autoFormulaSubscript);
             overlay_.sel = dragInitialSel_;
             for (uint32_t aid : q.atomIds) {
                 if (const Atom* a = graph_.findAtom(aid); a && isPointInsidePolygon(a->pos, overlay_.lassoPointsPt)) {
@@ -6161,7 +6486,7 @@ void ChemCanvasController::onMouseMoved(QPointF localPx, Qt::MouseButtons /*butt
             }
             for (uint32_t arid : q.arrowIds) {
                 if (const ReactionArrow* ar = graph_.findArrow(arid)) {
-                    Vec2 mid = evalCubicBezier(ar->p0, ar->p1, ar->p2, ar->p3, 0.5f);
+                    Vec2 mid = ChemGraph::arrowAnchorMidpoint(*ar);
                     if (isPointInsidePolygon(ar->p0, overlay_.lassoPointsPt) ||
                         isPointInsidePolygon(ar->p3, overlay_.lassoPointsPt) ||
                         isPointInsidePolygon(mid, overlay_.lassoPointsPt)) {
@@ -6244,13 +6569,23 @@ void ChemCanvasController::onMouseReleased(QPointF localPx, Qt::MouseButton butt
         return;
     }
 
+    if (dragAction_ != DragAction::None) {
+        maxDragDistPx_ = std::max(maxDragDistPx_, float(QLineF(pressMousePx_, localPx).length()));
+    }
+
     if (button == Qt::LeftButton &&
         (dragAction_ == DragAction::CreateArrow ||
-         dragAction_ == DragAction::RotateImage ||
-         dragAction_ == DragAction::StretchImageEdge ||
-         dragAction_ == DragAction::CropImageHandle ||
-         dragAction_ == DragAction::MoveImageCropRect)) {
-        // Apply exact final release pointer position and Shift modifier state before committing!
+         ((undoPushedForDrag_ || maxDragDistPx_ >= 1.5f) &&
+          (dragAction_ == DragAction::MoveArrowControlPoint ||
+           dragAction_ == DragAction::ResizeArrowHead ||
+           dragAction_ == DragAction::RotateImage ||
+           dragAction_ == DragAction::StretchImageEdge ||
+           dragAction_ == DragAction::ResizeCaptionCorner ||
+           dragAction_ == DragAction::StretchCaptionEdge ||
+           dragAction_ == DragAction::RotateCaption ||
+           dragAction_ == DragAction::CropImageHandle ||
+           dragAction_ == DragAction::MoveImageCropRect)))) {
+        // Apply exact final release pointer position and Shift modifier state only when the pointer actually dragged!
         onMouseMoved(localPx, Qt::LeftButton, mods);
     }
 
@@ -6559,18 +6894,25 @@ void ChemCanvasController::onMouseReleased(QPointF localPx, Qt::MouseButton butt
                 }
             }
         }
+        graph_.syncAttachedSymbols(style_.fontFamily, style_.fontSizePt, overlay_.autoFormulaSubscript, true);
         IoChemBridge::refreshAutoCIP(graph_, style_.fontSizePt);
         spatial_.syncWithGraph(graph_);
     } else if (dragAction_ == DragAction::CreateArrow) {
         overlay_.hasPreviewArrow = false;
-        if (distance(overlay_.previewArrow.p0, overlay_.previewArrow.p3) > 4.0f) {
+        if (maxDragDistPx_ >= 4.0f && distance(overlay_.previewArrow.p0, overlay_.previewArrow.p3) > 4.0f) {
             undo_.pushState(graph_);
             ReactionArrow ar = overlay_.previewArrow;
             if (activeInkColor_.toHexRGB() != style_.defaultInkColor.toHexRGB()) ar.customColor = activeInkColor_;
-            overlay_.sel.arrows.insert(graph_.addArrow(ar));
+            graph_.addArrow(ar);
+            clearSelection();
             spatial_.syncWithGraph(graph_);
-            recomputeSelectionFrame();
         }
+    } else if (dragAction_ == DragAction::MoveArrowControlPoint ||
+               dragAction_ == DragAction::ResizeCaptionCorner ||
+               dragAction_ == DragAction::StretchCaptionEdge ||
+               dragAction_ == DragAction::RotateCaption) {
+        spatial_.syncWithGraph(graph_);
+        recomputeSelectionFrame(true);
     } else if (dragAction_ == DragAction::CreateFrameBox) {
         overlay_.hasPreviewBox = false;
         if (overlay_.previewBox.rect.width() > 6.0f && overlay_.previewBox.rect.height() > 6.0f) {
@@ -6761,7 +7103,8 @@ void ChemCanvasController::onMouseDoubleClicked(QPointF localPx, Qt::MouseButton
 
     spatial_.syncWithGraph(graph_);
     HitResult hit = spatial_.hitTest(
-        graph_, docPt, dblTolPt, 0, 0, 0, /*preferTextAndAnnotations=*/true, style_.lineWidthPt);
+        graph_, docPt, dblTolPt, 0, 0, 0, /*preferTextAndAnnotations=*/true, style_.lineWidthPt, 0, 14.0f, 0, false,
+        style_.fontFamily, style_.fontSizePt, overlay_.autoFormulaSubscript);
     if (hit.kind == HitKind::None && pressHit_.kind != HitKind::None) {
         hit = pressHit_; // Tolerate slight touchpad 2nd-tap drift!
     }
@@ -6778,7 +7121,8 @@ void ChemCanvasController::onMouseDoubleClicked(QPointF localPx, Qt::MouseButton
             spatial_.invalidate();
             spatial_.syncWithGraph(graph_);
             HitResult reHit = spatial_.hitTest(
-                graph_, docPt, dblTolPt, 0, 0, 0, /*preferTextAndAnnotations=*/true, style_.lineWidthPt);
+                graph_, docPt, dblTolPt, 0, 0, 0, /*preferTextAndAnnotations=*/true, style_.lineWidthPt, 0, 14.0f, 0, false,
+                style_.fontFamily, style_.fontSizePt, overlay_.autoFormulaSubscript);
             if (reHit.kind == HitKind::None) reHit = spatial_.hitTestContainerInterior(graph_, docPt);
             if (reHit.kind != HitKind::None) hit = reHit;
         }

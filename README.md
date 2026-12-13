@@ -8,7 +8,7 @@
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20MacOS%20arm64%20%7C%20Windows%20x64-brightgreen.svg)](#building-from-source-and-running-tests)
 
-[中文说明 (README_ZH.md)](README_ZH.md) | [User Manual (EN PDF)](docs/manual/JChemDraft_EN_Manual_1.0.0.pdf) | [用户手册 (中文 PDF)](docs/manual/JChemDraft_CN_Manual_1.0.0.pdf) | [Changelog](CHANGELOG.md) | [Third-Party Licenses](THIRD_PARTY_LICENSES.md) | [Source Availability](SOURCE-AVAILABILITY.md)
+[中文说明 (README_ZH.md)](README_ZH.md) | [User Manual (EN PDF)](docs/manual/JChemDraft_EN_Manual_1.0.1.pdf) | [用户手册 (中文 PDF)](docs/manual/JChemDraft_CN_Manual_1.0.1.pdf) | [Changelog](CHANGELOG.md) | [Third-Party Licenses](THIRD_PARTY_LICENSES.md) | [Source Availability](SOURCE-AVAILABILITY.md)
 
 <p align="center">
   <img src="docs/manual/figures/main_window.png" alt="JChemDraft MacOS Main Interface" width="100%">
@@ -32,7 +32,20 @@ Implemented in modern **C++20** with **Qt 6**, the software combines a multi-cor
 
 ---
 
-## What's New in v1.0.0
+## What's New in v1.0.1
+
+### New Features
+- **Interactive Circular-Arc Midpoint Curvature Handle:** Selecting any preset circular-arc arrow (`90°`/`120°`/`180°`/`270°`, CW/CCW) reveals a midpoint handle directly on the curve so you can smoothly bend the arc across either side of the chord (hold `Shift` to snap to preset sweep angles).
+- **Text Box Word-Wrap Reflow (Canvas Selection & Live Inline Editor):** Dragging the corners or edges of a sole-selected text box on the canvas adjusts box width/height and reflows existing text without changing font size (preserving opposite-corner/edge pinning even when rotated); dragging the right, bottom, or corner grips inside the live inline editor reshapes text wrapping for ongoing typing, with full CDXML `WordWrapWidth` / `LineStarts` interoperability.
+- **Element-Aware Charge & Symbol Targeting:** When placing formal charges, radicals, lone pairs, or symbols onto multi-element atom labels (such as `HI3` or `COOH`), JChemDraft detects each individual element, highlights the hovered target element, places symbols collision-free over that specific element, tracks bidirectional condensed-group flips (`COOH` ↔ `HOOC`) across edits and transforms, and round-trips via standard CDXML `<graphic GraphicType="Symbol">`.
+
+### Improvements & Fixes
+- **Smooth Arrow Finish & Instant Blank-Click Release:** Drawing an arrow now completes cleanly without auto-selecting the new arrow or showing sticky handles, and explicitly selected arrows deselect on a single click on blank canvas.
+- **CDXML, Selection & Preview Hardening:** Prevented duplicate charges on external CDXML `<graphic>` elements carrying `<represent attribute="Charge"/>`, preserved external symbol resizes, fixed blank-paragraph CDXML `LineStarts`, aligned cropped export bounds and marquee/lasso selection with inherited caption fonts and auto-subscript settings, fixed box-corner vs selection-frame priority, and updated software previews for resonance and equilibrium arrows.
+
+---
+
+## Previous Release Highlights (v1.0.0)
 
 ### New Features
 - **Embedded Image Workflow (Drag-and-Drop, GPU Rendering, Rotate, Stretch, Crop & Cut):** Insert images via drag-and-drop or `File → Insert Image…` with instanced Vulkan GPU rendering, top-handle rotation (`Shift` 15° snap), 4-corner proportional resize, 4-edge independent stretching (opposite-edge pinning when rotated), interactive on-canvas crop mode, and full CDXML `<embeddedobject>` / SVG / PDF compatibility.

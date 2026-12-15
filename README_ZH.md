@@ -17,6 +17,12 @@
 </p>
 
 <p align="center">
+  <img src="docs/manual/figures/feature_overview.png" alt="JChemDraft 核心功能总览" width="100%">
+  <br>
+  <sub><b>界面与功能总览</b></sub>
+</p>
+
+<p align="center">
   <img src="docs/manual/figures/structure_menu.png" alt="JChemDraft 丰富的功能界面" width="93%">
   <br>
   <sub><b>丰富的功能界面</b></sub>

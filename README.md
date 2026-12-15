@@ -17,6 +17,12 @@
 </p>
 
 <p align="center">
+  <img src="docs/manual/figures/feature_overview.png" alt="JChemDraft Feature Overview" width="100%">
+  <br>
+  <sub><b>Interface & Feature Overview</b></sub>
+</p>
+
+<p align="center">
   <img src="docs/manual/figures/structure_menu.png" alt="JChemDraft Comprehensive Feature Interface" width="93%">
   <br>
   <sub><b>Comprehensive Feature Interface</b></sub>

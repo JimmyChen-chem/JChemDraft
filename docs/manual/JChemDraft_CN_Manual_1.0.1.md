@@ -16,6 +16,10 @@ Copyright © 2026 Jimmy Chen | License: GNU GPL-3.0-or-later | Website: www.haji
 
 ## 简介
 
+![feature_overview](figures/feature_overview.png)
+
+JChemDraft 界面与核心功能总览
+
 JChemDraft 是一款开源免费（GNU GPL-3.0-or-later）、面向化学从业者或化学教学的结构式绘图软件，目标是让用户能够在主流桌面平台上使用灵活且强大的二维化学结构绘图工具。相较于传统绘图软件，JChemDraft 在渲染性能上更进一步：基于现代 C++20 编写，界面采用 Qt 6，支持 Vulkan 显卡加速；SMILES/InChI 格式转换与 2D/3D 构象排布则通过进程隔离调用外部独立 Open Babel（`obabel`）命令行工具完成。
 
 具备的主要功能有：

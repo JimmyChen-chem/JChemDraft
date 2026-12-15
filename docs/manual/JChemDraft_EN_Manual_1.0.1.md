@@ -16,6 +16,10 @@ Copyright © 2026 Jimmy Chen | License: GNU GPL-3.0-or-later | Website: www.haji
 
 ## Introduction
 
+![feature_overview](figures/feature_overview.png)
+
+Interface and feature overview of JChemDraft.
+
 JChemDraft is a free, open-source application (GNU GPL-3.0-or-later) for drawing chemical structures, designed for practicing chemists and for teaching. It provides a flexible 2D drawing environment across platforms. Its C++20 rendering engine and Qt 6 interface support Vulkan graphics acceleration. Optional SMILES/InChI conversion and 2D/3D coordinate layout invoke the external Open Babel (`obabel`) command-line tool via process isolation.
 
 - **Publication styles.** Apply the built-in ACS 1996, Nature, Science, RSC or Wiley style to set bond lengths, line widths and type sizes in one step.

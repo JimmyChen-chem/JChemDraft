@@ -83,6 +83,19 @@ INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
             <key>CFBundleTypeName</key><string>Chemical Structure Document</string>
             <key>CFBundleTypeRole</key><string>Editor</string>
         </dict>
+        <dict>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>xyz</string><string>gjf</string><string>com</string><string>inp</string>
+                <string>out</string><string>log</string><string>pdb</string><string>fchk</string>
+                <string>fch</string><string>chk</string><string>gbw</string><string>molden</string>
+                <string>wfn</string><string>wfx</string><string>cube</string><string>cub</string>
+                <string>hess</string>
+            </array>
+            <key>CFBundleTypeIconFile</key><string>JChemDraft.icns</string>
+            <key>CFBundleTypeName</key><string>3D Molecular &amp; Quantum Wavefunction File</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+        </dict>
     </array>
 </dict>
 </plist>
@@ -192,14 +205,16 @@ def ensure_opsin_helper():
 
 
 def run_tests(opsin_bin=None):
-    exe = os.path.join(BUILD, "test_core_and_gpu")
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen",
                QT_PLUGIN_PATH=os.path.join(ENV, "lib", "qt6", "plugins"),
                JCHEMDRAFT_OBABEL_BIN=os.path.join(ENV, "bin", "obabel"),
                BABEL_LIBDIR=ob_plugin_dir(), BABEL_DATADIR=ob_data_dir())
     if opsin_bin and os.path.isfile(opsin_bin):
         env["JCHEMDRAFT_OPSIN_BIN"] = opsin_bin
-    run([exe], env=env, cwd=BUILD)
+    for test_name in ("test_core_and_gpu", "test_mol3d_and_qm"):
+        exe = os.path.join(BUILD, test_name)
+        if os.path.isfile(exe):
+            run([exe], env=env, cwd=BUILD)
 
 
 def ob_plugin_dir():
@@ -424,6 +439,18 @@ def smoke_test_bundle():
             log(exp_r.stderr[-2000:])
             sys.exit("Bundled headless SVG export smoke test failed")
         log("Bundled headless SVG export OK")
+
+        # Verify bundled 3D Vulkan Offscreen & EHT HOMO Orbital Render smoke test
+        tmp_xyz = os.path.join(scratch, "water.xyz")
+        open(tmp_xyz, "w").write("3\nWater 3D Smoke\nO 0.0000 0.0000 0.1173\nH 0.0000 0.7572 -0.4692\nH 0.0000 -0.7572 -0.4692\n")
+        tmp_3d_png = os.path.join(scratch, "smoke_3d.png")
+        r3d = subprocess.run([exe, "--render-3d", tmp_xyz, "--with-eht-homo", "--output", tmp_3d_png],
+                             env=exp_env, text=True, capture_output=True, timeout=60)
+        if r3d.returncode != 0 or not os.path.isfile(tmp_3d_png) or os.path.getsize(tmp_3d_png) < 1000:
+            log(r3d.stdout[-2000:])
+            log(r3d.stderr[-2000:])
+            sys.exit("Bundled headless 3D Vulkan render smoke test failed")
+        log(f"Bundled headless 3D Vulkan render OK: {r3d.stdout.strip()}")
 
 
 def make_dmg(version):

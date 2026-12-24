@@ -29,6 +29,10 @@
 
 class QMessageBox;
 
+namespace xdc::ui3d {
+class Mol3DWorkbenchWindow;
+}
+
 namespace xdc {
 
 struct ReactionDetectionResult;
@@ -48,6 +52,8 @@ public:
     // Loads `path` into `preferred` when that window still holds an untouched blank document, otherwise into a
     // new window. A document that is already open just brings its window to the front.
     static MainWindow* openDocumentInBestWindow(const QString& path, MainWindow* preferred);
+    static bool is3DOrQuantumDocumentPath(const QString& path);
+    static ui3d::Mol3DWorkbenchWindow* open3DOrQuantumFileInWorkbench(const QString& path, MainWindow* ownerWindow = nullptr);
     static MainWindow* activeDocumentWindow();
     static QList<MainWindow*> documentWindows();
     bool isPristineDocument() const;
@@ -69,6 +75,8 @@ protected:
 
 private slots:
     void onOpenDocument();
+    void onOpen3DOrQuantumFileDialog();
+    void onOpenSelectionIn3DWorkbench();
     void onSaveCdxmlDocument();
     void onInsertImageFromFile();
     void onExportCustomFormat();
@@ -132,6 +140,7 @@ private:
     bool runAbbreviationConfirmationDialog(ReactionDetectionResult& det);
     void openStoichiometryTableEditorDialog(StoichiometryTableAnnotation& table, uint32_t existingTableId);
     void copyStoichiometryTableToClipboard(const StoichiometryTableAnnotation& table, bool includeElnTemplate);
+    ui3d::Mol3DWorkbenchWindow* spawnConnected3DWorkbench();
 
     static QVulkanInstance* sharedVkInstance_;
     QVulkanInstance* vkInstance_ = nullptr;
@@ -204,6 +213,7 @@ private:
     ExpandableToolButton* btnPan_ = nullptr;
     ExpandableToolButton* btnLasso_ = nullptr;
     ExpandableToolButton* btnMarquee_ = nullptr;
+    QToolButton* btnLaunch3DWorkbench_ = nullptr;
     ExpandableToolButton* btnPerspective3D_ = nullptr;
     ExpandableToolButton* btnEraser_ = nullptr;
     ExpandableToolButton* btnHighlight_ = nullptr;

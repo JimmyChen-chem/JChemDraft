@@ -354,6 +354,7 @@ enum class ToolIconId {
     TlcPlate,
     MassFrag,
     Perspective3D,
+    Workbench3D,
     RetrosynCut,
     StoichiometryTable
 };
@@ -897,6 +898,35 @@ public:
                 p.setPen(Qt::NoPen);
                 p.setBrush(QColor(0x02, 0x84, 0xC7));
                 p.drawPolygon(arr);
+                break;
+            }
+            case ToolIconId::Workbench3D: {
+                // Isometric 3D wireframe cube + central 3D molecule node & orbital lobe accent
+                const QPointF top(14.0, 3.6);
+                const QPointF rTop(23.0, 8.6);
+                const QPointF rBot(23.0, 19.0);
+                const QPointF bot(14.0, 24.2);
+                const QPointF lBot(5.0, 19.0);
+                const QPointF lTop(5.0, 8.6);
+                const QPointF ctr(14.0, 13.8);
+                QPolygonF hex;
+                hex << top << rTop << rBot << bot << lBot << lTop;
+                p.setPen(QPen(accent, 1.65, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                p.setBrush(Qt::NoBrush);
+                p.drawPolygon(hex);
+                QPen innerPen(accent, 1.25, Qt::SolidLine, Qt::RoundCap);
+                p.setPen(innerPen);
+                p.drawLine(ctr, top);
+                p.drawLine(ctr, rBot);
+                p.drawLine(ctr, lBot);
+                // Bright atom spheres at center & vertices
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor(0x38, 0xBD, 0xF8));
+                p.drawEllipse(top, 2.1, 2.1);
+                p.drawEllipse(rBot, 2.1, 2.1);
+                p.drawEllipse(lBot, 2.1, 2.1);
+                p.setBrush(accent);
+                p.drawEllipse(ctr, 2.8, 2.8);
                 break;
             }
             case ToolIconId::RetrosynCut: {

@@ -46,9 +46,10 @@ jobs:
             exit 1
           fi
 
-      - name: Run 15-suite CTest verification (with obabel)
+      - name: Run full 2D + 3D CTest verification (with obabel)
         env:
           QT_QPA_PLATFORM: offscreen
+          JCHEMDRAFT_ALLOW_SOFTWARE_VULKAN: "1"
         run: ctest --test-dir build --output-on-failure -V
 
       - name: Verify headless CLI export (truly without obabel) and unknown-extension rejection

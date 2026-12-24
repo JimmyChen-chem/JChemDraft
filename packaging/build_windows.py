@@ -296,14 +296,32 @@ def verify_staged_codecs():
         px = im.getpixel((im.width // 2, im.height // 2))
         if not (px[0] > 160 and px[1] < 100 and px[2] < 100):
             sys.exit(f"Windows staged JPEG decode verification failed: center pixel was {px}")
-    print("Windows staged codec check OK: bundled JPEG/PNG plugins decoded & rendered cleanly under Wine")
+        # Also verify staged 3D Vulkan Offscreen & EHT HOMO Orbital Render under Wine
+        xyz_path = os.path.join(td, "water.xyz")
+        out_3d = os.path.join(td, "smoke_3d.png")
+        with open(xyz_path, "w", encoding="utf-8") as f:
+            f.write("3\nWater 3D Smoke\nO 0.0000 0.0000 0.1173\nH 0.0000 0.7572 -0.4692\nH 0.0000 -0.7572 -0.4692\n")
+        rc3 = subprocess.run(
+            ["wine", os.path.join(STAGE, "jchemdraft.exe"),
+             "--render-3d", xyz_path, "--with-eht-homo", "--output", out_3d],
+            cwd=STAGE, env=env).returncode
+        if rc3 != 0 or not os.path.isfile(out_3d) or os.path.getsize(out_3d) < 1000:
+            sys.exit(f"Windows staged 3D Vulkan EHT HOMO render smoke check failed (rc={rc3})")
+    print("Windows staged codec & 3D render check OK: bundled JPEG/PNG plugins and 3D EHT HOMO rendered cleanly under Wine")
 
 
 def wine_tests():
     prefix = os.path.join(XB, "wine", "prefix")
     tdir = os.path.join(BUILD, "wintest")
     os.makedirs(os.path.join(tdir, "platforms"), exist_ok=True)
-    shutil.copy2(os.path.join(BUILD, "test_core_and_gpu.exe"), tdir)
+    test_exes = []
+    for name in ("test_core_and_gpu.exe", "test_mol3d_and_qm.exe"):
+        src = os.path.join(BUILD, name)
+        if os.path.isfile(src):
+            shutil.copy2(src, tdir)
+            test_exes.append(name)
+    if not test_exes:
+        sys.exit("No Windows test executables found in build-win64")
     shutil.copy2(os.path.join(WIN_MINGW, "share", "qt6", "plugins", "platforms", "qoffscreen.dll"),
                  os.path.join(tdir, "platforms"))
     qt_test_dll = os.path.join(WIN_MINGW, "bin", "Qt6Test.dll")
@@ -323,8 +341,12 @@ def wine_tests():
     cjk = "/usr/share/fonts/google-droid-sans-fonts/DroidSansFallbackFull.ttf"  # stands in for Microsoft YaHei
     if os.path.isdir(fonts) and os.path.isfile(cjk):
         shutil.copy2(cjk, fonts)
-    rc = subprocess.run(["wine", "./test_core_and_gpu.exe"], cwd=tdir, env=env).returncode
-    sys.exit(rc)
+    for name in test_exes:
+        print(f"=== Running Wine test suite: {name} ===", flush=True)
+        rc = subprocess.run(["wine", f"./{name}", "-platform", "offscreen"], cwd=tdir, env=env).returncode
+        if rc != 0:
+            sys.exit(rc)
+    sys.exit(0)
 
 
 if __name__ == "__main__":

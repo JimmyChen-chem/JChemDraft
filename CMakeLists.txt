@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 cmake_minimum_required(VERSION 3.22)
-project(jchemdraft VERSION 1.0.1 LANGUAGES CXX)
+project(jchemdraft VERSION 2.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -38,11 +38,15 @@ file(MAKE_DIRECTORY "${SHADER_GEN_DIR}")
 set(GENERATED_SHADER_HDR "${SHADER_GEN_DIR}/generated_shaders.hpp")
 
 if(PREBUILT_GENERATED_SHADER_HDR AND EXISTS "${PREBUILT_GENERATED_SHADER_HDR}")
+    file(READ "${PREBUILT_GENERATED_SHADER_HDR}" _PREBUILT_HDR_TEXT LIMIT 512)
+    if(NOT _PREBUILT_HDR_TEXT MATCHES "JCHEMDRAFT_GENERATED_SHADERS_SCHEMA 200")
+        message(FATAL_ERROR "PREBUILT_GENERATED_SHADER_HDR is stale (missing JCHEMDRAFT_GENERATED_SHADERS_SCHEMA 200): ${PREBUILT_GENERATED_SHADER_HDR}")
+    endif()
     add_custom_command(
         OUTPUT "${GENERATED_SHADER_HDR}"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${PREBUILT_GENERATED_SHADER_HDR}" "${GENERATED_SHADER_HDR}"
         DEPENDS "${PREBUILT_GENERATED_SHADER_HDR}"
-        COMMENT "Copying pre-baked cross-platform SPIR-V shader header"
+        COMMENT "Copying pre-baked cross-platform SPIR-V shader header (schema v200)"
     )
 else()
     # Locate Qt6 Shader Baker (qsb) from host Qt kit or system paths
@@ -57,49 +61,42 @@ else()
         REQUIRED
     )
 
-    set(VERT_SRC "${CMAKE_CURRENT_SOURCE_DIR}/shaders/sdf_primitive.vert")
-    set(FRAG_SRC "${CMAKE_CURRENT_SOURCE_DIR}/shaders/sdf_primitive.frag")
-    set(IMG_VERT_SRC "${CMAKE_CURRENT_SOURCE_DIR}/shaders/image_quad.vert")
-    set(IMG_FRAG_SRC "${CMAKE_CURRENT_SOURCE_DIR}/shaders/image_quad.frag")
-    set(VERT_QSB "${SHADER_GEN_DIR}/sdf_primitive.vert.qsb")
-    set(FRAG_QSB "${SHADER_GEN_DIR}/sdf_primitive.frag.qsb")
-    set(IMG_VERT_QSB "${SHADER_GEN_DIR}/image_quad.vert.qsb")
-    set(IMG_FRAG_QSB "${SHADER_GEN_DIR}/image_quad.frag.qsb")
-    set(VERT_SPV "${SHADER_GEN_DIR}/sdf_primitive.vert.spv")
-    set(FRAG_SPV "${SHADER_GEN_DIR}/sdf_primitive.frag.spv")
-    set(IMG_VERT_SPV "${SHADER_GEN_DIR}/image_quad.vert.spv")
-    set(IMG_FRAG_SPV "${SHADER_GEN_DIR}/image_quad.frag.spv")
+    function(bake_graphics_shader SHADER_REL OUT_SPV_VAR)
+        get_filename_component(_NAME "${SHADER_REL}" NAME)
+        set(_SRC "${CMAKE_CURRENT_SOURCE_DIR}/${SHADER_REL}")
+        set(_QSB "${SHADER_GEN_DIR}/${_NAME}.qsb")
+        set(_SPV "${SHADER_GEN_DIR}/${_NAME}.spv")
+        add_custom_command(
+            OUTPUT "${_QSB}" "${_SPV}"
+            COMMAND "${QT_QSB_EXECUTABLE}" -s --glsl "330,300 es" --hlsl 50 --msl 12 -o "${_QSB}" "${_SRC}"
+            COMMAND "${QT_QSB_EXECUTABLE}" -s -x spirv,100 -o "${_SPV}" "${_QSB}"
+            DEPENDS "${_SRC}"
+            COMMENT "Compiling ${_NAME} -> SPIR-V / Metal MSL / HLSL / GLSL"
+        )
+        set(${OUT_SPV_VAR} "${_SPV}" PARENT_SCOPE)
+    endfunction()
 
-    add_custom_command(
-        OUTPUT "${VERT_QSB}" "${VERT_SPV}"
-        COMMAND "${QT_QSB_EXECUTABLE}" -s --glsl "330,300 es" --hlsl 50 --msl 12 -o "${VERT_QSB}" "${VERT_SRC}"
-        COMMAND "${QT_QSB_EXECUTABLE}" -s -x spirv,100 -o "${VERT_SPV}" "${VERT_QSB}"
-        DEPENDS "${VERT_SRC}"
-        COMMENT "Compiling sdf_primitive.vert -> SPIR-V / Metal MSL / HLSL / GLSL"
-    )
+    bake_graphics_shader("shaders/sdf_primitive.vert"   VERT_SPV)
+    bake_graphics_shader("shaders/sdf_primitive.frag"   FRAG_SPV)
+    bake_graphics_shader("shaders/image_quad.vert"      IMG_VERT_SPV)
+    bake_graphics_shader("shaders/image_quad.frag"      IMG_FRAG_SPV)
+    bake_graphics_shader("shaders/mol3d_sphere.vert"    SPH3D_VERT_SPV)
+    bake_graphics_shader("shaders/mol3d_sphere.frag"    SPH3D_FRAG_SPV)
+    bake_graphics_shader("shaders/mol3d_cylinder.vert"  CYL3D_VERT_SPV)
+    bake_graphics_shader("shaders/mol3d_cylinder.frag"  CYL3D_FRAG_SPV)
+    bake_graphics_shader("shaders/mol3d_mesh.vert"      MSH3D_VERT_SPV)
+    bake_graphics_shader("shaders/mol3d_mesh.frag"      MSH3D_FRAG_SPV)
 
+    # Vulkan 1.2 GTO Molecular Orbital / Electron Density / Coulomb ESP Compute Shader (SPIR-V target)
+    set(ORB3D_COMP_SRC "${CMAKE_CURRENT_SOURCE_DIR}/shaders/orbital_grid.comp")
+    set(ORB3D_COMP_QSB "${SHADER_GEN_DIR}/orbital_grid.comp.qsb")
+    set(ORB3D_COMP_SPV "${SHADER_GEN_DIR}/orbital_grid.comp.spv")
     add_custom_command(
-        OUTPUT "${FRAG_QSB}" "${FRAG_SPV}"
-        COMMAND "${QT_QSB_EXECUTABLE}" -s --glsl "330,300 es" --hlsl 50 --msl 12 -o "${FRAG_QSB}" "${FRAG_SRC}"
-        COMMAND "${QT_QSB_EXECUTABLE}" -s -x spirv,100 -o "${FRAG_SPV}" "${FRAG_QSB}"
-        DEPENDS "${FRAG_SRC}"
-        COMMENT "Compiling sdf_primitive.frag -> SPIR-V / Metal MSL / HLSL / GLSL"
-    )
-
-    add_custom_command(
-        OUTPUT "${IMG_VERT_QSB}" "${IMG_VERT_SPV}"
-        COMMAND "${QT_QSB_EXECUTABLE}" -s --glsl "330,300 es" --hlsl 50 --msl 12 -o "${IMG_VERT_QSB}" "${IMG_VERT_SRC}"
-        COMMAND "${QT_QSB_EXECUTABLE}" -s -x spirv,100 -o "${IMG_VERT_SPV}" "${IMG_VERT_QSB}"
-        DEPENDS "${IMG_VERT_SRC}"
-        COMMENT "Compiling image_quad.vert -> SPIR-V / Metal MSL / HLSL / GLSL"
-    )
-
-    add_custom_command(
-        OUTPUT "${IMG_FRAG_QSB}" "${IMG_FRAG_SPV}"
-        COMMAND "${QT_QSB_EXECUTABLE}" -s --glsl "330,300 es" --hlsl 50 --msl 12 -o "${IMG_FRAG_QSB}" "${IMG_FRAG_SRC}"
-        COMMAND "${QT_QSB_EXECUTABLE}" -s -x spirv,100 -o "${IMG_FRAG_SPV}" "${IMG_FRAG_QSB}"
-        DEPENDS "${IMG_FRAG_SRC}"
-        COMMENT "Compiling image_quad.frag -> SPIR-V / Metal MSL / HLSL / GLSL"
+        OUTPUT "${ORB3D_COMP_QSB}" "${ORB3D_COMP_SPV}"
+        COMMAND "${QT_QSB_EXECUTABLE}" -s -o "${ORB3D_COMP_QSB}" "${ORB3D_COMP_SRC}"
+        COMMAND "${QT_QSB_EXECUTABLE}" -s -x spirv,100 -o "${ORB3D_COMP_SPV}" "${ORB3D_COMP_QSB}"
+        DEPENDS "${ORB3D_COMP_SRC}"
+        COMMENT "Compiling orbital_grid.comp -> Vulkan 1.2 Compute SPIR-V"
     )
 
     add_custom_command(
@@ -109,10 +106,23 @@ else()
                 "-DFRAG_SPV=${FRAG_SPV}"
                 "-DIMG_VERT_SPV=${IMG_VERT_SPV}"
                 "-DIMG_FRAG_SPV=${IMG_FRAG_SPV}"
+                "-DSPH3D_VERT_SPV=${SPH3D_VERT_SPV}"
+                "-DSPH3D_FRAG_SPV=${SPH3D_FRAG_SPV}"
+                "-DCYL3D_VERT_SPV=${CYL3D_VERT_SPV}"
+                "-DCYL3D_FRAG_SPV=${CYL3D_FRAG_SPV}"
+                "-DMSH3D_VERT_SPV=${MSH3D_VERT_SPV}"
+                "-DMSH3D_FRAG_SPV=${MSH3D_FRAG_SPV}"
+                "-DORB3D_COMP_SPV=${ORB3D_COMP_SPV}"
                 "-DOUT_HEADER=${GENERATED_SHADER_HDR}"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedSpirv.cmake"
-        DEPENDS "${VERT_SPV}" "${FRAG_SPV}" "${IMG_VERT_SPV}" "${IMG_FRAG_SPV}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedSpirv.cmake"
-        COMMENT "Embedding SPIR-V shaders into generated_shaders.hpp"
+        DEPENDS
+            "${VERT_SPV}" "${FRAG_SPV}" "${IMG_VERT_SPV}" "${IMG_FRAG_SPV}"
+            "${SPH3D_VERT_SPV}" "${SPH3D_FRAG_SPV}"
+            "${CYL3D_VERT_SPV}" "${CYL3D_FRAG_SPV}"
+            "${MSH3D_VERT_SPV}" "${MSH3D_FRAG_SPV}"
+            "${ORB3D_COMP_SPV}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedSpirv.cmake"
+        COMMENT "Embedding 11 2D/3D/Compute SPIR-V shaders into generated_shaders.hpp"
     )
 endif()
 
@@ -134,6 +144,23 @@ add_library(xdc_engine STATIC
     src/gpu/SceneBatchBuilder.cpp
     src/gpu/VulkanDeviceSelector.cpp
     src/gpu/VulkanChemWindow.cpp
+    src/mol3d/Mol3DTypes.cpp
+    src/mol3d/ForceFieldUFF.cpp
+    src/mol3d/Builder2DTo3D.cpp
+    src/mol3d/Builder3DOps.cpp
+    src/mol3d/WavefunctionCore.cpp
+    src/mol3d/WavefunctionPlugins.cpp
+    src/mol3d/ExtendedHuckel.cpp
+    src/mol3d/SpectroscopyAndHessian.cpp
+    src/mol3d/QmIo.cpp
+    src/gpu3d/VulkanMol3DTypes.cpp
+    src/gpu3d/VulkanOrbitalCompute.cpp
+    src/gpu3d/VulkanOffscreen3D.cpp
+    src/gpu3d/VulkanMol3DWindow.cpp
+    src/ui3d/QmInputDialog.cpp
+    src/ui3d/AnalysisPlotsDialog.cpp
+    src/ui3d/Mol3DColorPrefsWidget.cpp
+    src/ui3d/Mol3DWorkbenchWindow.cpp
     src/ui/ChemCanvasController.cpp
     src/ui/I18n.cpp
     src/ui/MainWindow.cpp
@@ -204,9 +231,6 @@ target_link_libraries(jchemdraft PRIVATE xdc_engine)
 
 if(JCHEMDRAFT_BUILD_TESTS)
     enable_testing()
-    add_executable(test_core_and_gpu tests/test_core_and_gpu.cpp)
-    target_link_libraries(test_core_and_gpu PRIVATE xdc_engine Qt6::Test)
-    add_test(NAME CoreAndGpuVerification COMMAND test_core_and_gpu)
     if(WIN32)
         set(_OPSIN_HELPER_REL "${CMAKE_CURRENT_SOURCE_DIR}/build-opsin-cache/windows-x86_64/jchemdraft-opsin.exe")
     elseif(APPLE)
@@ -214,7 +238,18 @@ if(JCHEMDRAFT_BUILD_TESTS)
     else()
         set(_OPSIN_HELPER_REL "${CMAKE_CURRENT_SOURCE_DIR}/build-opsin-cache/linux-x86_64/jchemdraft-opsin")
     endif()
+
+    add_executable(test_core_and_gpu tests/test_core_and_gpu.cpp)
+    target_link_libraries(test_core_and_gpu PRIVATE xdc_engine Qt6::Test)
+    add_test(NAME CoreAndGpuVerification COMMAND test_core_and_gpu)
     set_tests_properties(CoreAndGpuVerification PROPERTIES
+        ENVIRONMENT "JCHEMDRAFT_OPSIN_BIN=${_OPSIN_HELPER_REL};JCHEMDRAFT_OPSIN_JAR=${CMAKE_CURRENT_SOURCE_DIR}/build-opsin-cache/jchemdraft-opsin-2.9.0.jar"
+    )
+
+    add_executable(test_mol3d_and_qm tests/test_mol3d_and_qm.cpp)
+    target_link_libraries(test_mol3d_and_qm PRIVATE xdc_engine Qt6::Test)
+    add_test(NAME Mol3DAndQmVerification COMMAND test_mol3d_and_qm)
+    set_tests_properties(Mol3DAndQmVerification PROPERTIES
         ENVIRONMENT "JCHEMDRAFT_OPSIN_BIN=${_OPSIN_HELPER_REL};JCHEMDRAFT_OPSIN_JAR=${CMAKE_CURRENT_SOURCE_DIR}/build-opsin-cache/jchemdraft-opsin-2.9.0.jar"
     )
 endif()

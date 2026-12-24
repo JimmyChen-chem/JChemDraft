@@ -2980,9 +2980,9 @@ int main(int argc, char* argv[]) {
             XDC_CHECK(extTbl.products[0].yieldPercent && *extTbl.products[0].yieldPercent > 65.0 && *extTbl.products[0].yieldPercent < 75.0);
         }
 
-        // 14.8 Loop-1 Regression Suite: Chemistry Rigor, Perception, GPU Clipping & Strict CDXML External-Edit Interop
+        // 14.8 Chemistry Rigor, Reaction Perception, GPU Clipping & Strict CDXML External-Edit Interoperability
         {
-            // (a) P0 #1: Gross solution mass with Molarity + Density preserves entered mass (no 10x error)
+            // (a) Gross solution mass with Molarity + Density preserves entered mass (no 10x error)
             {
                 StoichiometryTableAnnotation st;
                 st.reactants.resize(1);
@@ -3005,7 +3005,7 @@ int main(int argc, char* argv[]) {
                 XDC_CHECK(!stM.reactants[0].sampleMassG.has_value());
             }
 
-            // (b) P0 #2: Volume anchor survives molarity edits and clearing anchor invalidates scale & products
+            // (b) Volume anchor survives molarity edits and clearing anchor invalidates scale & products
             {
                 StoichiometryTableAnnotation st;
                 st.reactants.resize(1);
@@ -3028,7 +3028,7 @@ int main(int argc, char* argv[]) {
                 XDC_CHECK(!st.products[0].expectedMoles.has_value());
             }
 
-            // (c) P0 #3: Switching limiting reactants rebases ALL reactants + products, preserving theoretical product & %Yield
+            // (c) Switching limiting reactants rebases ALL reactants + products, preserving theoretical product & %Yield
             {
                 StoichiometryTableAnnotation st;
                 st.reactants.resize(2);
@@ -3062,7 +3062,7 @@ int main(int argc, char* argv[]) {
                 XDC_CHECK(std::abs(unscaled.products[0].equivalents - 0.5) < 1e-6);
             }
 
-            // (d) P0 #4 + P0 #5: Unified case-aware resolver (NiS vs NIS vs NBS), charge/isotope formulas & strict brackets
+            // (d) Unified case-aware resolver (NiS vs NIS vs NBS), charge/isotope formulas & strict brackets
             {
                 StoichiometryTableAnnotation st;
                 st.reactants.resize(3);
@@ -3090,7 +3090,7 @@ int main(int argc, char* argv[]) {
                 XDC_CHECK(!parseChemicalFormula("C999999999999H4").valid);
             }
 
-            // (e) P0 #6 + P0 #7 + P1 #6 + P1 #7 + P1 #8 + P1 #9: Perception edge cases
+            // (e) Reaction condition & arrow perception edge cases
             {
                 // Time annotation (30 min) NEVER becomes 30 M; 2.5 M in THF & 50 mM DO parse; 10% Pd/C & 2,6-lutidine & N2 reactant & product (60%)
                 ChemGraph gCond;
@@ -3128,7 +3128,7 @@ int main(int argc, char* argv[]) {
                 XDC_CHECK(!detC.products.empty() && detC.products[0].hintedYieldPercent &&
                           std::abs(*detC.products[0].hintedYieldPercent - 60.0) < 1e-4);
 
-                // P0 #7: Retrosynthetic arrow reverses material flow (left target -> Product, right precursor -> Reactant)
+                // Retrosynthetic arrow reverses material flow (left target -> Product, right precursor -> Reactant)
                 ChemGraph gRetro;
                 gRetro.addStandaloneRing({40.0f, 100.0f}, 6, true, 14.4f);  // C6H6 (target on left)
                 gRetro.addArrow(ReactionArrow::makeStraight(0, {95.0f, 100.0f}, {175.0f, 100.0f}, ArrowKind::Retrosynthetic));
@@ -3138,7 +3138,7 @@ int main(int argc, char* argv[]) {
                 XDC_CHECK(detRetro.reactants[0].hillFormula == "C5H10");
                 XDC_CHECK(detRetro.products[0].hillFormula == "C6H6");
 
-                // P0 #7: Resonance & intramolecular fishhook arrows are excluded from reaction arrow selection
+                // Resonance & intramolecular fishhook arrows are excluded from reaction arrow selection
                 ChemGraph gRes;
                 auto rrA = gRes.addStandaloneRing({60.0f, 100.0f}, 6, true, 14.4f);
                 gRes.addArrow(ReactionArrow::makeStraight(0, {110.0f, 100.0f}, {160.0f, 100.0f}, ArrowKind::Resonance));
@@ -3146,7 +3146,7 @@ int main(int argc, char* argv[]) {
                 auto detRes = analyzeReactionInRect(gRes, {0.0f, 0.0f, 240.0f, 200.0f}, 14.4f);
                 XDC_CHECK(!detRes.foundArrow);
 
-                // P1 #7: Rotated Unicode arrow caption (90 deg -> vertical downward) & arrowless translation invariance
+                // Rotated Unicode arrow caption (90 deg -> vertical downward) & arrowless translation invariance
                 ChemGraph gRot;
                 gRot.addStandaloneRing({100.0f, 40.0f}, 6, true, 14.4f);   // C6H6 above
                 TextCaption rotArr{}; rotArr.pos = {96.0f, 100.0f}; rotArr.text = "\xE2\x86\x92"; rotArr.angleRad = kPi * 0.5f;
@@ -3163,14 +3163,14 @@ int main(int argc, char* argv[]) {
                 auto detPosX = analyzeReactionInRect(gPosX, {0.0f, 0.0f, 240.0f, 200.0f}, 14.4f);
                 XDC_CHECK(detPosX.reactants.size() == 1 && detPosX.products.empty());
 
-                // P1 #9: Bond-only selection resolves molecule endpoints
+                // Bond-only selection resolves molecule endpoints
                 GraphSelectionSet bondOnlySel;
                 bondOnlySel.bonds.insert(gPosX.bonds()[0].id);
                 auto detBondSel = analyzeReactionFromSelection(gPosX, bondOnlySel, 14.4f);
                 XDC_CHECK(detBondSel.reactants.size() == 1 && detBondSel.reactants[0].hillFormula == "C6H6");
             }
 
-            // (f) P1 #1, #2, #3, #4 + P2 #1 + P2 #3 + P2 #6: Unscaled edits, deletion, domain bounds, tiny format, HTML/TSV, i18n
+            // (f) Unscaled edits, limiting deletion, domain bounds, tiny mass formatting, HTML/TSV escaping, and i18n
             {
                 StoichiometryTableAnnotation st;
                 st.reactants.resize(2);
@@ -3224,7 +3224,7 @@ int main(int argc, char* argv[]) {
                 XDC_CHECK(i18n::tr(i18n::Language::English, "\xE5\x8F\x96\xE6\xB6\x88") == "Cancel");
             }
 
-            // (g) P1 #10 + P2 #2: Subgraph copy/paste remaps typed PenCurve arrow ID + shrunk GPU table clips glyphs
+            // (g) Subgraph copy/paste remaps typed PenCurve arrow ID + shrunk GPU table clips glyphs
             {
                 ChemGraph gCp;
                 auto ringA = gCp.addStandaloneRing({40.0f, 80.0f}, 6, true, 14.4f);
@@ -3267,7 +3267,7 @@ int main(int argc, char* argv[]) {
                 }
             }
 
-            // (h) P0 #8, P0 #9, P1 #11-#16, P2 #5: Strict CDXML Monotonic IDs, Charged MultiAttachment, Palette Bounds,
+            // (h) Strict CDXML Monotonic IDs, Charged MultiAttachment, Palette Bounds,
             //     External Edit Precedence, Incomplete Tag Safety, Multi-Page Extensions, SupersededBy & Native <stoichiometrygrid>
             {
                 ChemGraph gInt;
@@ -3341,7 +3341,7 @@ int main(int argc, char* argv[]) {
                 }
                 XDC_CHECK(foundChargedMa);
 
-                // P0 #8: External edit retaining <objecttag>: bond Double->Single, caption DIPEA->Et3N, moved table group!
+                // External edit retaining <objecttag>: bond Double->Single, caption DIPEA->Et3N, moved table group!
                 QString extEdited = QString::fromStdString(xmlOut);
                 // Change the standalone C=C bond (Order="2") to Order="1"
                 int lastOrd2 = extEdited.lastIndexOf(QStringLiteral("Order=\"2\""));
@@ -3373,7 +3373,7 @@ int main(int argc, char* argv[]) {
                 XDC_CHECK(std::abs(gExtEdit.stoichiometryTables()[0].rect.minX - (stMove.rect.minX + 50.0f)) < 1.0f);
                 XDC_CHECK(std::abs(gExtEdit.stoichiometryTables()[0].rect.minY - (stMove.rect.minY + 30.0f)) < 1.0f);
 
-                // P1 #11: Incomplete {"v":1} table tag NEVER deletes visible fallback captions or lines
+                // Incomplete {"v":1} table tag NEVER deletes visible fallback captions or lines
                 const std::string badTagXml =
                     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
                     "<CDXML><page id=\"1\"><group id=\"2\" BoundingBox=\"10 10 100 100\">"
@@ -3387,7 +3387,7 @@ int main(int argc, char* argv[]) {
                 XDC_CHECK(gBadTag.captions().size() == 1 && gBadTag.captions()[0].text == "KeepMe");
                 XDC_CHECK(gBadTag.curves().size() == 1);
 
-                // P1 #12 + P1 #13 + P1 #14 + P1 #15: Order-independent SupersededBy, fragment-backed isolated Nickname,
+                // Order-independent SupersededBy, fragment-backed isolated Nickname,
                 // multi-page JChemDraftExtensionV1, and native <stoichiometrygrid> SGDataValue precision + Yield!
                 const std::string orderAndGridXml =
                     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -3433,9 +3433,9 @@ int main(int argc, char* argv[]) {
                 XDC_CHECK(sgPrec.products[0].yieldPercent && std::abs(*sgPrec.products[0].yieldPercent - 72.5) < 1e-4);
             }
 
-            // 14.9 Codex Review Loop 2 regression suite (all 17 P1 + 7 P2 edge cases)
+            // 14.9 Extended Stoichiometry & CDXML Interoperability Invariants
             {
-                // P1 #1: Clearing density on 10 g / 1 M / 1 g/mL invalidates stale scale while preserving 10 g;
+                // Clearing density on 10 g / 1 M / 1 g/mL invalidates stale scale while preserving 10 g;
                 // clearing derived sampleMass when anchor is ActiveMoles keeps scale valid!
                 {
                     StoichiometryTableAnnotation st;
@@ -3467,7 +3467,7 @@ int main(int argc, char* argv[]) {
                     XDC_CHECK(st2.reactants[0].sampleMassG && std::abs(*st2.reactants[0].sampleMassG - 10.0) < 1e-6);
                 }
 
-                // P1 #2: Non-limiting independent pending entries survive and auto-solve when missing property arrives
+                // Non-limiting independent pending entries survive and auto-solve when missing property arrives
                 {
                     StoichiometryTableAnnotation st;
                     StoichiometryReactant rA; rA.formula = "?"; rA.mw = 0.0; rA.isLimiting = true; rA.equivalents = 1.0;
@@ -3489,7 +3489,7 @@ int main(int argc, char* argv[]) {
                     XDC_CHECK(stSol.reactants[0].reactantMoles && std::abs(*stSol.reactants[0].reactantMoles - 0.005) < 1e-6);
                 }
 
-                // P1 #3: Clicking already-limiting row preserves its volume anchor
+                // Clicking already-limiting row preserves its volume anchor
                 {
                     StoichiometryTableAnnotation st;
                     StoichiometryReactant r0;
@@ -3503,7 +3503,7 @@ int main(int argc, char* argv[]) {
                     XDC_CHECK(st.reactants[0].reactantMoles && std::abs(*st.reactants[0].reactantMoles - 0.02) < 1e-6);
                 }
 
-                // P1 #4 + P2 #5: Sub-1e-6 internal eq precision, formatPercent, & 1e308 overflow rejection
+                // Sub-1e-6 internal eq precision, formatPercent, & 1e308 overflow rejection
                 {
                     StoichiometryTableAnnotation st;
                     StoichiometryReactant r0; r0.formula = "C6H6"; r0.mw = 78.11; r0.isLimiting = true; r0.equivalents = 1.0;
@@ -3524,7 +3524,7 @@ int main(int argc, char* argv[]) {
                     XDC_CHECK(formatPercent(0.001) == "0.001 %");
                 }
 
-                // P1 #5 & P1 #6: Accepted reference density clears on formula change; explicit 100% wt% preserved
+                // Accepted reference density clears on formula change; explicit 100% wt% preserved
                 {
                     DetectedReactionSpecies sp;
                     sp.role = DetectedReactionRole::ConditionAbove;
@@ -3547,7 +3547,7 @@ int main(int argc, char* argv[]) {
                     XDC_CHECK(st.reactants[0].weightPercent && std::abs(*st.reactants[0].weightPercent - 100.0) < 1e-6);
                 }
 
-                // P1 #7: Fe3+ cation, 13CH4 exact isotope mass, inorganic PrCl3 vs organic i-PrOH
+                // Fe3+ cation, 13CH4 exact isotope mass, inorganic PrCl3 vs organic i-PrOH
                 {
                     FormulaParseResult fe3 = parseChemicalFormula("Fe3+");
                     XDC_CHECK(fe3.valid && fe3.elementCounts.at(26) == 1 && std::abs(fe3.mw - 55.845) < 0.02);
@@ -3561,7 +3561,7 @@ int main(int argc, char* argv[]) {
                     XDC_CHECK(iproh.valid && iproh.hillFormula == "C3H8O" && std::abs(iproh.mw - 60.10) < 0.05);
                 }
 
-                // P1 #8 & P1 #9: 60% conv., product wt%, DIPEA (30 m), DIPEA (0 °C), 10% Pd/C (5 mol%), Pd/C (0.00005 mol%), O/N, N,N'-dimethylethylenediamine
+                // 60% conv., product wt%, DIPEA (30 m), DIPEA (0 °C), 10% Pd/C (5 mol%), Pd/C (0.00005 mol%), O/N, N,N'-dimethylethylenediamine
                 {
                     ChemGraph gHints;
                     // Drawn product ethane + standalone "60% conv."
@@ -3602,7 +3602,7 @@ int main(int argc, char* argv[]) {
                     XDC_CHECK(!stPur.products[0].yieldPercent.has_value());
                 }
 
-                // P1 #10: Arrow-only selection on a 2-row scheme analyzes ONLY the selected shorter arrow's row!
+                // Arrow-only selection on a 2-row scheme analyzes ONLY the selected shorter arrow's row!
                 {
                     ChemGraph gTwo;
                     gTwo.addArrow(ReactionArrow::makeStraight(0, {100.0f, 60.0f}, {220.0f, 60.0f}, ArrowKind::Straight));
@@ -3617,7 +3617,7 @@ int main(int argc, char* argv[]) {
                     XDC_CHECK(det.reactants[0].hillFormula == "C2H6O" && det.products[0].hillFormula == "C2H4O");
                 }
 
-                // P1 #11: Drawn Na+ Cl- -> ClNa (MW 58.44, zero spurious H) & stays 1 Reactant in arrowless mode!
+                // Drawn Na+ Cl- -> ClNa (MW 58.44, zero spurious H) & stays 1 Reactant in arrowless mode!
                 {
                     ChemGraph gSalt;
                     uint32_t naId = gSalt.addAtom({100.0f, 100.0f}, 11);
@@ -3633,7 +3633,7 @@ int main(int argc, char* argv[]) {
                     XDC_CHECK(std::abs(detSalt.reactants[0].mw - 58.44) < 0.05);
                 }
 
-                // P1 #12: Standard CDXML double-headed straight arrow imports as Resonance & excluded; Unicode ↔ excluded!
+                // Standard CDXML double-headed straight arrow imports as Resonance & excluded; Unicode ↔ excluded!
                 {
                     const std::string resXml =
                         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -3650,7 +3650,7 @@ int main(int argc, char* argv[]) {
                     XDC_CHECK(detRes.reactants.size() == 1 && detRes.reactants[0].hillFormula == "C6H6");
                 }
 
-                // P1 #13: Native <stoichiometrygrid> missing-eq derivation + SGDataValue Formula precedence!
+                // Native <stoichiometrygrid> missing-eq derivation + SGDataValue Formula precedence!
                 {
                     const std::string gridNoEqXml =
                         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -3685,7 +3685,7 @@ int main(int argc, char* argv[]) {
                     XDC_CHECK(std::abs(tbl.products[0].equivalents - 3.0) < 1e-4);
                 }
 
-                // P1 #14, #15, #16, #17 & P2 #7: External CDXML edits survive, (+50,+30) table move has ZERO duplicates
+                // External CDXML edits survive, (+50,+30) table move has ZERO duplicates
                 // and preserves user caption, malformed payloads rejected, explicit white color="2" survives!
                 {
                     ChemGraph gExt;
@@ -3791,7 +3791,7 @@ int main(int argc, char* argv[]) {
                     }
                     XDC_CHECK(sawWhiteCap && sawUserCap);
 
-                    // P1 #15 stale SupersededBy on single-shaft arrow must NOT revert it to Retrosynthetic!
+                    // Stale SupersededBy on single-shaft arrow must NOT revert it to Retrosynthetic!
                     const std::string staleSupXml =
                         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
                         "<CDXML><page id=\"1\">"
@@ -3802,7 +3802,7 @@ int main(int argc, char* argv[]) {
                     XDC_CHECK(IoChemBridge::readCdxmlString(staleSupXml, gStaleSup));
                     XDC_CHECK(gStaleSup.arrows().size() == 1 && gStaleSup.arrows()[0].kind == ArrowKind::Straight);
 
-                    // P1 #17 malformed table payloads rejected
+                    // Malformed table payloads rejected
                     DecodedStoichTableEntry badOut;
                     XDC_CHECK(!decodeStoichiometryTablePayloadV1(
                         QStringLiteral("{\"v\":1,\"rect\":[null,false,200,100],\"reactants\":[{\"fm\":\"C6H6\",\"mw\":78.11}]}"), badOut));
@@ -3810,7 +3810,7 @@ int main(int argc, char* argv[]) {
                         QStringLiteral("{\"v\":1,\"rect\":[0,0,200,100],\"reactants\":[{}]}"), badOut));
                 }
 
-                // P2 #1, #2, #4, #6: Shrunk SVG clipping, shrunk < 20 pt layout stability, leftward arrow order, clear standalone volume
+                // Shrunk SVG clipping, shrunk < 20 pt layout stability, leftward arrow order, clear standalone volume
                 {
                     StoichiometryTableAnnotation stShrink;
                     StoichiometryReactant r0;
@@ -3836,7 +3836,7 @@ int main(int argc, char* argv[]) {
                     StoichiometryTableLayout tinyLay = computeStoichiometryTableLayout(stShrink);
                     XDC_CHECK(tinyLay.outerRect.width() <= 16.0f && tinyLay.outerRect.height() <= 13.0f);
 
-                    // P2 #4: Leftward arrow preserves inline reagent order (H2O, LiCl, CO2)
+                    // Leftward arrow preserves inline reagent order (H2O, LiCl, CO2)
                     ChemGraph gLeft;
                     gLeft.addArrow(ReactionArrow::makeStraight(0, {220.0f, 100.0f}, {100.0f, 100.0f}, ArrowKind::Straight));
                     TextCaption tcL; tcL.pos = {130.0f, 78.0f}; tcL.text = "H2O, LiCl, CO2"; gLeft.addCaption(tcL);
@@ -3844,7 +3844,7 @@ int main(int argc, char* argv[]) {
                     XDC_CHECK(detL.reactants.size() == 3);
                     XDC_CHECK(detL.reactants[0].hillFormula == "H2O" && detL.reactants[1].hillFormula == "ClLi" && detL.reactants[2].hillFormula == "CO2");
 
-                    // P2 #6: Clearing standalone limiting volume clears volumeMl cleanly
+                    // Clearing standalone limiting volume clears volumeMl cleanly
                     StoichiometryTableAnnotation stVol;
                     StoichiometryReactant rv; rv.formula = "C6H6"; rv.mw = 78.11; rv.isLimiting = true; rv.equivalents = 1.0;
                     stVol.reactants = {rv};
@@ -5387,7 +5387,7 @@ int main(int argc, char* argv[]) {
                     XDC_CHECK(invFired == 0);
                 }
 
-                // Loop 2 verification checks:
+                // Image crop, legacy arc sign, extended arrow caption mirror, and mixed bond+image rotation invariants:
                 // (1) Cropping a BMP-origin embeddedobject strips old BMP attribute from saved CDXML!
                 {
                     QImage bmpImg(20, 20, QImage::Format_RGB32);
@@ -5523,7 +5523,7 @@ int main(int argc, char* argv[]) {
                 }
 #endif
 
-                // (7) Loop 3 checks: 0D multi-atom V2000 valence preservation (C-O with O val=1 -> CH3O)
+                // (7) 0D multi-atom V2000 valence preservation (C-O with O val=1 -> CH3O)
                 //     & dashed-bond O with explicitH=1 V2000 round-trip!
                 {
                     const std::string zeroDMol =
@@ -6275,7 +6275,7 @@ int main(int argc, char* argv[]) {
             XDC_CHECK(distance(symReNoExt.symbols()[0].pos, symCtrl.graph().symbols()[0].pos) < 0.25f);
             XDC_CHECK(distance(symReNoExt.symbols()[1].pos, symCtrl.graph().symbols()[1].pos) < 0.25f);
 
-            // Loop 2 regression guards:
+            // CDXML symbol charge representation & duplicate-prevention invariants:
             // (a) CDXML <graphic GraphicType="Symbol"> with <represent attribute="Charge"/> must NOT duplicate atom formal charge
             {
                 const std::string extChargeXml =

@@ -19,7 +19,7 @@
 }
 \usepackage{xurl}
 \usepackage[colorlinks=true,linkcolor=accent,urlcolor=accent,bookmarksnumbered=true,
-            pdftitle={JChemDraft 1.0.1 User Manual},
+            pdftitle={JChemDraft 2.0.0 User Manual},
             pdfauthor={Jimmy Chen},
             pdfcreator={Jimmy Chen}]{hyperref}
 
@@ -58,7 +58,7 @@
 \vspace*{1.2cm}
 \includegraphics[width=3.4cm]{figures/jchemdraft_icon.png}\par\vspace{0.8cm}
 {\Huge\bfseries\color{accent} JChemDraft User Manual\par}\vspace{0.4cm}
-{\large Version: 1.0.1\par}\vspace{0.4cm}
+{\large Version: 2.0.0\par}\vspace{0.4cm}
 {\large By Jimmy Chen\par}\vspace{0.4cm}
 {\large For Windows x86\_64, macOS on Apple Silicon, and Linux x86\_64\par}\vspace{1.0cm}
 \includegraphics[width=\linewidth]{figures/main_window.png}\par\vspace{0.2cm}
@@ -94,15 +94,25 @@ JChemDraft is a free, open-source application (GNU GPL-3.0-or-later) for drawing
 \rowcolor{headbg}\textbf{Platform} & \textbf{Package} & \textbf{Minimum requirements} \\
 \midrule
 \endhead
-Windows & \texttt{JChemDraft-1.0.1-Windows-x86\_64-Setup.exe} & 64-bit Windows 10 or 11 \\
-macOS & \texttt{JChemDraft-1.0.1-macOS-arm64.dmg} & Apple Silicon (M1 or later), macOS 14 or later \\
-Linux & \texttt{JChemDraft-1.0.1-Linux-x86\_64.tar.gz} & x86\_64, X11 or Wayland. See the package notes for the glibc version. \\
+Windows & \texttt{JChemDraft-2.0.0-Windows-x86\_64-Setup.exe} & 64-bit Windows 10 or 11 \\
+macOS & \texttt{JChemDraft-2.0.0-macOS-arm64.dmg} & Apple Silicon (M1 or later), macOS 14 or later \\
+Linux & \texttt{JChemDraft-2.0.0-Linux-x86\_64.tar.gz} & x86\_64, X11 or Wayland. See the package notes for the glibc version. \\
 \bottomrule
 \end{longtable}
 }
 The Linux package lists its minimum glibc version in README.txt. Ongoing maintenance focuses on Linux and macOS. Future Windows updates are not guaranteed.
 
-\subsection{What's New in v1.0.1}
+\subsection{What's New in v2.0.0}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{One-Click 2D $\rightarrow$ 3D Stereochemical Launching and Dedicated 3D Quantum Workbench.} Click the prominent \texttt{3D} button on the left 2D tool palette (or press \texttt{Ctrl+Shift+3} / \texttt{{\keysym ⌘}{\keysym ⇧}3}) to convert the selected 2D structure—or the entire canvas, automatically capping severed boundary bonds with hydrogens—into 3D coordinates via analytical UFF optimization while preserving \texttt{(R)/\allowbreak{}(S)} wedges and \texttt{(E)/\allowbreak{}(Z)} double-bond stereochemistry in a new 3D workbench window.
+\item \textbf{Main-Viewport-First Layout, Overflow-Free Header Bar, and Unified \texttt{4×4} Icon Modeling Toolbox.} The central 3D Vulkan viewport occupies \textbf{100\% of the main workspace} beneath an overflow-free native header bar (eliminating toolbar \texttt{»} overflow popups), consolidating all 16 core building, bulk lasso selection (\textbf{Lasso \texttt{+}} \texttt{L}, \textbf{Lasso \texttt{−}} \texttt{Shift+L}, \textbf{Select All / Invert / Clear}), Periodic Table / Common Valences / 3D Link-Point preview, Rings \& R-Groups, \textbf{SmartSlide} bond/angle/dihedral/bond-order sliders, and Hydrogen/\texttt{Bq} actions into one \textbf{\texttt{4×4} rounded-square icon floating toolbox}, paired with the floating \textbf{Cartesian (\texttt{XYZ}) \& Internal (\texttt{Z-Matrix}) Coordinate Editor} and \textbf{Vulkan GPU Wavefunction, Molecular Orbitals \& ESP Window}.
+\item \textbf{Right-Click 3D Atom Element Labels (\texttt{C}), File Serial Indices (\texttt{(7,C)}), and \texttt{Settings $\rightarrow$ Color} Customization.} Right-clicking anywhere in the 3D viewport toggles global atom element symbols (e.g., \texttt{C}) or 1-based file atom serial indices (e.g., \texttt{(7,C)} for a 7th-atom carbon), while \textbf{Settings $\rightarrow$ Color} (or \textbf{Colors…} on the 3D header bar) lets you customize atom label text color, high-contrast halo outlines, label font size, and per-element 3D rendering colors across \texttt{Z=1–118}, \texttt{Bq}, and \texttt{X}.
+\item \textbf{Unrestricted Quantum Chemistry Building, Hydrogen Toolkit, and Ghost/Dummy (\texttt{Bq} / \texttt{El-Bq} / \texttt{X}) Probes.} Splicing imposes zero formal-valence restrictions so pentacoordinate transition states (\texttt{0.5} half-bonds), hypervalent main-group centers, quaternary ammoniums, and organometallic complexes can be assembled freely. Dedicated top-toolbar menus provide open-valence H addition (strictly freezing existing heavy-atom coordinates), unrestricted \texttt{+1 H} addition, H-only UFF position cleanup, H stripping, 1-click \texttt{Bq} placement, \textbf{NICS(0)} ring-centroid \texttt{Bq}, \textbf{NICS(1)/NICS($d$)} ring-plane normal $\pm d$ twin \texttt{Bq} probes, geometric dummy \texttt{X} centroids, and \texttt{El-Bq} (ORCA \texttt{El:}) counterpoise basis-ghost toggling.
+\item \textbf{Camera View vs. Real \texttt{Option/\allowbreak{}Alt} 3D Coordinate Editing and Bidirectional \texttt{Z-Matrix} I/O.} Clearly separates camera-only orbit/pan/zoom from \texttt{Option/\allowbreak{}Alt}-modified real 3D coordinate rotation, plane translation, and depth shifting on selected atoms or fragments, paired with live cell editing in both Cartesian \texttt{XYZ} and Internal \texttt{Z-Matrix} formats (exact in-frame NeRF reconstruction) and Cartesian/\texttt{Z-Matrix} export and import for Gaussian 16 (\texttt{.gjf}) and ORCA 6 (\texttt{.inp}).
+\item \textbf{Vulkan 1.2 Compute-Shader Orbitals/Density/ESP, Plugin Wavefunctions, Full Trajectory Playback, and Adjustable-FWHM Spectroscopy.} Evaluates molecular orbitals, electron/spin densities, multi-shell clouds, and ESP-mapped surfaces on hardware Vulkan 1.2 compute shaders; includes instant built-in EHT orbital preview, optional \texttt{xtb} integration, and plugin loaders for \texttt{.fchk}, \texttt{.molden}, \texttt{.cube}, \texttt{.chk}, and \texttt{.gbw}; provides synchronized Opt / IRC / PES Scan / Freq playback (\textbf{Forward, Reverse, Bounce, Loop, \texttt{1–120 FPS}, and \texttt{1–50} frame stride}), an autonomous \textbf{Dipole μ} visibility toggle (off by default), live isotope Eckart Hessian recomputation, imaginary-mode TS displacement nudging, and broadening-adjustable (\textbf{FWHM}) IR, UV-Vis, and ECD spectra.
+\end{itemize}
+
+\subsection{Previous Release Highlights (v1.0.1)}
 \begin{itemize}\setlength{\itemsep}{0.2ex}
 \item \textbf{Smooth Arrow Finish, Instant Blank-Click Release, and Circular-Arc Midpoint Curvature Handle.} Finishing an arrow drag now ends cleanly without auto-selecting the new arrow or leaving sticky selection handles, and explicitly selected arrows deselect on a single click on blank canvas. Selecting any preset circular-arc arrow (CW/CCW \texttt{90°/120°/180°/270°}) displays an interactive midpoint handle directly on the curve; dragging it reshapes overall curvature smoothly across both sides of the chord (hold \texttt{Shift} to snap to preset sweep angles).
 \item \textbf{Text Box Word-Wrap Reflow (Canvas Selection and Live Inline Editor).} Dragging the corners or edges of a sole-selected text box on the canvas adjusts box width and height and reflows existing written text without scaling font size (pinning the opposite edge or corner even when rotated), while multi-object selection scaling still scales font size and box geometry proportionally. Dragging the right, bottom, or bottom-right grips inside the live inline editor adjusts wrap width and box height for subsequent typing, with full CDXML \texttt{WordWrapWidth} and \texttt{LineStarts} interoperability.
@@ -121,13 +131,13 @@ The Linux package lists its minimum glibc version in README.txt. Ongoing mainten
 \section{Installation and startup}
 \subsection{Windows}
 \begin{enumerate}\setlength{\itemsep}{0.2ex}
-\item Double-click \texttt{JChemDraft-1.0.1-Windows-x86\_64-Setup.exe} and follow the installer. The default installation is under the current user's directory and requires no administrator privileges.
+\item Double-click \texttt{JChemDraft-2.0.0-Windows-x86\_64-Setup.exe} and follow the installer. The default installation is under the current user's directory and requires no administrator privileges.
 \item The installer creates a Start menu entry and a desktop shortcut, and associates \texttt{.cdxml} files with JChemDraft.
 \item To uninstall, find JChemDraft under Settings $\rightarrow$ Apps, or run \texttt{Uninstall.exe} in the installation directory.
 \end{enumerate}
 \subsection{macOS}
 \begin{enumerate}\setlength{\itemsep}{0.2ex}
-\item Double-click \texttt{JChemDraft-1.0.1-macOS-arm64.dmg} and drag JChemDraft onto the Applications folder beside it. If you have an older version, quit it first and choose Replace when prompted.
+\item Double-click \texttt{JChemDraft-2.0.0-macOS-arm64.dmg} and drag JChemDraft onto the Applications folder beside it. If you have an older version, quit it first and choose Replace when prompted.
 \item The application carries an ad-hoc signature. On first launch macOS may report that the developer cannot be verified.
 \begin{itemize}\setlength{\itemsep}{0.1ex}
 \item On macOS 15 or later, double-click JChemDraft once. If macOS blocks it, open System Settings $\rightarrow$ Privacy \& Security, click \textbf{Open Anyway} near the bottom of the page and enter your password to confirm.
@@ -139,7 +149,7 @@ The Linux package lists its minimum glibc version in README.txt. Ongoing mainten
 \end{enumerate}
 \subsection{Linux}
 \begin{enumerate}\setlength{\itemsep}{0.2ex}
-\item Extract the package with \texttt{tar -xzf JChemDraft-1.0.1-Linux-x86\_64.tar.gz}.
+\item Extract the package with \texttt{tar -xzf JChemDraft-2.0.0-Linux-x86\_64.tar.gz}.
 \item \textbf{Run without installation.} Open the extracted \texttt{JChemDraft} folder and double-click \texttt{jchemdraft} or \texttt{JChemDraft.desktop}. You can also run \texttt{./\allowbreak{}jchemdraft} from a terminal in that folder.
 \item \textbf{Install for your account (optional).} Run \texttt{./\allowbreak{}install.sh} from the extracted folder. This adds JChemDraft and its chick icon to the applications menu and associates \texttt{.cdxml}, \texttt{.mol} and \texttt{.sdf} files with the program.
 \item To uninstall, run \texttt{./\allowbreak{}uninstall.sh}. The uninstaller also supports custom locations, as shown below.
@@ -148,7 +158,7 @@ Choose an installation directory and shortcut options to suit your setup.
 
 \begin{Verbatim}
 # Extract anywhere. To use ~/Apps, create it first with mkdir -p ~/Apps.
-tar -xzf JChemDraft-1.0.1-Linux-x86_64.tar.gz -C ~/Apps
+tar -xzf JChemDraft-2.0.0-Linux-x86_64.tar.gz -C ~/Apps
 
 # From the extraction directory (~/Apps above), enter the program folder.
 cd JChemDraft
@@ -725,11 +735,87 @@ Right-click (context menu) & Two-finger click on the trackpad, or \texttt{{\keys
 
 \textbf{Place a systematic name below a compound.} Box-select or double-click the molecule and press \texttt{Ctrl+N}, or right-click it and choose “Generate IUPAC Name Below Structure.” The name appears in a centered text box below the structure with the appropriate italics. To open a blank document in a new window, press \texttt{Ctrl+Shift+N}. On an empty canvas, \texttt{Ctrl+N} also resets the current window to a blank document.
 
+\section{3D Molecular Modeling, Vulkan Orbitals, and Quantum Chemistry Workbench (2.0)}
+
+JChemDraft 2.0 introduces an integrated 3D molecular modeling, wavefunction visualization, and spectroscopy workbench tailored for computational chemistry and mechanistic research, bridging 2D drawing directly to quantum-chemical input preparation, trajectory inspection, and post-processing.
+
+\subsection{Launching the 3D Workbench and Main-Viewport-First Interface}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{One-click 2D-to-3D launch.} Select a 2D molecule or subgraph on the 2D canvas (or leave nothing selected to convert the entire canvas) and click the \textbf{\texttt{3D}} badge at the bottom of the left tool palette—or press \texttt{Ctrl+Shift+3} (\texttt{{\keysym ⌘}{\keysym ⇧}3} on macOS). JChemDraft preserves \texttt{(R)/\allowbreak{}(S)} wedges and \texttt{(E)/\allowbreak{}(Z)} double-bond stereochemistry during analytical UFF 3D embedding, automatically caps any severed boundary bonds with hydrogens, and opens an independent 3D workbench window.
+\item \textbf{Direct 3D structure and quantum file loading.} Press \texttt{Ctrl+O} (\texttt{{\keysym ⌘}O} on macOS) inside the 3D workbench to open \texttt{.gjf}/\texttt{.com}, \texttt{.inp}, Gaussian and ORCA \texttt{.out}/\texttt{.log}, single- or multi-frame \texttt{.xyz}, \texttt{.mol}/\texttt{.sdf}/\texttt{.cdxml}, or wavefunction/volumetric files (\texttt{.fchk}/\texttt{.fch}, \texttt{.molden}/\texttt{.molden.input}, \texttt{.cub}/\texttt{.cube}, \texttt{.chk}, \texttt{.gbw}).
+\item \textbf{100\% central viewport, overflow-free header bar, and unified \texttt{4×4} icon toolbox.} No permanent left or right sidebars compress the modeling area: the 3D Vulkan viewport fills the entire central workspace below a clean native header bar (\textbf{3D Builder Toolbox}, Display Style, Studio Theme, \textbf{Dipole μ} toggle, \textbf{Orbitals / ESP}, \textbf{Curves / Vib / Spectra}, \textbf{.gjf}, \textbf{.inp}, and \textbf{Colors…}, with zero toolbar \texttt{»} overflow popups). Clicking \textbf{3D Builder Toolbox} (or pressing \texttt{B}) opens the unified \textbf{\texttt{4×4} rounded-square vector-icon toolbox} integrating \texttt{Inquire}, \texttt{Lasso +} (\texttt{L}), \texttt{Lasso −} (\texttt{Shift+L}), \texttt{All / Clear} (\texttt{{\keysym ⌘}A}/\texttt{Esc}), \texttt{Elements}, \texttt{Fragments}, \texttt{Bond/Order}, \texttt{Angle/Dihed}, \texttt{Add H}, \texttt{Strip H}, \texttt{Ghost Bq}, \texttt{Delete}, \texttt{UFF Clean}, \texttt{Symmetry}, \texttt{Cluster}, and \texttt{XYZ/Z-Mat} alongside a quick bulk-selection bar.
+\item \textbf{Freehand Lasso selection, right-click \texttt{C} / \texttt{(7,C)} atom labels, and Color Preferences.} Sweep freehand loops in \textbf{Lasso +} (\texttt{L}) or \textbf{Lasso −} (\texttt{Shift+L}) to select or deselect large regions of atoms at once (or use \textbf{Select All}, \textbf{Invert}, and \textbf{Clear}); right-click anywhere in the 3D viewport to toggle \textbf{Show All Atom Element Labels (e.g. \texttt{C})} or \textbf{Show File Atom Serial Indices (e.g. \texttt{(7,C)})}, and open \textbf{Settings $\rightarrow$ Color} (or \textbf{Colors…}) to customize label text color, halo outline, font size, and per-element 3D rendering colors.
+\end{itemize}
+
+\subsection{Periodic Table, Common Valences, Golden Link-Point Preview, and Unrestricted Building}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{Periodic Table button and live Common Valences card.} Click the \textbf{Element / Fragment} button on the top toolbar (or press \texttt{B} to enter Build/Splice mode) to open the floating 3D Builder window. Clicking the Element selector opens a complete \texttt{Z=1–118} Periodic Table (including massless ghost \texttt{Bq} and geometric dummy \texttt{X}); choosing any element updates the hint card directly below with its \textbf{common valences and coordination geometries} (Tetrahedral \texttt{sp\textsuperscript{3}}, Trigonal Planar \texttt{sp\textsuperscript{2}}, Linear \texttt{sp}, Trigonal Bipyramidal, Square Planar \texttt{d\textsuperscript{8}}, Octahedral, Bare Atom, etc.) alongside link bond orders from \texttt{0.0} (unbonded placement) and \texttt{0.5} (TS half-bond) through \texttt{3.0} (triple bond).
+\item \textbf{3D Golden Link-Point preview.} The Builder window includes a secondary 3D preview viewport for elements, rings, and R-groups. Click any hydrogen or skeletal heavy atom in the preview viewport to mark it as the golden \textbf{Link Point}; toggle “Prefer replacing terminal H on target” to substitute a leaving hydrogen with low-steric dihedral sampling, or “Transmute target atom element in place” to mutate an existing atom without adding ligands.
+\item \textbf{Zero formal-valence blocking.} Splicing never rejects hypervalent, transition-state, or coordination structures: clicking an already-saturated carbon, quaternary nitrogen, \texttt{H\textsubscript{2}}, or metal center sprouts the new bond or fragment cleanly along the least sterically crowded 3D cone.
+\end{itemize}
+
+\subsection{Hydrogen and Ghost / Dummy (\texttt{Bq} / \texttt{El-Bq} / \texttt{X}) Auxiliary Toolkit}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{Hydrogens menu:}
+  \begin{enumerate}\setlength{\itemsep}{0.1ex}
+  \item \textbf{Auto-Fill Open Valences (Keep Heavy Atoms Fixed):} Satisfies open valences on selected atoms (or the whole molecule) while strictly freezing all existing heavy-atom coordinates during local UFF hydrogen relaxation;
+  \item \textbf{Append \texttt{+1 H} to Selected Atom(s) (Unrestricted):} Sprouts an additional hydrogen along the least-crowded 3D cone regardless of formal valence (ideal for protonated intermediates, bridging hydrides, or carbonium TS structures);
+  \item \textbf{Clean H Positions Only (Freeze Heavy):} Relaxes only hydrogen positions via analytical UFF while keeping the heavy-atom skeleton 100\% stationary;
+  \item \textbf{Delete Hydrogens on Selected Atoms} and \textbf{Remove All Hydrogens in Molecule}: Single-click local or global dehydrogenation with full Undo.
+  \end{enumerate}
+\item \textbf{Ghost \texttt{Bq} \& Dummy \texttt{X} menu:}
+  \begin{enumerate}\setlength{\itemsep}{0.1ex}
+  \item \textbf{Place \texttt{Bq} Ghost Atom:} Switches into 1-click \texttt{Bq} placement mode (rendered in cyan-teal and fully pickable for coordinates and internal-coordinate measurements);
+  \item \textbf{Add NICS(0) Ghost \texttt{Bq} at Ring / Selection Centroid:} Inserts a \texttt{Bq} magnetic-shielding probe at the exact geometric centroid of the selected ring or atom set;
+  \item \textbf{Add NICS(1) / NICS($d$) Twin \texttt{Bq} Probes ($\pm d$ Å):} Fits a least-squares plane to $\geq 3$ selected ring atoms and places twin \texttt{Bq} probes at $\pm 1.0$ Å (or user-specified $\pm d$) along the ring normal;
+  \item \textbf{Add Geometric Dummy \texttt{X} at Selection Centroid:} Places a magenta construction centroid \texttt{X} (for example at an $\eta^5$-Cp ring center; retained as \texttt{X}/\texttt{DA} in \texttt{Z-Matrix} export and automatically omitted in Cartesian \texttt{XYZ} export to satisfy Gaussian Link 101 rules);
+  \item \textbf{Toggle Selected Real Atoms $\rightleftharpoons$ Basis-Carrying Ghost (\texttt{El-Bq} / BSSE):} Converts selected atoms between physical nuclei \texttt{El} and counterpoise basis ghosts (exported as \texttt{El-Bq} in Gaussian and \texttt{El:} in ORCA).
+  \end{enumerate}
+\end{itemize}
+
+\subsection{Camera Navigation vs. Real 3D Coordinate Editing (\texttt{XYZ} and \texttt{Z-Matrix})}
+The 3D workbench clearly distinguishes camera-only viewing from real Cartesian/internal coordinate editing, reporting active coordinate mutations live in the status bar:
+
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.33\linewidth}>{\raggedright\arraybackslash}p{0.25\linewidth}>{\raggedright\arraybackslash}p{0.37\linewidth}@{}}
+\toprule
+\rowcolor{headbg}\textbf{Mouse / Keyboard Gesture} & \textbf{Mutates Coordinates?} & \textbf{Action} \\
+\midrule
+\endhead
+Left-drag (without \texttt{Alt/\allowbreak{}Option}) & \textbf{No} (Camera only) & Trackball camera orbit around the view target \\
+Right-drag or \texttt{Shift}+Left-drag & \textbf{No} (Camera only) & Pan camera target parallel to the screen plane \\
+Scroll wheel / trackpad pinch & \textbf{No} (Camera only) & Zoom camera distance (\texttt{R} or double-click blank space resets view) \\
+\texttt{Option/\allowbreak{}Alt} + Left-drag & \textbf{Yes} (Real 3D rotation) & Rotates real \texttt{XYZ} coordinates of selected atoms/fragment around their centroid \\
+\texttt{Option/\allowbreak{}Alt} + Right-drag (or \texttt{Shift}+Left-drag) & \textbf{Yes} (Real translation) & Translates real \texttt{XYZ} coordinates of selected atoms/fragment in the screen plane \\
+\texttt{Option/\allowbreak{}Alt} + Scroll wheel & \textbf{Yes} (Real depth shift) & Shifts real \texttt{XYZ} coordinates of selected atoms/fragment along camera depth \\
+\bottomrule
+\end{longtable}
+}
+
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{SmartSlide internal-coordinate and bond-order palette.} Select 2, 3, or 4 atoms in the main viewport and open \textbf{SmartSlide} to scrub bond length (Å), bond angle (°), or dihedral angle (°) smoothly with independent \textbf{Fixed}, \textbf{Move Atom}, and \textbf{Move Group} policies on each end (automatically engaging constrained ring-safe UFF relaxation inside rings), or set any pair's bond order directly to \texttt{0.0} (delete bond), \texttt{0.5}, \texttt{1.0}, \texttt{1.5}, \texttt{2.0}, or \texttt{3.0}.
+\item \textbf{Live Cartesian (\texttt{XYZ}) and Internal (\texttt{Z-Matrix}) Coordinate Editor.} Click \textbf{XYZ / Z-Mat} on the top toolbar to inspect and edit atomic coordinates in two synchronized tabs: edit $X,Y,Z$ or freeze flags directly on the \textbf{Cartesian (\texttt{XYZ})} tab, or edit reference atom indices (\texttt{NA, NB, NC}) and bond/angle/dihedral values on the \textbf{Internal (\texttt{Z-Matrix})} tab (reconstructed instantaneously in-frame via Natural Extension Reference Frame geometry without shifting the anchor orientation), plus one-click \textbf{Center at Origin}, \textbf{Align Principal Axes}, and \textbf{Bake Camera View into Real XYZ}.
+\end{itemize}
+
+\subsection{Vulkan GPU Orbitals, Electron Density, ESP Surfaces, and Wavefunction Plugins}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{Three wavefunction sources.} Inside the floating \textbf{Orbitals / ESP} window: (1) click \textbf{Instant EHT Orbitals} for sub-10 ms built-in Extended Hückel (\texttt{STO-3G}) frontier orbitals and Mulliken charges; (2) run external \texttt{xtb} (\texttt{GFN2-xTB} / \texttt{GFN-FF}) optimization and orbital import when installed; or (3) click \textbf{Attach .fchk/.chk/.gbw} to load Gaussian \texttt{.fchk}/\texttt{.fch}, \texttt{.molden}/\texttt{.molden.input}, or \texttt{.cub}/\texttt{.cube} natively—and automatically convert binary \texttt{.chk} or \texttt{.gbw} files via local \texttt{formchk} or version-matched \texttt{orca\_2mkl}.
+\item \textbf{Structure-first Kabsch SO(3) attachment.} Wavefunctions can be attached onto an existing 3D structure (even after adding \texttt{Bq}/\texttt{X} probes), automatically verifying physical stoichiometry, aligning via proper Kabsch SO(3) rotation (with graph-isomorphism atom remapping if reordered), and congruently rotating analytical dipoles and Cartesian Hessians.
+\item \textbf{Hardware Vulkan 1.2 compute-shader isosurfaces and autonomous Dipole toggle.} Volumetric grids ($56^3$ / $88^3$ / $120^3$) and analytical Boys-function ESP potentials evaluate on hardware Vulkan 1.2 compute shaders and extract via manifold Kuhn Marching Tetrahedra for dual-phase MOs (HOMO/LUMO or any $\alpha/\beta$ level), Total/Spin Density, Multi-Shell Electron Cloud, and red–white–blue ESP-mapped density surfaces. Dipole arrows never auto-enable uninvited: toggle \textbf{Dipole μ} on the top toolbar whenever desired.
+\end{itemize}
+
+\subsection{Gaussian 16 (\texttt{.gjf}) \& ORCA 6 (\texttt{.inp}) Generation, Trajectory Player, and FWHM Spectra}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{Fully editable quantum input generator.} Click \textbf{Gaussian .gjf} or \textbf{ORCA .inp} to generate inputs for Single Point, Optimization, Frequency, \texttt{Opt+Freq}, Transition State, IRC, Relaxed Scan, TD-DFT, or GIAO NMR jobs in either \textbf{Cartesian \texttt{XYZ}} or \textbf{Internal \texttt{Z-Matrix} (\texttt{* gzmt})} format, supporting exact isotopes, multi-fragment \texttt{Fragment=k} charge/spin pairs, frozen coordinates, \texttt{ModRedundant} (1-based) and ORCA \texttt{\%geom} (0-based) constraints/scans, and automatic heavy-element \texttt{GenECP} / \texttt{def2-ECP}. The live preview pane is freely editable before saving or copying.
+\item \textbf{Opt / IRC / PES Scan / Freq Trajectory Player.} Loading any multi-frame optimization, IRC path, rigid/relaxed PES scan, \texttt{QST2/QST3} input, or multi-frame \texttt{.xyz} reveals the bottom \textbf{Trajectory Player} bar (synchronized with \textbf{Curves / Vib / Spectra}), offering \textbf{Forward (\texttt{1 $\rightarrow$ N})}, \textbf{Reverse (\texttt{N $\rightarrow$ 1})}, and \textbf{Bounce (\texttt{1 $\rightleftharpoons$ N})} modes, \textbf{Loop}, \textbf{\texttt{1–120 FPS}} playback rate, \textbf{Every \texttt{1–50} frames} stride, interactive scrubbing, and undoable \textbf{Adopt Frame} promotion into the active modeling workspace.
+\item \textbf{Isotope Hessian recomputation, imaginary-mode TS nudging, and FWHM spectroscopy.} Inspect Opt energy and 4-criterion force/displacement convergence curves or IRC/PES profiles; animate normal modes with adjustable amplitude, \texttt{FPS}, and \texttt{Hz}, and nudge coordinates positively or negatively along an imaginary mode to refine transition states or escape saddle points; assign custom isotopes via right-click to instantaneously recompute exact mass-weighted Eckart-projected frequencies from stored analytical Hessians (\texttt{.fchk} / \texttt{.hess}); and simulate **IR** (\texttt{cm\textsuperscript{-1}}), **UV-Vis** (\texttt{nm}), and **ECD** (Δε, velocity or length gauge) spectra with user-configurable Lorentzian/Gaussian line shapes and \textbf{Full Width at Half Maximum (FWHM)}, exporting publication PNG plots or CSV data tables.
+\end{itemize}
+
 \section{Q\&A}
 
 \textbf{macOS says that the app cannot be opened because the developer cannot be verified.} On macOS 15 or later, double-click the app once, then open System Settings $\rightarrow$ Privacy \& Security and choose “Open Anyway.” On macOS 14, right-click JChemDraft and choose “Open.” The Terminal alternative is \texttt{xattr -dr com.apple.quarantine /\allowbreak{}Applications/\allowbreak{}JChemDraft.app}.
 
-\textbf{On macOS, the bond preview or selection frame is missing, or the app stops responding.} The fix is included in macOS development builds from 0.4.0 onward. Replace the installed app with the version in \texttt{JChemDraft-1.0.1-macOS-arm64.dmg}. If the problem persists, run \texttt{/\allowbreak{}Applications/\allowbreak{}JChemDraft.app/\allowbreak{}Contents/\allowbreak{}MacOS/\allowbreak{}JChemDraft --probe-gpu} in Terminal to check GPU detection. You can also start the software canvas using \texttt{open -a JChemDraft --args --software-canvas}. Send us the results.
+\textbf{On macOS, the bond preview or selection frame is missing, or the app stops responding.} The fix is included in macOS builds from 0.4.0 onward. Replace the installed app with the version in \texttt{JChemDraft-2.0.0-macOS-arm64.dmg}. If the problem persists, run \texttt{/\allowbreak{}Applications/\allowbreak{}JChemDraft.app/\allowbreak{}Contents/\allowbreak{}MacOS/\allowbreak{}JChemDraft --probe-gpu} in Terminal to check GPU detection. You can also start the software canvas using \texttt{open -a JChemDraft --args --software-canvas}. Send us the results.
 
 \textbf{Pressing \texttt{{\keysym ⌘}H} on a Mac hides the window.} Earlier versions let macOS interpret \texttt{{\keysym ⌘}H} as Hide. In the current version, the shortcut selects a hashed wedge when the canvas has focus. Click the JChemDraft icon in the Dock to show hidden windows.
 
@@ -750,9 +836,12 @@ The paths below are relative to the \textbf{root of the source tree (\texttt{./}
 \endhead
 \texttt{CMakeLists.txt} & Top-level CMake configuration. C++20 and automated tests are enabled by default. \\
 \texttt{src/core/} & Molecular graph, reaction stoichiometry and reagent abbreviation engine (\texttt{Stoichiometry}), strict CDXML bidirectional module (\texttt{CdxmlCompat}), cross-app clipboard codec (\texttt{ClipboardCodec}), release update checker (\texttt{UpdateChecker}), two-way IUPAC naming, Open Babel integration, and SVG/PDF export. \\
-\texttt{src/gpu/} & Vulkan 1.2+ signed distance field (SDF) and embedded-image renderer, plus embedded glyph atlas. \\
-\texttt{src/ui/} & Qt 6 main window, five expandable tool palettes and interaction controller. \\
-\texttt{shaders/} & Vulkan SDF and image-quad (\texttt{image\_quad}) vertex and fragment shaders, compiled with \texttt{qsb} and embedded at build time. \\
+\texttt{src/gpu/} & Vulkan 1.2+ 2D signed distance field (SDF) and embedded-image renderer, plus embedded glyph atlas. \\
+\texttt{src/mol3d/} & 3D molecular document and internal-coordinate core, analytical UFF force field, stereochemistry-preserving 2D$\rightarrow$3D converter, unrestricted fragment/H/\texttt{Bq}-ghost builder, Gaussian/ORCA (\texttt{XYZ} \& \texttt{Z-Matrix}) I/O, wavefunction plugin registry (\texttt{.fchk}/\texttt{.molden}/\texttt{.cube}/\texttt{.chk}/\texttt{.gbw}), built-in EHT solver, and Eckart Hessian / FWHM spectroscopy engine. \\
+\texttt{src/gpu3d/} & Vulkan 1.2 ray-cast sphere/cylinder 3D renderer (\texttt{VulkanMol3DWindow}) and hardware compute-shader pipeline for molecular orbitals, electron density, and electrostatic potential (\texttt{VulkanOrbitalCompute}). \\
+\texttt{src/ui/} & Qt 6 2D main window, five expandable tool palettes, bilingual internationalization, and interaction controller. \\
+\texttt{src/ui3d/} & Qt 6 3D quantum workbench (main-viewport-first layout with four floating palettes), quantum input generator dialog, and convergence/vibration/FWHM spectroscopy \& trajectory playback window. \\
+\texttt{shaders/} & 2D SDF/image shaders alongside 3D impostor (\texttt{mol3d\_*}) and orbital/ESP compute shaders (\texttt{orbital\_grid.comp}, \texttt{esp\_surface.comp}), compiled with \texttt{qsb} and embedded at build time. \\
 \texttt{resources/} & Application icons, embedded fonts, 25 categories of molecular templates, 14 journal style presets and the offline IUPAC lexicon. \\
 \texttt{packaging/} & Packaging scripts and installer templates for Linux, Windows and macOS. \texttt{build\_macos\_native.py} builds the native Mac application and its DMG. \\
 \texttt{tools/} & Zero-JVM native OPSIN builder (\texttt{build\_opsin\_native.py}), fallback IUPAC lexicon compiler (\texttt{compile\_iupac\_lexicon.py}), and template/style generator (\texttt{build\_open\_templates.py}). The \texttt{macos/} subdirectory contains native build and diagnostic scripts. \\
@@ -838,7 +927,7 @@ cp build/jchemdraft ~/Apps/JChemDraft-dev/
 ~/Apps/JChemDraft-dev/jchemdraft
 \end{Verbatim}
 \begin{tipbox}For a desktop icon, a menu entry and \texttt{.cdxml} file associations, create the Linux distribution with \texttt{packaging/\allowbreak{}build\_linux.py}. Then run \texttt{./install.sh --prefix \textless{}directory\textgreater{}} as described under Linux installation.\end{tipbox}
-Run the following commands from the repository root. When updating the manuals, edit both TeX masters in TeXstudio. Each uses the language and project version in its filename, as in \texttt{JChemDraft\_EN\_Manual\_1.0.1.tex}. For a new release, update the version in both filenames and on both covers to match \texttt{CMakeLists.txt}. Each generated Markdown or PDF file takes its name from the corresponding master.
+Run the following commands from the repository root. When updating the manuals, edit both TeX masters in TeXstudio. Each uses the language and project version in its filename, as in \texttt{JChemDraft\_EN\_Manual\_2.0.0.tex}. For a new release, update the version in both filenames and on both covers to match \texttt{CMakeLists.txt}. Each generated Markdown or PDF file takes its name from the corresponding master.
 
 {\small
 \begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.48\linewidth}>{\raggedright\arraybackslash}p{0.47\linewidth}@{}}

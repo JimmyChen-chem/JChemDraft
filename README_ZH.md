@@ -1,6 +1,6 @@
 # JChemDraft
 
-**原生跨平台 C++20 与全实例化 Vulkan SDF 二维化学结构、立体构象及化学反应机理绘图软件**
+**原生跨平台 C++20 与 Vulkan 1.2 二维化学结构机理绘图、三维量子化学建模、GPU 分子轨道/静电势可视化与波谱分析套件**
 
 [![ChemRxiv Preprint](https://img.shields.io/badge/ChemRxiv-10.26434%2Fchemrxiv.15013510%2Fv2-2b6cb0.svg)](https://doi.org/10.26434/chemrxiv.15013510/v2)
 [![Zenodo](https://zenodo.org/badge/DOI/10.5281/zenodo.25185178.svg)](https://doi.org/10.5281/zenodo.25185178)
@@ -8,7 +8,7 @@
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20MacOS%20arm64%20%7C%20Windows%20x64-brightgreen.svg)](#从源码编译与运行测试)
 
-[English README](README.md) | [中文用户手册 (PDF)](docs/manual/JChemDraft_CN_Manual_1.0.1.pdf) | [English Manual (PDF)](docs/manual/JChemDraft_EN_Manual_1.0.1.pdf) | [更新日志](CHANGELOG.md) | [第三方许可声明](THIRD_PARTY_LICENSES.md) | [源码获取说明](SOURCE-AVAILABILITY.md)
+[English README](README.md) | [中文用户手册 (PDF)](docs/manual/JChemDraft_CN_Manual_2.0.0.pdf) | [中文用户手册 (MD)](docs/manual/JChemDraft_CN_Manual_2.0.0.md) | [English Manual (PDF)](docs/manual/JChemDraft_EN_Manual_2.0.0.pdf) | [English Manual (MD)](docs/manual/JChemDraft_EN_Manual_2.0.0.md) | [更新日志](CHANGELOG.md) | [第三方许可声明](THIRD_PARTY_LICENSES.md) | [源码获取说明](SOURCE-AVAILABILITY.md)
 
 <p align="center">
   <img src="docs/manual/figures/main_window.png" alt="JChemDraft MacOS 版本主界面" width="100%">
@@ -32,13 +32,29 @@
 
 ## 项目简介
 
-**JChemDraft** 是一款开源、原生跨平台（**Linux**、**MacOS**、**Windows**），支持中英双语的二维化学结构、立体构象、反应机理与实验图谱预测的绘图软件。
+**JChemDraft** 是一款开源、原生跨平台（**Linux**、**MacOS**、**Windows**）、支持中英双语的化学结构与计算化学桌面平台，深度融合了出版级**二维化学结构式与反应机理绘图**以及全栈**三维量子化学建模、Vulkan GPU 分子轨道/静电势（ESP）实时渲染与波谱分析工作台**。
 
-软件基于现代 **C++20** 与 **Qt 6** 构建，结合多核并行批处理管线（`ParallelExecutor`）与单 Draw Call 实例化 Vulkan 1.2（MacOS 版本经 MoltenVK）有符号距离场（SDF）渲染器，并提供渲染一致的 Qt `QPainter` 软件画布回退模式（`--software-canvas`）。将每个化学图元（包含键、楔形键、环填充、反应箭头、括号、投料表与字形）紧凑封装为 64 字节的 `SdfInstance`，配合抗锯齿 SDF 字形图集与自适应显存预算，在 GPU 路径上以单次实例化绘制调用完成提交。
+软件基于现代 **C++20** 与 **Qt 6** 构建，结合多核并行计算管线（`ParallelExecutor`）与双引擎 **Vulkan 1.2** 硬件加速架构（MacOS 经 MoltenVK 驱动，并提供多核软件/CPU 自动回退）：
+1. **二维单 Draw Call 实例化 Vulkan SDF 矢量画布**：将化学键、立体楔形键、环填充、机理弯箭头、括号、反应投料表、嵌入位图与抗锯齿 SDF 字形封装为紧凑的 64 字节 `SdfInstance`，单次实例化调用即可完成渲染；
+2. **三维量子化学建模与波函数可视化工作台**：采用解析光线投射球柱体（Ray-Cast Impostors）与 Vulkan 1.2 计算着色器（`orbital_grid.comp`、`esp_surface.comp`）实现分子轨道（MO）、电子云密度、多层等值云与静电势（ESP）映射曲面的 GPU 加速求解，支持无价态限制量子建模、笛卡尔与内坐标（`Z-Matrix`）实时互编、Gaussian 16（`.gjf`）与 ORCA 6（`.inp`）输入文件生成、Opt/IRC/PES/Freq 轨迹播放器与可调半高全宽（FWHM）的 IR/UV-Vis/ECD 波谱模拟。
 
 ---
 
-## v1.0.1 新增特性与改进变动
+## v2.0.0 新增特性与重大升级
+
+### 全栈三维量子化学建模、Vulkan GPU 轨道与波谱分析工作台
+- **一键 2D→3D 保立体构型联动建模（`Ctrl+Shift+3` / `⌘⇧3` 或左侧工具栏醒目 `3D` 按钮）**：圈选任意二维结构（或直接转换整张画布，跨边界切断键自动补氢封端），通过内置解析梯度 UFF 力场在保持 `(R)/(S)` 楔形手性与 `(E)/(Z)` 双键构型的前提下快速生成三维结构，并独立弹出 3D 量子建模工作台窗口。
+- **主视口优先架构、无折叠溢出顶栏与 `4×4` 圆角图标统一 3D 建模工具箱**：移除左右常驻侧栏并采用无 `»` 折叠弹窗的原生顶部控制栏，让三维建模主画布占据 **100% 中央视野**，按需呼出核心悬浮工具窗：
+  - **`4×4` 圆角正方形矢量图标统一建模与内坐标（SmartSlide）工具箱**：将 16 项核心操作（查看/测量、**套索框选 `L`**、**套索减选 `Shift+L`**、**全选/清空 `⌘A`/`Esc`**、元素构建、环与基团、键长/键级、角/二面角、智能加氢、去氢工具、鬼原子 `Bq`、删原子/键、力场优化、点群对称、构建分子簇、三维坐标表）与快速选区栏集成于同一悬浮窗，下方联动切换完整 `Z=1–118` 元素周期表（实时提示**常见价态与配位几面体构型**并带金色 **Link-Point** 3D 预览小窗）、环系/取代基库、**SmartSlide** 无价态限制键长/键角/二面角/任意键级（`0.0–3.0`）滑块，以及加氢与 **NICS(0) / NICS(1) / NICS($d$) / BSSE `Bq`** 专项面板。
+  - **主视口右键全局原子元素标签（`C`）、文件原子序号标签（`(7,C)`）与 `设置 → 颜色 (Color)` 自定义配色**：在 3D 主界面任意位置点击右键即可一键开启全分子原子元素符号（如 `C`）或实际文件原子序号标签（如第 7 个碳原子显示为 `(7,C)`），并在 `设置… → 颜色 / Color`（或 3D 顶栏`颜色…`）中自由定制标签文字颜色、高对比描边轮廓、字号以及任意元素（`Z=1–118`、`Bq`、`X`）的三维渲染配色。
+  - **视角导航 vs. `Option/Alt` 真实三维坐标编辑与笛卡尔/内坐标（`Z-Matrix`）实时编辑器**：明确区分纯相机视角旋转平移与按住 `Option/Alt` 对选中原子（含套索批量选中子集）或分子片段施加真实三维空间旋转、平移及景深位移，并在独立悬浮窗中提供可编辑的 **Cartesian `XYZ`** 与 **Internal `Z-Matrix`**（原位 NeRF 精确重构）双页表格。
+- **Vulkan 1.2 计算着色器分子轨道 / 电子云 / ESP 等值面与插件化波函数加载**：硬件计算着色器直接评估笛卡尔与纯球谐（`5D`/`7F`/`9G`）高斯壳层，实时提取分子轨道（$\alpha/\beta$、HOMO/LUMO）、总电子密度、自旋密度、多层电子云及解析 Boys 函数静电势（ESP）映射曲面；内置扩展休克尔（EHT）秒级轨道预览、外部 `xtb`（`GFN2-xTB`/`GFN-FF`）联动，以及支持 `.fchk`/`.fch`、`.molden`/`.molden.input`、`.cub`/`.cube` 与二进制 `.chk`/`.gbw`（自动桥接本机 `formchk`/`orca_2mkl`）的插件架构，支持先导入结构再按 Kabsch $SO(3)$ 刚体对齐叠加波函数。
+- **可自由编辑的 Gaussian 16（`.gjf`）与 ORCA 6（`.inp`）输入生成器及广泛输出兼容**：支持导出和解析**笛卡尔 `XYZ`** 与**符号内坐标 `Z-Matrix`**（`* gzmt`），涵盖同位素、多分片 `Fragment=k` 电荷/自旋指定、冻结原子、`ModRedundant`/`%geom` 内坐标约束与柔性扫描、重元素自动 `GenECP`/`def2-ECP` 以及用户可完全自由改写的关键词与脚本文本框；兼容读取 Gaussian/ORCA `.out`/`.log`、`Z-Matrix orientation:`、符号笛卡尔扫描、`QST2/QST3`、刚性/柔性势能面扫描（PES Scan）、IRC 反应路径与 `.hess` 文件。
+- **Opt / IRC / PES / Freq 全功能轨迹播放器、自主偶极矩 `μ` 开关与可调半高全宽（FWHM）波谱**：支持**正放（`1→N`）**、**倒放（`N→1`）**、**往返播放（`1↔N`）**、循环开关、`1–120 FPS` 帧率、`1–50` 帧间隔跳帧、时间轴拖拽与**将当前帧采纳为工作结构**（支持撤销）；顶部工具栏提供由用户自主决定显隐的**`偶极矩 μ`**开关（默认关闭）；支持同位素质量加权 Eckart Hessian 实时重算、沿虚频位移消除过渡态/鞍点虚频，以及可自由设置 **FWHM 半高全宽**的 **IR**、**UV-Vis** 与 **ECD** 光谱展宽与 CSV/PNG 导出。
+
+---
+
+## 历史版本亮点（v1.0.1）
 
 ### 新增功能
 - **圆弧箭头中点弧度调节手柄**：选中任意预设弯角圆弧箭头（顺/逆时针 `90°`/`120°`/`180°`/`270°`）后，曲线中点将显示交互手柄，可直接拖拽平滑调节整体弯曲弧度与凸向（按住 `Shift` 吸附预设角度）。
@@ -101,6 +117,10 @@
 | **W3C SVG 1.1** (`.svg`) | 否 | 支持（GUI 与 CLI `--export`） | 支持 | 否 | 文件导出按 **1:1 物理 `pt` 尺寸**输出（`width`/`height` 与 `viewBox` 及期刊键长预设严格一致），文字默认转为 `<path>` 轮廓；剪贴板 SVG 采用 2.4× 演示尺寸便于直接粘贴至文稿或演示的幻灯片中。 |
 | **多页矢量 PDF** (`.pdf`) | 否 | 支持（GUI 与 CLI `--export`） | 否 | 否 | 由 Qt `QPdfWriter` 原生按 72 pt/in 输出。 |
 | **位图 PNG / JPG** | 否 | 支持（GUI 与 CLI，最高 1200 DPI） | 支持（4K 的透明底 PNG） | 否 | CLI `--export` 遇到不支持的扩展名（如 `.eps`）将报错并返回非零退出码。 |
+| **Gaussian 输入文件** (`.gjf`, `.com`) | 支持（3D 工作台） | 支持（笛卡尔 `XYZ` 与符号 `Z-Matrix`） | 支持（实时文本） | 否 | 支持 `Bq` / `El-Bq` / `X`、`Iso=`、`Fragment=k`、`-1` 冻结标志、`ModRedundant` 约束/扫描、`GenECP`、`geom=connectivity`、符号变量及 `QST2`/`QST3`。 |
+| **ORCA 输入文件** (`.inp`) | 支持（`* xyz` 与 `* gzmt`） | 支持（`* xyz` 与 `* gzmt`） | 支持（实时文本） | 否 | 支持 `DA` / `El:`、`Sym(frag)`、`M = <mass>`、`%pal`、单核 `%maxcore`、`%geom` 0 基约束/扫描及 `def2-ECP`。 |
+| **Gaussian / ORCA 输出与轨迹** (`.out`, `.log`, `.xyz`, `.hess`) | 支持（3D 工作台） | `.xyz` 导出 | — | 否 | 解析 Opt 四项收敛曲线、刚性/柔性 PES Scan、IRC 路径、简正振动模式、解析 `.hess`、Mulliken 电荷、偶极矩及 TD-DFT UV-Vis/ECD 激发态。 |
+| **波函数与体数据文件** (`.fchk`, `.fch`, `.molden`, `.molden.input`, `.cub`, `.cube`, `.chk`, `.gbw`) | 支持（插件架构） | — | — | 否 | 原生 C++20 直读 `.fchk`、`.molden` 与 `.cube`；二进制 `.chk` 与 `.gbw` 在本机装有 `formchk` 或对应版本 `orca_2mkl` 时自动后台转换加载。 |
 
 **其他细节说明**：
 - **精确质量**：对常见元素/同位素采用标准 IUPAC 单同位素质量，未收录的罕见同位素使用近似公式；

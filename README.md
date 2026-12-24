@@ -1,6 +1,6 @@
 # JChemDraft
 
-**Native Cross-Platform C++20 and Fully Instanced Vulkan SDF Editor for drawing 2D Chemical Structures, Stereochemical Conformations, and Reaction Mechanisms**
+**Native Cross-Platform C++20 and Vulkan 1.2 Suite for 2D Chemical Structure Drawing, 3D Quantum Chemistry Modeling, GPU Orbital/ESP Visualization, and Spectroscopy**
 
 [![ChemRxiv Preprint](https://img.shields.io/badge/ChemRxiv-10.26434%2Fchemrxiv.15013510%2Fv2-2b6cb0.svg)](https://doi.org/10.26434/chemrxiv.15013510/v2)
 [![Zenodo](https://zenodo.org/badge/DOI/10.5281/zenodo.25185178.svg)](https://doi.org/10.5281/zenodo.25185178)
@@ -8,7 +8,7 @@
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20MacOS%20arm64%20%7C%20Windows%20x64-brightgreen.svg)](#building-from-source-and-running-tests)
 
-[中文说明 (README_ZH.md)](README_ZH.md) | [User Manual (EN PDF)](docs/manual/JChemDraft_EN_Manual_1.0.1.pdf) | [用户手册 (中文 PDF)](docs/manual/JChemDraft_CN_Manual_1.0.1.pdf) | [Changelog](CHANGELOG.md) | [Third-Party Licenses](THIRD_PARTY_LICENSES.md) | [Source Availability](SOURCE-AVAILABILITY.md)
+[中文说明 (README_ZH.md)](README_ZH.md) | [User Manual (EN PDF)](docs/manual/JChemDraft_EN_Manual_2.0.0.pdf) | [User Manual (EN MD)](docs/manual/JChemDraft_EN_Manual_2.0.0.md) | [用户手册 (中文 PDF)](docs/manual/JChemDraft_CN_Manual_2.0.0.pdf) | [用户手册 (中文 MD)](docs/manual/JChemDraft_CN_Manual_2.0.0.md) | [Changelog](CHANGELOG.md) | [Third-Party Licenses](THIRD_PARTY_LICENSES.md) | [Source Availability](SOURCE-AVAILABILITY.md)
 
 <p align="center">
   <img src="docs/manual/figures/main_window.png" alt="JChemDraft MacOS Main Interface" width="100%">
@@ -32,13 +32,29 @@
 
 ## Overview
 
-**JChemDraft** is an open-source, native cross-platform (**Linux**, **MacOS**, and **Windows**) bilingual (English/Chinese) desktop application for drawing 2D chemical structures, stereochemical conformations, reaction mechanisms, and simulated experimental spectra.
+**JChemDraft** is an open-source, native cross-platform (**Linux**, **MacOS**, and **Windows**) bilingual (English/Chinese) desktop environment unifying publication-grade **2D chemical structure and reaction-mechanism drawing** with a full-stack **3D quantum chemistry modeling, Vulkan GPU orbital/ESP visualization, and spectroscopy workbench**.
 
-Implemented in modern **C++20** with **Qt 6**, the software combines a multi-core parallel scene-batching pipeline (`ParallelExecutor`) with a single-draw-call instanced **Vulkan 1.2** (via MoltenVK on MacOS) Signed Distance Field (SDF) renderer, alongside a rendering-consistent Qt `QPainter` software canvas fallback (`--software-canvas`). Each chemical primitive—including bonds, stereochemical wedges, ring fills, reaction arrows, brackets, stoichiometry tables, and text glyphs—is compactly packed into a 64-byte `SdfInstance` structure and submitted in a single instanced draw call on the GPU path, paired with an anti-aliased SDF glyph atlas and adaptive GPU memory budgeting.
+Implemented in modern **C++20** with **Qt 6**, JChemDraft pairs a multi-core parallel execution pipeline (`ParallelExecutor`) with two dedicated **Vulkan 1.2** GPU engines (via MoltenVK on MacOS, with automatic multi-core CPU/software fallbacks):
+1. **2D Instanced Vulkan SDF Vector Canvas:** Packs bonds, stereochemical wedges, ring fills, curved arrows, brackets, stoichiometry tables, embedded images, and anti-aliased SDF glyphs into compact 64-byte `SdfInstance` records submitted in a single instanced draw call;
+2. **3D Quantum Chemistry & Orbital Workbench:** Combines analytical ray-cast sphere/cylinder impostors with hardware Vulkan 1.2 compute shaders (`orbital_grid.comp`, `esp_surface.comp`) for real-time Molecular Orbital (MO), Electron Density, Multi-Shell Electron Cloud, and Electrostatic Potential (ESP) isosurfaces, unrestricted 3D fragment/coordination building, editable Cartesian & Internal (`Z-Matrix`) coordinates, Gaussian 16 (`.gjf`) and ORCA 6 (`.inp`) input generation, Opt/IRC/PES/Freq trajectory playback, and FWHM-adjustable IR/UV-Vis/ECD spectroscopy.
 
 ---
 
-## What's New in v1.0.1
+## What's New in v2.0.0
+
+### 3D Quantum Chemistry Modeling, GPU Orbital & Spectroscopy Workbench
+- **1-Click 2D-to-3D Stereochemical Launching (`Ctrl+Shift+3` / `⌘⇧3` or Left-Toolbar `3D` Button):** Select any 2D molecule (or convert the whole canvas) into a dedicated 3D workbench window while preserving `(R)/(S)` wedge configurations and `(E)/(Z)` double-bond stereochemistry via analytical UFF optimization, automatically capping severed subgraph bonds with hydrogens.
+- **Main-Viewport-First UI, Overflow-Free Header Bar & Unified `4×4` Icon Modeling Toolbox:** Dedicates **100% of the central window** to the 3D modeling viewport beneath a clean native header bar (eliminating Qt toolbar `»` overflow glitches over macOS `QVulkanWindow`), organizing secondary tools into focused non-modal floating windows:
+  - **Unified `4×4` Rounded-Square Icon 3D Modeling & SmartSlide Toolbox:** Integrates all 16 core actions (`Inquire`, **`Lasso +` (`L`)**, **`Lasso −` (`Shift+L`)**, **`All / Clear` (`⌘A`/`Esc`)**, `Elements`, `Fragments`, `Bond/Order`, `Angle/Dihed`, `Add H`, `Strip H`, `Ghost Bq`, `Delete`, `UFF Clean`, `Symmetry`, `Cluster`, `XYZ/Z-Mat`) and a quick bulk-selection strip (`Select All`, `Invert`, `Clear`, `Delete Sel`) into one palette switching smoothly across the `Z=1–118` Periodic Table + **Common Valences & Coordination Geometries** + golden **Link-Point** 3D preview, Rings/R-Groups library, **SmartSlide** live bond/angle/dihedral/bond-order (`0.0–3.0`) sliders, and Hydrogen & **NICS(0) / NICS(1) / NICS($d$) / BSSE `Bq`** actions.
+  - **Right-Click 3D Atom Element Labels (`C`), File Serial Indices (`(7,C)`) & `Preferences → Color` Customization:** Right-click anywhere in the 3D viewport to toggle global element symbols (`C`) or 1-based file atom serial indices (`(7,C)`), and customize label text color, high-contrast halo outline, font size, and per-element 3D rendering colors (`Z=1–118`, `Bq`, `X`) under `Settings → Color` (`⌘,` / `Ctrl+,` or 3D header `Colors…`).
+  - **Camera View vs. Real `Option/Alt` 3D Coordinate Editing & Live `XYZ` / `Z-Matrix` Editor:** Clearly separates camera orbit/pan/zoom from `Option/Alt`-modified real 3D coordinate rotation, plane translation, and depth shift on selected atoms (including lasso-selected subsets) or fragments, paired with an editable **Cartesian `XYZ` & Internal `Z-Matrix` Coordinate Inspector** (exact in-frame NeRF reconstruction, `Center at Origin`, `Align Principal Axes`, and `Bake Camera View into Real XYZ`).
+- **Vulkan 1.2 Compute-Shader MO / Density / ESP Surfaces & Plugin Wavefunction Loader:** Hardware compute-shader evaluation of Cartesian and pure spherical (`5D`/`7F`/`9G`) shells for MOs ($\alpha/\beta$, HOMO/LUMO), Total/Spin Density, Multi-Shell Cloud, and Boys-function ESP-mapped surfaces; built-in instant Extended Hückel (EHT) preview, optional `xtb` (`GFN2-xTB`/`GFN-FF`) runner, and plugin loaders for `.fchk`/`.fch`, `.molden`/`.molden.input`, `.cub`/`.cube`, and `.chk`/`.gbw` (via local `formchk`/`orca_2mkl`) with Kabsch $SO(3)$ structure-first attachment.
+- **Editable Gaussian 16 (`.gjf`) & ORCA 6 (`.inp`) Input Generator & Real-World Output I/O:** Generates and parses both **Cartesian `XYZ`** and **Internal `Z-Matrix`** (`* gzmt`) inputs with isotopes, multi-fragment `Fragment=k` charge/spin pairs, frozen atoms, `ModRedundant`/`%geom` constraints and scans, automatic `GenECP`/`def2-ECP`, and live editable route/script text; loads Gaussian/ORCA `.out`/`.log`, `Z-Matrix orientation:`, `QST2/QST3`, rigid/relaxed PES scans, IRC paths, and `.hess` files.
+- **Full Opt / IRC / PES / Freq Trajectory Player, Autonomous Dipole `μ` Toggle & FWHM Spectroscopy:** Forward (`1→N`), Reverse (`N→1`), and Bounce (`1↔N`) playback with Loop, `1–120 FPS`, `1–50` frame stride, interactive scrubbing, and undoable **Adopt Frame**; user-controlled **`Dipole μ`** visibility toggle (default off); live isotope Eckart Hessian recomputation, imaginary-mode TS displacement nudging, and FWHM-adjustable **IR**, **UV-Vis**, and **ECD** spectra with CSV/PNG export.
+
+---
+
+## Previous Release Highlights (v1.0.1)
 
 ### New Features
 - **Interactive Circular-Arc Midpoint Curvature Handle:** Selecting any preset circular-arc arrow (`90°`/`120°`/`180°`/`270°`, CW/CCW) reveals a midpoint handle directly on the curve so you can smoothly bend the arc across either side of the chord (hold `Shift` to snap to preset sweep angles).
@@ -101,6 +117,10 @@ Implemented in modern **C++20** with **Qt 6**, the software combines a multi-cor
 | **W3C SVG 1.1** (`.svg`) | No | Supported (GUI & CLI `--export`) | Supported | No | File export outputs exact **1:1 physical `pt`** dimensions (`width`/`height` strictly matching `viewBox` and journal bond-length presets) with text converted to `<path>` outlines by default; clipboard SVG uses a 2.4× presentation scale for direct pasting into manuscripts or slides. |
 | **Multi-Page Vector PDF** (`.pdf`) | No | Supported (GUI & CLI `--export`) | No | No | Natively generated via Qt `QPdfWriter` at 72 pt/in. |
 | **Raster PNG / JPG** | No | Supported (GUI & CLI, up to 1200 DPI) | Supported (4K transparent PNG) | No | Unsupported CLI `--export` extensions (e.g., `.eps`) terminate with a diagnostic error and a non-zero exit code. |
+| **Gaussian Input** (`.gjf`, `.com`) | Supported (3D Workbench) | Supported (Cartesian `XYZ` & symbolic `Z-Matrix`) | Supported (live text) | No | Supports `Bq` / `El-Bq` / `X`, `Iso=`, `Fragment=k`, `-1` freeze flags, `ModRedundant` constraints/scans, `GenECP`, `geom=connectivity`, symbolic variables, and `QST2`/`QST3`. |
+| **ORCA Input** (`.inp`) | Supported (`* xyz` & `* gzmt`) | Supported (`* xyz` & `* gzmt`) | Supported (live text) | No | Supports `DA` / `El:`, `Sym(frag)`, `M = <mass>`, `%pal`, per-core `%maxcore`, `%geom` 0-based constraints/scans, and `def2-ECP`. |
+| **Gaussian / ORCA Outputs & Trajectories** (`.out`, `.log`, `.xyz`, `.hess`) | Supported (3D Workbench) | `.xyz` export | — | No | Parses Opt (4-criterion convergence), rigid/relaxed PES Scan, IRC, vibrational modes, analytical `.hess`, Mulliken charges, dipole vector, and TD-DFT UV-Vis/ECD states. |
+| **Wavefunction & Volumetric Files** (`.fchk`, `.fch`, `.molden`, `.molden.input`, `.cub`, `.cube`, `.chk`, `.gbw`) | Supported (Plugin Architecture) | — | — | No | Native C++20 readers for `.fchk`, `.molden`, and `.cube`; binary `.chk` and `.gbw` automatically invoke local `formchk` or version-matched `orca_2mkl` when installed. |
 
 **Additional Technical Notes:**
 - **Exact Mass:** Uses standard IUPAC monoisotopic atomic masses for common elements and isotopes, falling back to an approximate formula for unlisted rare isotopes.

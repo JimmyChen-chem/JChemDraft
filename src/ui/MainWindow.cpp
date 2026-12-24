@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "MainWindow.hpp"
+#include "../ui3d/Mol3DColorPrefsWidget.hpp"
+#include "../ui3d/Mol3DWorkbenchWindow.hpp"
+#include <QTabWidget>
+#include "../mol3d/Builder2DTo3D.hpp"
 #include "../core/ClipboardCodec.hpp"
 #include "../core/IoOpenBabel.hpp"
 #include "../core/Stoichiometry.hpp"
@@ -80,7 +84,7 @@ bool canAcceptCanvasDropMime(const QMimeData* md) {
             if (ext == QLatin1String("cdxml") || ext == QLatin1String("mol") || ext == QLatin1String("sdf") ||
                 ext == QLatin1String("png") || ext == QLatin1String("jpg") || ext == QLatin1String("jpeg") ||
                 ext == QLatin1String("webp") || ext == QLatin1String("bmp") || ext == QLatin1String("gif") ||
-                ext == QLatin1String("svg")) {
+                ext == QLatin1String("svg") || MainWindow::is3DOrQuantumDocumentPath(u.toLocalFile())) {
                 return true;
             }
         }
@@ -895,8 +899,146 @@ void MainWindow::updateRightDrawer() {
     drawerAction_->setToolTip(visible ? i18n::tr(language_, "隐藏右侧快捷栏") : drawerAction_->text());
 }
 
+bool MainWindow::is3DOrQuantumDocumentPath(const QString& path) {
+    const QFileInfo fi(path);
+    const QString fn = fi.fileName().toLower();
+    const QString ext = fi.suffix().toLower();
+    if (fn == QLatin1String("xtbopt.log") || fn.endsWith(QLatin1String(".molden.input")) ||
+        fn.endsWith(QLatin1String(".orca.json"))) {
+        return true;
+    }
+    return ext == QLatin1String("xyz") || ext == QLatin1String("trj") || ext == QLatin1String("allxyz") ||
+           ext == QLatin1String("gjf") || ext == QLatin1String("com") || ext == QLatin1String("inp") ||
+           ext == QLatin1String("out") || ext == QLatin1String("log") || ext == QLatin1String("pdb") ||
+           ext == QLatin1String("fchk") || ext == QLatin1String("fch") || ext == QLatin1String("chk") ||
+           ext == QLatin1String("gbw") || ext == QLatin1String("molden") || ext == QLatin1String("wfn") ||
+           ext == QLatin1String("wfx") || ext == QLatin1String("cube") || ext == QLatin1String("cub") ||
+           ext == QLatin1String("hess");
+}
+
+ui3d::Mol3DWorkbenchWindow* MainWindow::spawnConnected3DWorkbench() {
+    const bool forceSw = (sharedVkInstance_ == nullptr);
+    auto* wb = new ui3d::Mol3DWorkbenchWindow(sharedVkInstance_, forceSw, GpuPowerPreference::AutoAdaptive, nullptr);
+    wb->setAttribute(Qt::WA_DeleteOnClose, true);
+    QPointer<MainWindow> self(this);
+    connect(wb, &ui3d::Mol3DWorkbenchWindow::projectTo2DCanvasRequested, this, [self](const ChemGraph& g2) {
+        if (!self || g2.atoms().empty()) return;
+        self->commitActiveInlineEditor();
+        self->controller_->undoStack().pushState(self->controller_->graph());
+        self->controller_->clearSelection();
+        Vec2 center = self->controller_->pages().pageRect(0, 0).center();
+        Rect2D pb = g2.computeBounds();
+        self->controller_->graph().mergeSubgraphWithSelection(g2, center - pb.center());
+        IoChemBridge::refreshAutoCIP(self->controller_->graph(), self->controller_->style().fontSizePt);
+        emit self->controller_->sceneChanged();
+        self->raise();
+        self->activateWindow();
+    });
+    connect(wb, &ui3d::Mol3DWorkbenchWindow::insert3DRenderInto2DCanvasRequested, this, [self](const QImage& img) {
+        if (!self || img.isNull()) return;
+        self->handleDroppedImageData(QByteArray{}, img, std::nullopt);
+        self->raise();
+        self->activateWindow();
+    });
+    return wb;
+}
+
+ui3d::Mol3DWorkbenchWindow* MainWindow::open3DOrQuantumFileInWorkbench(const QString& path, MainWindow* ownerWindow) {
+    MainWindow* host = ownerWindow ? ownerWindow : activeDocumentWindow();
+    ui3d::Mol3DWorkbenchWindow* wb = host
+        ? host->spawnConnected3DWorkbench()
+        : new ui3d::Mol3DWorkbenchWindow(sharedVkInstance_, sharedVkInstance_ == nullptr);
+    if (!host) wb->setAttribute(Qt::WA_DeleteOnClose, true);
+    wb->show();
+    if (!wb->openAny3DOrQuantumFile(path, false, /*closeWindowOnAsyncFailure=*/true)) {
+        wb->close();
+        return nullptr;
+    }
+    wb->raise();
+    wb->activateWindow();
+    return wb;
+}
+
+void MainWindow::onOpen3DOrQuantumFileDialog() {
+    commitActiveInlineEditor();
+    QString filter = i18n::tr(
+        language_,
+        "全部支持的 3D 与量化文件 (*.xyz *.gjf *.com *.inp *.out *.log *.fchk *.fch *.chk *.gbw *.molden *.input *.json *.wfn *.wfx *.cube *.cub *.hess *.mol *.sdf *.pdb);;"
+        "量化输出与结构 (*.out *.log *.gjf *.com *.inp *.xyz *.mol *.sdf *.pdb);;"
+        "波函数与检查点 (*.fchk *.fch *.chk *.gbw *.molden *.input *.json *.wfn *.wfx *.cube *.cub *.hess)");
+    QString path = QFileDialog::getOpenFileName(
+        this, i18n::tr(language_, "打开 3D 分子结构、量化输出或波函数文件"), QString(), filter);
+    if (!path.isEmpty()) {
+        open3DOrQuantumFileInWorkbench(path, this);
+    }
+}
+
+void MainWindow::onOpenSelectionIn3DWorkbench() {
+    commitActiveInlineEditor();
+    std::unordered_set<uint32_t> selAtoms = controller_->overlay().sel.atoms;
+    for (uint32_t bid : controller_->overlay().sel.bonds) {
+        if (const Bond* b = controller_->graph().findBond(bid)) {
+            selAtoms.insert(b->atomA);
+            selAtoms.insert(b->atomB);
+        }
+    }
+
+    if (controller_->graph().atoms().empty()) {
+        auto* wb = spawnConnected3DWorkbench();
+        wb->show();
+        wb->raise();
+        wb->activateWindow();
+        return;
+    }
+
+    mol3d::Build3DOptions bOpts;
+    bOpts.addExplicitHydrogens = true;
+    bOpts.capSeveredSelectionBondsWithHydrogen = true;
+    bOpts.enforce2DStereo = true;
+    bOpts.optimizeWithUff = true;
+    auto res = mol3d::Builder2DTo3D::convertFrom2D(controller_->graph(), selAtoms, bOpts);
+    if (!res.success) {
+        if (!res.allStereoVerified && !res.document.atoms.empty()) {
+            const QString detail = i18n::coreMessage(language_, res.warningMessage.empty() ? res.errorMessage : res.warningMessage);
+            auto ans = QMessageBox::question(
+                this,
+                i18n::tr(language_, "立体化学几何张力确认"),
+                i18n::tr(language_, "部分高张力或冲突立体中心未能全部满足目标构型：\n%1\n\n是否仍要在 3D 工作台中打开该近似三维结构？")
+                    .arg(detail),
+                QMessageBox::Yes | QMessageBox::No,
+                QMessageBox::No);
+            if (ans != QMessageBox::Yes) {
+                return;
+            }
+        } else {
+            QMessageBox::warning(this, i18n::tr(language_, "2D 转 3D 建模失败"),
+                                 i18n::coreMessage(language_, res.errorMessage));
+            return;
+        }
+    }
+
+    auto* wb = spawnConnected3DWorkbench();
+    wb->setDocument(std::move(res.document), true);
+    wb->show();
+    wb->raise();
+    wb->activateWindow();
+    if (hintLabel_) {
+        if (res.allStereoVerified) {
+            hintLabel_->setText(i18n::tr(language_, "已在 3D 建模与量子化学工作台中打开 (%1 个三维原子，保留手性与顺反构型)")
+                                    .arg(wb->document().atoms.size()));
+        } else {
+            hintLabel_->setText(i18n::tr(language_, "已在 3D 工作台中打开 (%1 个三维原子；注意: 部分高张力/冲突立体中心未能全部满足)")
+                                    .arg(wb->document().atoms.size()));
+        }
+    }
+}
+
 MainWindow* MainWindow::openDocumentInBestWindow(const QString& path, MainWindow* preferred) {
     if (path.isEmpty()) return nullptr;
+    if (is3DOrQuantumDocumentPath(path)) {
+        open3DOrQuantumFileInWorkbench(path, preferred);
+        return preferred;
+    }
     const QString canon = QFileInfo(path).canonicalFilePath();
     // Already open somewhere? Just bring that window forward instead of opening a second copy.
     for (MainWindow* mw : documentWindows()) {
@@ -1665,6 +1807,8 @@ void MainWindow::buildMenus() {
     });
     fileMenu->addSeparator();
     fileMenu->addAction(i18n::tr(language_, "打开 (.cdxml / .mol / .sdf)..."), QKeySequence::Open, this, &MainWindow::onOpenDocument);
+    fileMenu->addAction(i18n::tr(language_, "打开 3D 结构 / 量化输出 / 波函数文件 (.gjf/.inp/.out/.fchk/.chk/.gbw)…"),
+                        this, &MainWindow::onOpen3DOrQuantumFileDialog);
     fileMenu->addAction(i18n::tr(language_, "保存 (.cdxml / .mol)"), QKeySequence::Save, this, &MainWindow::onSaveCdxmlDocument);
     fileMenu->addAction(i18n::tr(language_, "另存为..."), this, [this]() {
         const QString keep = currentFilePath_;
@@ -1716,6 +1860,15 @@ void MainWindow::buildMenus() {
     editMenu->addAction(settings);
 
     QMenu* structMenu = menuBar()->addMenu(i18n::tr(language_, "结构与高阶化学 (&S)"));
+#if defined(Q_OS_MACOS)
+    const QKeySequence open3DShortcut(Qt::CTRL | Qt::ALT | Qt::Key_3); // Option+Cmd+3 (avoids macOS Cmd+Shift+3 screenshot)
+#else
+    const QKeySequence open3DShortcut(Qt::CTRL | Qt::SHIFT | Qt::Key_3);
+#endif
+    structMenu->addAction(i18n::tr(language_, "在独立 3D 建模与量子化学工作台中打开 (三维建模 / 轨道 / 光谱)…"),
+                          open3DShortcut,
+                          this, &MainWindow::onOpenSelectionIn3DWorkbench);
+    structMenu->addSeparator();
     structMenu->addAction(i18n::tr(language_, "一键 2D 结构规整美化 — 支持局部选中美化且绝不翻转骨架 (Clean Up 2D)"),
                           QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K),
                           controller_, &ChemCanvasController::cleanUpStructure2D);
@@ -1849,14 +2002,21 @@ void MainWindow::buildMenus() {
 }
 
 void MainWindow::showSettings() {
+    const auto saved3DColors = gpu3d::Mol3DColorPreferences::instance().snapshot();
+
     QDialog dialog(this);
     dialog.setWindowTitle(i18n::tr(language_, "设置… / Settings"));
-    dialog.setMinimumWidth(460);
-    auto* layout = new QVBoxLayout(&dialog);
+    dialog.setMinimumWidth(560);
+    auto* rootLay = new QVBoxLayout(&dialog);
+    rootLay->setSpacing(10);
+
+    auto* prefsTabs = new QTabWidget(&dialog);
+    auto* generalPage = new QWidget(prefsTabs);
+    auto* layout = new QVBoxLayout(generalPage);
     layout->setSpacing(10);
 
     // 1. Language Group
-    auto* langGroup = new QGroupBox(i18n::tr(language_, "界面语言 / Language"), &dialog);
+    auto* langGroup = new QGroupBox(i18n::tr(language_, "界面语言 / Language"), generalPage);
     auto* langLay = new QVBoxLayout(langGroup);
     QButtonGroup choices(&dialog);
     using Preference = i18n::LanguagePreference;
@@ -1872,7 +2032,7 @@ void MainWindow::showSettings() {
     layout->addWidget(langGroup);
 
     // 2. Software Updates Group (non-hardcoded GitHub Releases API + Chinese proxy guidance)
-    auto* updGroup = new QGroupBox(i18n::tr(language_, "软件更新"), &dialog);
+    auto* updGroup = new QGroupBox(i18n::tr(language_, "软件更新"), generalPage);
     auto* updLay = new QVBoxLayout(updGroup);
     updLay->setSpacing(6);
 
@@ -1966,8 +2126,33 @@ void MainWindow::showSettings() {
         }
     });
 
+    // 3. External Quantum Chemistry Tools (xTB / Gaussian formchk / ORCA)
+    auto* qmGroup = new QGroupBox(i18n::tr(language_, "3D 量化外部工具路径 (可选：用于直读 .chk/.gbw 与运行 xTB)"), generalPage);
+    auto* qmForm = new QFormLayout(qmGroup);
+    auto settingsObj = uiSettings();
+    auto* xtbPathEdit = new QLineEdit(settingsObj.value("qm/xtbPath").toString(), qmGroup);
+    xtbPathEdit->setPlaceholderText(QStringLiteral("xtb (GFN2-xTB / GFN-FF)"));
+    auto* formchkPathEdit = new QLineEdit(settingsObj.value("qm/formchkPath").toString(), qmGroup);
+    formchkPathEdit->setPlaceholderText(i18n::tr(language_, "formchk (Gaussian .chk 自动转换)"));
+    auto* orca2jsonPathEdit = new QLineEdit(settingsObj.value("qm/orca2jsonPath").toString(), qmGroup);
+    orca2jsonPathEdit->setPlaceholderText(i18n::tr(language_, "orca_2json (ORCA 6 .gbw 自动转换)"));
+    auto* orca2mklPathEdit = new QLineEdit(settingsObj.value("qm/orca2mklPath").toString(), qmGroup);
+    orca2mklPathEdit->setPlaceholderText(i18n::tr(language_, "orca_2mkl (ORCA 5/6 .gbw 自动转换)"));
+    qmForm->addRow(QStringLiteral("xtb:"), xtbPathEdit);
+    qmForm->addRow(QStringLiteral("formchk:"), formchkPathEdit);
+    qmForm->addRow(QStringLiteral("orca_2json:"), orca2jsonPathEdit);
+    qmForm->addRow(QStringLiteral("orca_2mkl:"), orca2mklPathEdit);
+    layout->addWidget(qmGroup);
+    layout->addStretch(1);
+
+    prefsTabs->addTab(generalPage, i18n::tr(language_, "常规与量化工具 / General"));
+    auto* colorPage = new ui3d::Mol3DColorPrefsWidget(
+        gpu3d::Mol3DMaterialPreset::StudioMatte, /*persistImmediately=*/false, prefsTabs);
+    prefsTabs->addTab(colorPage, i18n::tr(language_, "颜色 / Color"));
+    rootLay->addWidget(prefsTabs, 1);
+
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    layout->addWidget(buttons);
+    rootLay->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, [&dialog, apiEdit, this]() {
         const QString trimmed = apiEdit->text().trimmed();
         if (!trimmed.isEmpty() && !UpdateChecker::isValidApiEndpointUrl(QUrl(trimmed))) {
@@ -1982,10 +2167,22 @@ void MainWindow::showSettings() {
     const int rc = dialog.exec();
     disconnect(finishConn);
     settingsUpdateReqId_ = 0;
-    if (rc != QDialog::Accepted) return;
+    if (rc != QDialog::Accepted) {
+        gpu3d::Mol3DColorPreferences::instance().restoreSnapshot(saved3DColors, /*persist=*/false);
+        return;
+    }
+
+    gpu3d::Mol3DColorPreferences::instance().saveToSettings();
 
     UpdateChecker::setAutoCheckEnabled(autoCheckBox->isChecked());
     UpdateChecker::setConfiguredApiUrl(apiEdit->text().trimmed());
+    {
+        auto sSave = uiSettings();
+        sSave.setValue("qm/xtbPath", xtbPathEdit->text().trimmed());
+        sSave.setValue("qm/formchkPath", formchkPathEdit->text().trimmed());
+        sSave.setValue("qm/orca2jsonPath", orca2jsonPathEdit->text().trimmed());
+        sSave.setValue("qm/orca2mklPath", orca2mklPathEdit->text().trimmed());
+    }
 
     const auto selected = static_cast<Preference>(choices.checkedId());
     if (selected == i18n::preference()) return;
@@ -2211,6 +2408,10 @@ void MainWindow::handleDroppedUrls(const QList<QUrl>& urls, std::optional<QPoint
         const QString localPath = u.toLocalFile();
         if (!QFileInfo::exists(localPath)) continue;
         const QString ext = QFileInfo(localPath).suffix().toLower();
+        if (is3DOrQuantumDocumentPath(localPath)) {
+            open3DOrQuantumFileInWorkbench(localPath, this);
+            continue;
+        }
         if (ext == QLatin1String("cdxml") || ext == QLatin1String("mol") || ext == QLatin1String("sdf")) {
             openDocumentInBestWindow(localPath, this);
             continue;
@@ -2970,6 +3171,16 @@ QWidget* MainWindow::buildTopStudioBars() {
     btnCopyAs->setMenu(topCopyMenu);
     group->addWidget(btnCopyAs);
 
+    auto* btn3DWorkbench = new QPushButton(i18n::tr(language_, "3D 建模与量子工作台"), container);
+    btn3DWorkbench->setFixedHeight(26);
+    btn3DWorkbench->setFocusPolicy(Qt::NoFocus);
+    btn3DWorkbench->setToolTip(i18n::tr(language_, "将圈选或画布中的 2D 结构在独立 3D 建模与 Vulkan 轨道工作台中打开"));
+    btn3DWorkbench->setStyleSheet(
+        "QPushButton { background-color:#0284C7; color:#FFFFFF; font-weight:600; border:1px solid #0369A1; border-radius:6px; padding:0px 11px; }"
+        "QPushButton:hover { background-color:#0369A1; border-color:#075985; }");
+    connect(btn3DWorkbench, &QPushButton::clicked, this, &MainWindow::onOpenSelectionIn3DWorkbench);
+    group->addWidget(btn3DWorkbench);
+
     auto* btnExport = new QPushButton(i18n::tr(language_, "导出 SVG / PDF / PNG"), container);
     btnExport->setIcon(VectorIconFactory::makeExportActionIcon(QColor(0xFF, 0xFF, 0xFF)));
     btnExport->setIconSize(QSize(14, 14));
@@ -3024,6 +3235,35 @@ QWidget* MainWindow::buildLeftToolPalette() {
     btnMarquee_ = makeExpBtn(ToolIconId::SelectMarquee,
         i18n::tr(language_, "矩形方框选取 (M)\n• 完整支持框选分子、文本框、立体构型标识、箭头、方括号、圆弧、轨道与 TLC 板！"));
     connect(btnMarquee_, &QToolButton::clicked, this, [this]() { controller_->setActiveTool(ActiveTool::SelectMarquee); });
+
+    // Prominent 3D Modeling & Quantum Workbench Launcher right below Selection!
+    btnLaunch3DWorkbench_ = new QToolButton(panel);
+    btnLaunch3DWorkbench_->setObjectName("btnLaunch3DWorkbench");
+    btnLaunch3DWorkbench_->setFocusPolicy(Qt::NoFocus);
+    btnLaunch3DWorkbench_->setCheckable(false);
+    btnLaunch3DWorkbench_->setFixedSize(40, 38);
+    btnLaunch3DWorkbench_->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+    btnLaunch3DWorkbench_->setIcon(VectorIconFactory::make(ToolIconId::Workbench3D, QColor(0xFF, 0xFF, 0xFF)));
+    btnLaunch3DWorkbench_->setIconSize(QSize(19, 19));
+    btnLaunch3DWorkbench_->setText(i18n::tr(language_, "3D建模"));
+    btnLaunch3DWorkbench_->setToolTip(i18n::tr(
+        language_,
+        "进入 3D 分子建模与量子化学工作台\n"
+        "• 圈选或绘制 2D 结构后点击：自动保留手性与顺反构型生成三维模型并在独立窗口打开\n"
+        "• 空白画布点击：直接打开 3D 建模、Vulkan 轨道渲染与 Gaussian/ORCA 输入工作台"));
+    btnLaunch3DWorkbench_->setStyleSheet(
+        "QToolButton#btnLaunch3DWorkbench {"
+        "  background-color: #0284C7; color: #FFFFFF; border: 1px solid #0369A1;"
+        "  border-radius: 7px; font-size: 9px; font-weight: 700; padding: 2px 1px 1px 1px;"
+        "}"
+        "QToolButton#btnLaunch3DWorkbench:hover {"
+        "  background-color: #0369A1; color: #FFFFFF; border: 1px solid #075985;"
+        "}"
+        "QToolButton#btnLaunch3DWorkbench:pressed {"
+        "  background-color: #075985; color: #FFFFFF;"
+        "}");
+    connect(btnLaunch3DWorkbench_, &QToolButton::clicked, this, &MainWindow::onOpenSelectionIn3DWorkbench);
+    v->addWidget(btnLaunch3DWorkbench_);
 
     // Rotate the molecular structure in 3D on the canvas.
     btnPerspective3D_ = makeExpBtn(ToolIconId::Perspective3D,
@@ -4477,6 +4717,8 @@ void MainWindow::onCanvasContextMenu(QPointF localPx, QPoint globalPos) {
     }
 
     if (!controller_->overlay().sel.atoms.empty() || hit.kind == HitKind::Atom || hit.kind == HitKind::Bond) {
+        menu.addAction(i18n::tr(language_, "在独立 3D 建模与量子化学工作台中打开选中结构…"),
+                       this, &MainWindow::onOpenSelectionIn3DWorkbench);
         menu.addAction(i18n::tr(language_, "在结构下方生成 IUPAC 系统命名 (Ctrl+N)"), this, &MainWindow::onGenerateIupacCaptionBelowSelection);
         menu.addSeparator();
     }
@@ -5657,7 +5899,7 @@ void MainWindow::onOpenDocument() {
     commitActiveInlineEditor();
     QString path = QFileDialog::getOpenFileName(
         this, i18n::tr(language_, "打开化学文档"), QString(),
-        i18n::tr(language_, "化学绘图文档 (*.cdxml *.mol *.sdf);;CDXML (*.cdxml);;MDL Molfile/SDF (*.mol *.sdf)"));
+        i18n::tr(language_, "全部化学与量化文件 (*.cdxml *.mol *.sdf *.xyz *.gjf *.com *.inp *.out *.log *.fchk *.fch *.chk *.gbw *.molden *.input *.json *.wfn *.wfx *.cube *.cub *.hess *.pdb);;化学绘图文档 (*.cdxml *.mol *.sdf);;3D 结构与量化波函数 (*.xyz *.gjf *.com *.inp *.out *.log *.fchk *.fch *.chk *.gbw *.molden *.wfn *.wfx *.cube *.hess *.pdb)"));
     if (path.isEmpty()) return;
     // One document per window: an untouched blank window is reused, otherwise the file opens in a new window
     openDocumentInBestWindow(path, this);

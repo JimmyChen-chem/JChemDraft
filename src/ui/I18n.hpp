@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <QObject>
 #include <QSettings>
 #include <QString>
 #include <string>
@@ -28,5 +29,9 @@ QString tr(Language language, const char* zhUtf8);
 
 // Localize diagnostics from the chemistry engine at the UI boundary.
 QString coreMessage(Language language, const std::string& message);
+
+// Inspects a top-level window/dialog and all descendant widgets/actions/tabs/tables in English mode
+// (compiled in both Debug and Release for CTest & JCHEMDRAFT_I18N_REPORT=1 verification).
+int inspectUi(QObject* root, bool logEachUntranslated = true);
 
 } // namespace xdc::i18n

@@ -1,0 +1,227 @@
+#version 450
+// SPDX-FileCopyrightText: 2026 Jimmy Chen
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Vulkan 1.2 Compute Shader for Canonical GTO Wavefunction, Electron Density, and Coulomb ESP Evaluation.
+// Workgroup size = 8 x 4 x 4 = 128 invocations (strictly within Vulkan 1.2 guaranteed minimum 128 limit).
+
+layout(local_size_x = 8, local_size_y = 4, local_size_z = 4) in;
+
+// Canonical Cartesian-expanded shell descriptor (32 bytes = 2 x vec4)
+struct GpuBasisShell {
+    vec4 centerCutoff; // xyz = shell center in Bohr, w = cutoffRadiusSq in Bohr^2
+    uvec4 metadata;    // x = angularMomentum L (0..4), y = primOffset, z = primCount, w = weightOffset
+};
+
+// Primitive radial term (16 bytes = vec4): rad += coeffRadial * exp(-exponent * r2)
+struct GpuPrimitive {
+    vec4 data; // x = exponent (Bohr^-2), y = coeffRadial (pre-folded with d_k * K_L(alpha_k)), z = auxX/Z_eff, w = auxY
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer ShellBuffer {
+    GpuBasisShell shells[];
+} b_shells;
+
+layout(std430, set = 0, binding = 1) readonly buffer PrimitiveBuffer {
+    GpuPrimitive prims[];
+} b_prims;
+
+// Mode 0 (Single MO): weights[shell.weightOffset + compIdx] for compIdx in 0 .. nCart(L)-1
+// Mode 1 (Batched Density): weights[moIdx * totalCartStride + shell.weightOffset + compIdx],
+//                           followed by occupations[moIdx] at occOffset + moIdx
+// Mode 2 (Coulomb ESP at surface vertices): weights holds packed surface vertex positions (x,y,z,pad in Bohr)
+//                                           and prims holds nuclear charges + voxel density samples!
+layout(std430, set = 0, binding = 2) readonly buffer WeightBuffer {
+    float weights[];
+} b_weights;
+
+layout(std430, set = 0, binding = 3) writeonly buffer OutputGridBuffer {
+    float outField[];
+} b_out;
+
+layout(push_constant) uniform GridPushConstants {
+    vec4 origin;          // xyz = grid origin o' in Bohr, w = dV_or_regSq
+    vec4 axisX;           // xyz = step vector a' in Bohr
+    vec4 axisY;           // xyz = step vector b' in Bohr
+    vec4 axisZ;           // xyz = step vector c' in Bohr
+    uvec4 dimsAndMode;    // x = Nx, y = Ny, z = Nz, w = mode (0=MO, 1=Density, 2=ESP_Vertices)
+    uvec4 counts;         // x = shellCount, y = batchCount, z = totalCartStride, w = occOffsetOrZOffset
+} pc;
+
+float evalCartesianPoly(uint L, vec3 d, uint baseOffset) {
+    if (L == 0u) {
+        return b_weights.weights[baseOffset];
+    }
+    float x = d.x, y = d.y, z = d.z;
+    if (L == 1u) {
+        return b_weights.weights[baseOffset + 0u] * x
+             + b_weights.weights[baseOffset + 1u] * y
+             + b_weights.weights[baseOffset + 2u] * z;
+    }
+    float xx = x * x, yy = y * y, zz = z * z;
+    if (L == 2u) {
+        // Canonical 6D order: XX, YY, ZZ, XY, XZ, YZ
+        return b_weights.weights[baseOffset + 0u] * xx
+             + b_weights.weights[baseOffset + 1u] * yy
+             + b_weights.weights[baseOffset + 2u] * zz
+             + b_weights.weights[baseOffset + 3u] * (x * y)
+             + b_weights.weights[baseOffset + 4u] * (x * z)
+             + b_weights.weights[baseOffset + 5u] * (y * z);
+    }
+    if (L == 3u) {
+        // Canonical 10F order: XXX, YYY, ZZZ, XYY, XXY, XXZ, XZZ, YZZ, YYZ, XYZ
+        return b_weights.weights[baseOffset + 0u] * (xx * x)
+             + b_weights.weights[baseOffset + 1u] * (yy * y)
+             + b_weights.weights[baseOffset + 2u] * (zz * z)
+             + b_weights.weights[baseOffset + 3u] * (x * yy)
+             + b_weights.weights[baseOffset + 4u] * (xx * y)
+             + b_weights.weights[baseOffset + 5u] * (xx * z)
+             + b_weights.weights[baseOffset + 6u] * (x * zz)
+             + b_weights.weights[baseOffset + 7u] * (y * zz)
+             + b_weights.weights[baseOffset + 8u] * (yy * z)
+             + b_weights.weights[baseOffset + 9u] * (x * y * z);
+    }
+    // Canonical 15G order: XXXX, YYYY, ZZZZ, XXXY, XXXZ, XYYY, YYYZ, XZZZ, YZZZ, XXYY, XXZZ, YYZZ, XXYZ, XYYZ, XYZZ
+    float xxx = xx * x, yyy = yy * y, zzz = zz * z;
+    return b_weights.weights[baseOffset +  0u] * (xx * xx)
+         + b_weights.weights[baseOffset +  1u] * (yy * yy)
+         + b_weights.weights[baseOffset +  2u] * (zz * zz)
+         + b_weights.weights[baseOffset +  3u] * (xxx * y)
+         + b_weights.weights[baseOffset +  4u] * (xxx * z)
+         + b_weights.weights[baseOffset +  5u] * (x * yyy)
+         + b_weights.weights[baseOffset +  6u] * (yyy * z)
+         + b_weights.weights[baseOffset +  7u] * (x * zzz)
+         + b_weights.weights[baseOffset +  8u] * (y * zzz)
+         + b_weights.weights[baseOffset +  9u] * (xx * yy)
+         + b_weights.weights[baseOffset + 10u] * (xx * zz)
+         + b_weights.weights[baseOffset + 11u] * (yy * zz)
+         + b_weights.weights[baseOffset + 12u] * (xx * y * z)
+         + b_weights.weights[baseOffset + 13u] * (x * yy * z)
+         + b_weights.weights[baseOffset + 14u] * (x * y * zz);
+}
+
+void main() {
+    uint mode = pc.dimsAndMode.w;
+
+    if (mode == 2u) {
+        // Mode 2: 1D parallel Wavefunction Coulomb ESP evaluation using all 128 threads (8x4x4) per workgroup!
+        uint groupLinear = gl_WorkGroupID.x + gl_WorkGroupID.y * gl_NumWorkGroups.x;
+        uint vid = groupLinear * 128u + gl_LocalInvocationIndex;
+        if (vid >= pc.dimsAndMode.x) return;
+        uint vBase = vid * 3u;
+        vec3 rv = vec3(b_weights.weights[vBase], b_weights.weights[vBase + 1u], b_weights.weights[vBase + 2u]);
+
+        float nucPot = 0.0;
+        // Nuclear attraction: shells[0 .. shellCount-1] store (Rx, Ry, Rz, Z_eff)
+        uint nAtoms = pc.counts.x;
+        for (uint a = 0u; a < nAtoms; ++a) {
+            vec4 atom = b_shells.shells[a].centerCutoff;
+            vec3 diff = rv - atom.xyz;
+            float dist = sqrt(max(1e-8, dot(diff, diff)));
+            nucPot += atom.w / dist;
+        }
+        // Electronic repulsion integral over nuclear-refined + diffuse-converged density samples stored in prims[0 .. batchCount-1],
+        // with each sample's exact equivalent-sphere radius rEq_s stored in b_weights.weights[pc.counts.w + s].
+        // Uses exact Newton Shell Theorem 1/r outside r >= rEq_s (zero far-field softening bias!)
+        // and C1-continuous uniform-ball potential inside r < rEq_s, with 64-sample blocked summation.
+        uint nSamples = pc.counts.y;
+        uint rEqBaseOffset = pc.counts.w;
+        float fallbackREq = max(1e-4, pc.origin.w);
+        precise float elecPot = 0.0;
+        for (uint sBase = 0u; sBase < nSamples; sBase += 64u) {
+            uint sEnd = min(nSamples, sBase + 64u);
+            float blockSum = 0.0;
+            for (uint s = sBase; s < sEnd; ++s) {
+                vec4 qv = b_prims.prims[s].data;
+                float rEq = (rEqBaseOffset > 0u) ? max(1e-4, b_weights.weights[rEqBaseOffset + s]) : fallbackREq;
+                float rEqSq = rEq * rEq;
+                vec3 diff = rv - qv.xyz;
+                float d2 = dot(diff, diff);
+                if (d2 >= rEqSq) {
+                    blockSum += qv.w / sqrt(d2);
+                } else {
+                    blockSum += qv.w * (1.5 - 0.5 * (d2 / rEqSq)) / rEq;
+                }
+            }
+            elecPot += blockSum;
+        }
+        b_out.outField[vid] = nucPot - elecPot;
+        return;
+    }
+
+    uint ix = gl_GlobalInvocationID.x;
+    uint iy = gl_GlobalInvocationID.y;
+    uint iz = gl_GlobalInvocationID.z + pc.counts.w; // counts.w = zSlabStart in Mode 0, 0 in Mode 1
+    uint Nx = pc.dimsAndMode.x;
+    uint Ny = pc.dimsAndMode.y;
+    uint Nz = pc.dimsAndMode.z;
+    if (ix >= Nx || iy >= Ny || gl_GlobalInvocationID.z >= Nz) return;
+
+    vec3 pos = pc.origin.xyz
+             + float(ix) * pc.axisX.xyz
+             + float(iy) * pc.axisY.xyz
+             + float(iz) * pc.axisZ.xyz;
+
+    uint outIdx = (ix * Ny + iy) * Nz + gl_GlobalInvocationID.z;
+    uint nShells = pc.counts.x;
+
+    if (mode == 0u) {
+        // Mode 0: Single Molecular Orbital psi(r)
+        float psi = 0.0;
+        for (uint s = 0u; s < nShells; ++s) {
+            vec4 cc = b_shells.shells[s].centerCutoff;
+            vec3 d = pos - cc.xyz;
+            float r2 = dot(d, d);
+            if (r2 > cc.w) continue;
+
+            uvec4 meta = b_shells.shells[s].metadata;
+            float rad = 0.0;
+            uint pStart = meta.y;
+            uint pEnd = pStart + meta.z;
+            for (uint p = pStart; p < pEnd; ++p) {
+                vec2 ep = b_prims.prims[p].data.xy;
+                rad += ep.y * exp(-ep.x * r2);
+            }
+            psi += rad * evalCartesianPoly(meta.x, d, meta.w);
+        }
+        b_out.outField[outIdx] = psi;
+    } else {
+        // Mode 1: Batched Electron Density or Spin Density sum_m occ_m * |psi_m(r)|^2
+        // Process occupied MOs in chunks of 16 registers so radial exp() is evaluated only ONCE per 16 MOs!
+        uint nMos = pc.counts.y;
+        uint stride = pc.counts.z;
+        uint occBase = nMos * stride;
+        float totalRho = 0.0;
+
+        for (uint mBase = 0u; mBase < nMos; mBase += 16u) {
+            uint mChunk = min(16u, nMos - mBase);
+            float psiAcc[16];
+            for (uint k = 0u; k < 16u; ++k) psiAcc[k] = 0.0;
+
+            for (uint s = 0u; s < nShells; ++s) {
+                vec4 cc = b_shells.shells[s].centerCutoff;
+                vec3 d = pos - cc.xyz;
+                float r2 = dot(d, d);
+                if (r2 > cc.w) continue;
+
+                uvec4 meta = b_shells.shells[s].metadata;
+                float rad = 0.0;
+                uint pStart = meta.y;
+                uint pEnd = pStart + meta.z;
+                for (uint p = pStart; p < pEnd; ++p) {
+                    vec2 ep = b_prims.prims[p].data.xy;
+                    rad += ep.y * exp(-ep.x * r2);
+                }
+                for (uint k = 0u; k < mChunk; ++k) {
+                    uint wOff = (mBase + k) * stride + meta.w;
+                    psiAcc[k] += rad * evalCartesianPoly(meta.x, d, wOff);
+                }
+            }
+            for (uint k = 0u; k < mChunk; ++k) {
+                float occ = b_weights.weights[occBase + mBase + k];
+                totalRho += occ * (psiAcc[k] * psiAcc[k]);
+            }
+        }
+        b_out.outField[outIdx] = totalRho;
+    }
+}

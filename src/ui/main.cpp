@@ -2,6 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "MainWindow.hpp"
+#include "../ui3d/AnalysisPlotsDialog.hpp"
+#include "../ui3d/Mol3DWorkbenchWindow.hpp"
+#include "../ui3d/QmInputDialog.hpp"
+#include "../gpu3d/VulkanOffscreen3D.hpp"
+#include "../gpu3d/VulkanOrbitalCompute.hpp"
+#include "../mol3d/ExtendedHuckel.hpp"
+#include "../mol3d/QmIo.hpp"
+#include "../mol3d/WavefunctionPlugins.hpp"
 #include "../core/ClipboardCodec.hpp"
 #include "../core/ParallelExecutor.hpp"
 #include "../core/UpdateChecker.hpp"
@@ -55,46 +63,17 @@ namespace {
 
 void reportEnglishUi(xdc::MainWindow* window) {
     if (xdc::i18n::current() != xdc::i18n::Language::English) return;
-    static const QRegularExpression cjk(QStringLiteral("[\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}\\p{sc=Bopomofo}]"));
-    QSet<QString> found;
-    auto check = [&](const QString& value) {
-        if (cjk.match(value).hasMatch() && !found.contains(value)) {
-            found.insert(value);
-            qInfo().noquote() << "JCHEMDRAFT_I18N_REPORT untranslated:" << value;
-        }
-    };
-    for (auto* action : window->findChildren<QAction*>()) {
-        check(action->text());
-        check(action->iconText());
-        check(action->toolTip());
-        check(action->statusTip());
-        check(action->whatsThis());
+    int totalUntranslated = xdc::i18n::inspectUi(window, true);
+    {
+        xdc::ui3d::Mol3DWorkbenchWindow wb(nullptr, true);
+        totalUntranslated += xdc::i18n::inspectUi(&wb, true);
+        xdc::ui3d::QmInputDialog qmDlg(wb.document(), {}, xdc::mol3d::QmEngineTarget::Gaussian16);
+        totalUntranslated += xdc::i18n::inspectUi(&qmDlg, true);
+        xdc::mol3d::Mol3DDocument dummyDoc = wb.document();
+        xdc::ui3d::AnalysisPlotsDialog plotsDlg(&dummyDoc);
+        totalUntranslated += xdc::i18n::inspectUi(&plotsDlg, true);
     }
-    auto widgets = window->findChildren<QWidget*>();
-    widgets.prepend(window);
-    for (auto* widget : widgets) {
-        check(widget->windowTitle());
-        check(widget->toolTip());
-        check(widget->statusTip());
-        check(widget->whatsThis());
-        check(widget->accessibleName());
-        check(widget->accessibleDescription());
-        if (auto* label = qobject_cast<QLabel*>(widget)) check(label->text());
-        if (auto* button = qobject_cast<QAbstractButton*>(widget)) check(button->text());
-        if (auto* menu = qobject_cast<QMenu*>(widget)) check(menu->title());
-        if (auto* edit = qobject_cast<QTextEdit*>(widget)) check(edit->placeholderText());
-        if (auto* edit = qobject_cast<QLineEdit*>(widget)) {
-            check(edit->placeholderText());
-            if (!qobject_cast<QFontComboBox*>(edit->parentWidget())) check(edit->text());
-        }
-        if (auto* combo = qobject_cast<QComboBox*>(widget); combo && !qobject_cast<QFontComboBox*>(combo)) {
-            for (int i = 0; i < combo->count(); ++i) {
-                check(combo->itemText(i));
-                check(combo->itemData(i, Qt::ToolTipRole).toString());
-            }
-        }
-    }
-    qInfo() << "JCHEMDRAFT_I18N_REPORT untranslated strings" << found.size()
+    qInfo() << "JCHEMDRAFT_I18N_REPORT untranslated strings" << totalUntranslated
             << "minimumSizeHint" << window->minimumSizeHint() << "sizeHint" << window->sizeHint()
             << "minimumSize" << window->minimumSize() << "window" << window->size()
             << "pristine" << window->isPristineDocument();
@@ -215,6 +194,125 @@ int main(int argc, char* argv[]) {
             QCoreApplication probeApp(argc, argv);
             xdc::i18n::initialize();
             configureBundledRuntimeEnvironment(QCoreApplication::applicationDirPath());
+
+    // Headless 3D Vulkan Orbital Compute Verification: `jchemdraft --verify-orbital-compute <wfn_file>`
+    {
+        const QStringList a = QCoreApplication::arguments();
+        const int vi = a.indexOf(QStringLiteral("--verify-orbital-compute"));
+        if (vi > 0 && vi + 1 < a.size()) {
+            const std::string wfnPath = a[vi + 1].toStdString();
+            xdc::mol3d::WavefunctionData wfn;
+            std::string err;
+            if (!xdc::mol3d::WavefunctionPluginRegistry::instance().loadWavefunctionFile(wfnPath, wfn, &err) ||
+                wfn.orbitals.empty()) {
+                std::cerr << "Failed to load wavefunction '" << wfnPath << "': " << err << '\n';
+                return 2;
+            }
+            xdc::mol3d::Mol3DDocument doc = xdc::mol3d::WavefunctionPluginRegistry::documentFromWavefunction(wfn);
+            auto rep = xdc::mol3d::WavefunctionAlignment::analyzeAttachment(doc, wfn);
+            xdc::mol3d::WavefunctionAlignment::commitAttachment(doc, wfn, rep, false);
+
+            int homo = std::max(0, wfn.findHomoIndex());
+            xdc::mol3d::VolumetricGrid3D gpuGrid = xdc::mol3d::OrbitalCpuEvaluator::makeAlignedSamplingGrid(wfn);
+            gpuGrid.nx = 97; gpuGrid.ny = 83; gpuGrid.nz = 71; // Non-cubic non-multiple-of-8 test dimensions!
+            xdc::mol3d::VolumetricGrid3D cpuGrid = gpuGrid;
+
+            xdc::gpu3d::ComputeTelemetry telem{};
+            bool gpuOk = xdc::gpu3d::VulkanOrbitalCompute::instance().evaluateMolecularOrbitalGpu(wfn, homo, gpuGrid, &telem);
+            xdc::mol3d::OrbitalCpuEvaluator::evaluateMolecularOrbital(wfn, homo, cpuGrid);
+
+            double maxDiff = 0.0, sumSq = 0.0;
+            for (size_t k = 0; k < gpuGrid.values.size() && k < cpuGrid.values.size(); ++k) {
+                double d = std::abs(double(gpuGrid.values[k]) - double(cpuGrid.values[k]));
+                maxDiff = std::max(maxDiff, d);
+                sumSq += d * d;
+            }
+            double rmsDiff = std::sqrt(sumSq / std::max<size_t>(1, cpuGrid.values.size()));
+            std::cout << "VulkanOrbitalCompute: gpuOk=" << (gpuOk ? 1 : 0)
+                      << " adapter='" << telem.adapterName << "'"
+                      << " sentinelOverwritten=" << (telem.sentinelOverwritten ? 1 : 0)
+                      << " voxels=" << telem.processedVoxels
+                      << " computeMs=" << telem.computeMs
+                      << " Tr(PS)=" << wfn.quality.electronCountTracePS
+                      << " maxOrthoErr=" << wfn.quality.maxOrthonormalityError
+                      << " maxGpuCpuDiff=" << maxDiff
+                      << " rmsGpuCpuDiff=" << rmsDiff << '\n';
+            return (gpuOk && telem.sentinelOverwritten && maxDiff < 1.0e-3) ? 0 : 3;
+        }
+    }
+
+    // Headless 3D Vulkan Offscreen Render: `jchemdraft --render-3d <in> [--with-eht-homo] --output <out.png>`
+    {
+        const QStringList a = QCoreApplication::arguments();
+        const int ri = a.indexOf(QStringLiteral("--render-3d"));
+        const int oi = a.indexOf(QStringLiteral("--output"));
+        if (ri > 0 && ri + 1 < a.size() && oi > 0 && oi + 1 < a.size()) {
+            const QString inPath = a[ri + 1];
+            const QString outPath = a[oi + 1];
+            const bool wantEht = a.contains(QStringLiteral("--with-eht-homo"));
+
+            xdc::mol3d::Mol3DDocument doc;
+            std::optional<xdc::mol3d::WavefunctionData> wfnOpt;
+            xdc::mol3d::WavefunctionData probeWfn;
+            if (xdc::mol3d::WavefunctionPluginRegistry::instance().loadWavefunctionFile(inPath.toStdString(), probeWfn, nullptr) &&
+                (!probeWfn.orbitals.empty() || !probeWfn.preloadedGrids.empty())) {
+                doc = xdc::mol3d::WavefunctionPluginRegistry::documentFromWavefunction(probeWfn);
+                auto rep = xdc::mol3d::WavefunctionAlignment::analyzeAttachment(doc, probeWfn);
+                xdc::mol3d::WavefunctionAlignment::commitAttachment(doc, probeWfn, rep, false);
+                wfnOpt = std::move(probeWfn);
+            } else {
+                std::string err;
+                if (!xdc::mol3d::QmIo::loadStructureFile(inPath.toStdString(), doc, &err)) {
+                    std::cerr << "Failed to load 3D structure '" << inPath.toStdString() << "': " << err << '\n';
+                    return 2;
+                }
+                if (wantEht) {
+                    auto eht = xdc::mol3d::ExtendedHuckelSolver::computePreview(doc);
+                    if (eht.success) {
+                        auto rep = xdc::mol3d::WavefunctionAlignment::analyzeAttachment(doc, eht.wavefunction);
+                        xdc::mol3d::WavefunctionAlignment::commitAttachment(doc, eht.wavefunction, rep, false);
+                        wfnOpt = std::move(eht.wavefunction);
+                    }
+                }
+            }
+
+            xdc::mol3d::IsosurfaceMesh3D mesh;
+            if (wfnOpt) {
+                if (!wfnOpt->orbitals.empty()) {
+                    int homo = std::max(0, wfnOpt->findHomoIndex());
+                    xdc::mol3d::VolumetricGrid3D grid = xdc::mol3d::OrbitalCpuEvaluator::makeAlignedSamplingGrid(*wfnOpt);
+                    if (!xdc::gpu3d::VulkanOrbitalCompute::instance().evaluateMolecularOrbitalGpu(*wfnOpt, homo, grid)) {
+                        xdc::mol3d::OrbitalCpuEvaluator::evaluateMolecularOrbital(*wfnOpt, homo, grid);
+                    }
+                    mesh = xdc::mol3d::MarchingCubes3D::extractIsosurface(
+                        grid, 0.04f, true, {0.13f, 0.46f, 0.89f, 0.75f}, {0.87f, 0.21f, 0.18f, 0.75f}, &wfnOpt->attachment);
+                } else if (!wfnOpt->preloadedGrids.empty()) {
+                    mesh = xdc::mol3d::MarchingCubes3D::extractIsosurface(
+                        wfnOpt->preloadedGrids.front(), 0.04f, true,
+                        {0.13f, 0.46f, 0.89f, 0.75f}, {0.87f, 0.21f, 0.18f, 0.75f}, &wfnOpt->attachment);
+                }
+            }
+
+            xdc::gpu3d::Mol3DCameraState cam;
+            cam.fitToDocument(doc);
+            xdc::gpu3d::Mol3DBuildOptions opts;
+            xdc::gpu3d::Mol3DRenderBatch batch;
+            const QSize sz(1200, 900);
+            xdc::gpu3d::Mol3DSceneBatchBuilder::buildSceneBatch(
+                doc, mesh.empty() ? nullptr : &mesh, cam, sz, opts, true, batch);
+
+            xdc::gpu3d::OffscreenRender3DTelemetry rTelem{};
+            QImage img = xdc::gpu3d::VulkanOffscreen3D::renderBatchToImage(batch, sz, &rTelem);
+            bool ok = !img.isNull() && img.save(outPath, "PNG");
+            std::cout << "Render3D: ok=" << (ok ? 1 : 0)
+                      << " vulkanGpu=" << (rTelem.renderedOnVulkanGpu ? 1 : 0)
+                      << " adapter='" << rTelem.adapterName << "'"
+                      << " spheres=" << rTelem.sphereInstances
+                      << " cylinders=" << rTelem.cylinderInstances
+                      << " meshTris=" << rTelem.meshTriangles << '\n';
+            return ok ? 0 : 2;
+        }
+    }
             auto gpus = xdc::VulkanDeviceSelector::probeAvailableGpus();
             std::cout << xdc::i18n::tr("JChemDraft (jchemdraft) — 检测到 %1 个 Vulkan 物理设备：").arg(gpus.size()).toStdString() << '\n';
             for (const auto& g : gpus) {
@@ -238,6 +336,7 @@ int main(int argc, char* argv[]) {
     xdc::ClipboardCodec::ensureNativeClipboardConvertersRegistered();
     struct AppTeardownGuard {
         ~AppTeardownGuard() {
+            xdc::gpu3d::VulkanOrbitalCompute::instance().shutdown();
             xdc::UpdateChecker::shutdown();
             xdc::ClipboardCodec::flushNativeClipboardPromises();
             xdc::ClipboardCodec::shutdownNativeClipboardConverters();
@@ -256,6 +355,125 @@ int main(int argc, char* argv[]) {
     QGuiApplication::setDesktopFileName(QStringLiteral("jchemdraft"));
 
     configureBundledRuntimeEnvironment(QCoreApplication::applicationDirPath());
+
+    // Headless 3D Vulkan Orbital Compute Verification: `jchemdraft --verify-orbital-compute <wfn_file>`
+    {
+        const QStringList a = QCoreApplication::arguments();
+        const int vi = a.indexOf(QStringLiteral("--verify-orbital-compute"));
+        if (vi > 0 && vi + 1 < a.size()) {
+            const std::string wfnPath = a[vi + 1].toStdString();
+            xdc::mol3d::WavefunctionData wfn;
+            std::string err;
+            if (!xdc::mol3d::WavefunctionPluginRegistry::instance().loadWavefunctionFile(wfnPath, wfn, &err) ||
+                wfn.orbitals.empty()) {
+                std::cerr << "Failed to load wavefunction '" << wfnPath << "': " << err << '\n';
+                return 2;
+            }
+            xdc::mol3d::Mol3DDocument doc = xdc::mol3d::WavefunctionPluginRegistry::documentFromWavefunction(wfn);
+            auto rep = xdc::mol3d::WavefunctionAlignment::analyzeAttachment(doc, wfn);
+            xdc::mol3d::WavefunctionAlignment::commitAttachment(doc, wfn, rep, false);
+
+            int homo = std::max(0, wfn.findHomoIndex());
+            xdc::mol3d::VolumetricGrid3D gpuGrid = xdc::mol3d::OrbitalCpuEvaluator::makeAlignedSamplingGrid(wfn);
+            gpuGrid.nx = 97; gpuGrid.ny = 83; gpuGrid.nz = 71; // Non-cubic non-multiple-of-8 test dimensions!
+            xdc::mol3d::VolumetricGrid3D cpuGrid = gpuGrid;
+
+            xdc::gpu3d::ComputeTelemetry telem{};
+            bool gpuOk = xdc::gpu3d::VulkanOrbitalCompute::instance().evaluateMolecularOrbitalGpu(wfn, homo, gpuGrid, &telem);
+            xdc::mol3d::OrbitalCpuEvaluator::evaluateMolecularOrbital(wfn, homo, cpuGrid);
+
+            double maxDiff = 0.0, sumSq = 0.0;
+            for (size_t k = 0; k < gpuGrid.values.size() && k < cpuGrid.values.size(); ++k) {
+                double d = std::abs(double(gpuGrid.values[k]) - double(cpuGrid.values[k]));
+                maxDiff = std::max(maxDiff, d);
+                sumSq += d * d;
+            }
+            double rmsDiff = std::sqrt(sumSq / std::max<size_t>(1, cpuGrid.values.size()));
+            std::cout << "VulkanOrbitalCompute: gpuOk=" << (gpuOk ? 1 : 0)
+                      << " adapter='" << telem.adapterName << "'"
+                      << " sentinelOverwritten=" << (telem.sentinelOverwritten ? 1 : 0)
+                      << " voxels=" << telem.processedVoxels
+                      << " computeMs=" << telem.computeMs
+                      << " Tr(PS)=" << wfn.quality.electronCountTracePS
+                      << " maxOrthoErr=" << wfn.quality.maxOrthonormalityError
+                      << " maxGpuCpuDiff=" << maxDiff
+                      << " rmsGpuCpuDiff=" << rmsDiff << '\n';
+            return (gpuOk && telem.sentinelOverwritten && maxDiff < 1.0e-3) ? 0 : 3;
+        }
+    }
+
+    // Headless 3D Vulkan Offscreen Render: `jchemdraft --render-3d <in> [--with-eht-homo] --output <out.png>`
+    {
+        const QStringList a = QCoreApplication::arguments();
+        const int ri = a.indexOf(QStringLiteral("--render-3d"));
+        const int oi = a.indexOf(QStringLiteral("--output"));
+        if (ri > 0 && ri + 1 < a.size() && oi > 0 && oi + 1 < a.size()) {
+            const QString inPath = a[ri + 1];
+            const QString outPath = a[oi + 1];
+            const bool wantEht = a.contains(QStringLiteral("--with-eht-homo"));
+
+            xdc::mol3d::Mol3DDocument doc;
+            std::optional<xdc::mol3d::WavefunctionData> wfnOpt;
+            xdc::mol3d::WavefunctionData probeWfn;
+            if (xdc::mol3d::WavefunctionPluginRegistry::instance().loadWavefunctionFile(inPath.toStdString(), probeWfn, nullptr) &&
+                (!probeWfn.orbitals.empty() || !probeWfn.preloadedGrids.empty())) {
+                doc = xdc::mol3d::WavefunctionPluginRegistry::documentFromWavefunction(probeWfn);
+                auto rep = xdc::mol3d::WavefunctionAlignment::analyzeAttachment(doc, probeWfn);
+                xdc::mol3d::WavefunctionAlignment::commitAttachment(doc, probeWfn, rep, false);
+                wfnOpt = std::move(probeWfn);
+            } else {
+                std::string err;
+                if (!xdc::mol3d::QmIo::loadStructureFile(inPath.toStdString(), doc, &err)) {
+                    std::cerr << "Failed to load 3D structure '" << inPath.toStdString() << "': " << err << '\n';
+                    return 2;
+                }
+                if (wantEht) {
+                    auto eht = xdc::mol3d::ExtendedHuckelSolver::computePreview(doc);
+                    if (eht.success) {
+                        auto rep = xdc::mol3d::WavefunctionAlignment::analyzeAttachment(doc, eht.wavefunction);
+                        xdc::mol3d::WavefunctionAlignment::commitAttachment(doc, eht.wavefunction, rep, false);
+                        wfnOpt = std::move(eht.wavefunction);
+                    }
+                }
+            }
+
+            xdc::mol3d::IsosurfaceMesh3D mesh;
+            if (wfnOpt) {
+                if (!wfnOpt->orbitals.empty()) {
+                    int homo = std::max(0, wfnOpt->findHomoIndex());
+                    xdc::mol3d::VolumetricGrid3D grid = xdc::mol3d::OrbitalCpuEvaluator::makeAlignedSamplingGrid(*wfnOpt);
+                    if (!xdc::gpu3d::VulkanOrbitalCompute::instance().evaluateMolecularOrbitalGpu(*wfnOpt, homo, grid)) {
+                        xdc::mol3d::OrbitalCpuEvaluator::evaluateMolecularOrbital(*wfnOpt, homo, grid);
+                    }
+                    mesh = xdc::mol3d::MarchingCubes3D::extractIsosurface(
+                        grid, 0.04f, true, {0.13f, 0.46f, 0.89f, 0.75f}, {0.87f, 0.21f, 0.18f, 0.75f}, &wfnOpt->attachment);
+                } else if (!wfnOpt->preloadedGrids.empty()) {
+                    mesh = xdc::mol3d::MarchingCubes3D::extractIsosurface(
+                        wfnOpt->preloadedGrids.front(), 0.04f, true,
+                        {0.13f, 0.46f, 0.89f, 0.75f}, {0.87f, 0.21f, 0.18f, 0.75f}, &wfnOpt->attachment);
+                }
+            }
+
+            xdc::gpu3d::Mol3DCameraState cam;
+            cam.fitToDocument(doc);
+            xdc::gpu3d::Mol3DBuildOptions opts;
+            xdc::gpu3d::Mol3DRenderBatch batch;
+            const QSize sz(1200, 900);
+            xdc::gpu3d::Mol3DSceneBatchBuilder::buildSceneBatch(
+                doc, mesh.empty() ? nullptr : &mesh, cam, sz, opts, true, batch);
+
+            xdc::gpu3d::OffscreenRender3DTelemetry rTelem{};
+            QImage img = xdc::gpu3d::VulkanOffscreen3D::renderBatchToImage(batch, sz, &rTelem);
+            bool ok = !img.isNull() && img.save(outPath, "PNG");
+            std::cout << "Render3D: ok=" << (ok ? 1 : 0)
+                      << " vulkanGpu=" << (rTelem.renderedOnVulkanGpu ? 1 : 0)
+                      << " adapter='" << rTelem.adapterName << "'"
+                      << " spheres=" << rTelem.sphereInstances
+                      << " cylinders=" << rTelem.cylinderInstances
+                      << " meshTris=" << rTelem.meshTriangles << '\n';
+            return ok ? 0 : 2;
+        }
+    }
 
     // Headless conversion: `jchemdraft in.cdxml --export out.(svg|pdf|png|jpg)` renders the whole document and exits.
     {
@@ -300,6 +518,7 @@ int main(int argc, char* argv[]) {
 
     // Ensure native update transports, clipboard converters, and multi-core worker pool drain BEFORE exit teardown
     QObject::connect(&app, &QCoreApplication::aboutToQuit, []() {
+        xdc::gpu3d::VulkanOrbitalCompute::instance().shutdown();
         xdc::UpdateChecker::shutdown();
         xdc::ClipboardCodec::flushNativeClipboardPromises();
         xdc::ClipboardCodec::shutdownNativeClipboardConverters();
@@ -343,6 +562,7 @@ int main(int argc, char* argv[]) {
     // Documents passed by the file manager / command line (`jchemdraft a.cdxml b.cdxml`): one window each
     for (int i = 1; i < cliArgs.size(); ++i) {
         if (cliArgs[i] == QStringLiteral("--screenshot") || cliArgs[i] == QStringLiteral("--export")) { ++i; continue; }
+        if (cliArgs[i] == QStringLiteral("--smoke-3d-gui")) continue;
         if (!cliArgs[i].startsWith(QLatin1Char('-')) && QFileInfo(cliArgs[i]).isFile()) {
             xdc::MainWindow::openDocumentInBestWindow(QFileInfo(cliArgs[i]).absoluteFilePath(), firstWin);
         }
@@ -354,7 +574,64 @@ int main(int argc, char* argv[]) {
     app.installEventFilter(&fileOpenForwarder);
 
     const int shotIdx = cliArgs.indexOf(QStringLiteral("--screenshot"));
-    if (shotIdx > 0 && shotIdx + 1 < cliArgs.size()) {
+    if (cliArgs.contains(QStringLiteral("--smoke-3d-gui"))) {
+        QTimer::singleShot(250, &app, [firstWin]() {
+            if (firstWin) {
+                if (auto* btn = firstWin->findChild<QAbstractButton*>(QStringLiteral("btnLaunch3DWorkbench"))) {
+                    btn->click();
+                    btn->click(); // Open 2 concurrent 3D workbenches alongside MainWindow (5 MoltenVK swapchains!)
+                } else {
+                    QMetaObject::invokeMethod(firstWin, "onOpenSelectionIn3DWorkbench");
+                    QMetaObject::invokeMethod(firstWin, "onOpenSelectionIn3DWorkbench");
+                }
+            }
+        });
+        QTimer::singleShot(700, &app, []() {
+            int idx = 0;
+            for (QWidget* tl : QApplication::topLevelWidgets()) {
+                if (auto* wb = qobject_cast<xdc::ui3d::Mol3DWorkbenchWindow*>(tl)) {
+                    QMetaObject::invokeMethod(wb, "onShowBuilderPalette");
+                    QMetaObject::invokeMethod(wb, "onComputeBuiltinEhtPreview");
+                    wb->setAtomIndexLabelsVisible(true);
+                    wb->resize(wb->width() + 24 + idx * 12, wb->height() + 16);
+                    if (idx == 1) {
+                        wb->hide();
+                        QTimer::singleShot(120, wb, [wb]() { wb->show(); });
+                    }
+                    ++idx;
+                }
+            }
+        });
+        QTimer::singleShot(1650, &app, []() {
+            uint32_t minMainInst = UINT32_MAX;
+            uint32_t minFragInst = UINT32_MAX;
+            uint64_t minMainFrames = UINT64_MAX;
+            uint64_t minFragFrames = UINT64_MAX;
+            int wbCount = 0;
+            for (QWidget* tl : QApplication::topLevelWidgets()) {
+                if (auto* wb = qobject_cast<xdc::ui3d::Mol3DWorkbenchWindow*>(tl)) {
+                    ++wbCount;
+                    minMainInst = std::min(minMainInst, wb->mainRenderedInstances());
+                    minFragInst = std::min(minFragInst, wb->fragRenderedInstances());
+                    minMainFrames = std::min(minMainFrames, wb->mainCompletedFrames());
+                    minFragFrames = std::min(minFragFrames, wb->fragCompletedFrames());
+                    wb->close();
+                }
+            }
+            if (wbCount == 0) {
+                minMainInst = minFragInst = 0;
+                minMainFrames = minFragFrames = 0;
+            }
+            std::cerr << "[smoke-3d-gui] wbCount=" << wbCount
+                      << " minMainInstances=" << minMainInst
+                      << " minFragInstances=" << minFragInst
+                      << " minMainFrames=" << minMainFrames
+                      << " minFragFrames=" << minFragFrames << "\n";
+            const bool ok = (wbCount >= 2 && minMainInst > 0 && minFragInst > 0 &&
+                             minMainFrames > 0 && minFragFrames > 0);
+            QCoreApplication::exit(ok ? 0 : 3);
+        });
+    } else if (shotIdx > 0 && shotIdx + 1 < cliArgs.size()) {
         const QString shotPath = cliArgs[shotIdx + 1];
         QTimer::singleShot(1500, &app, [shotPath]() {
             if (xdc::MainWindow* w = xdc::MainWindow::activeDocumentWindow()) w->grab().save(shotPath);

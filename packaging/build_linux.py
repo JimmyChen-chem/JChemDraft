@@ -285,7 +285,15 @@ def verify_staged_codecs(exe):
                 sys.exit(f"Staged JPEG decode verification failed: center pixel was {px}, expected red")
             if fmt == "GIF" and not (px[1] > 130 and px[0] < 90 and px[2] < 100):
                 sys.exit(f"Staged GIF decode verification failed: center pixel was {px}, expected green")
-    print("Staged codec check OK: bundled JPEG/GIF/PNG plugins decoded & rendered cleanly")
+        # Also verify staged 3D Vulkan Offscreen & EHT HOMO Orbital Render
+        xyz_path = os.path.join(td, "water.xyz")
+        out_3d = os.path.join(td, "smoke_3d.png")
+        with open(xyz_path, "w", encoding="utf-8") as f:
+            f.write("3\nWater 3D Smoke\nO 0.0000 0.0000 0.1173\nH 0.0000 0.7572 -0.4692\nH 0.0000 -0.7572 -0.4692\n")
+        run([exe, "--render-3d", xyz_path, "--with-eht-homo", "--output", out_3d], env=env)
+        if not os.path.isfile(out_3d) or os.path.getsize(out_3d) < 1000:
+            sys.exit("Staged 3D Vulkan EHT HOMO render smoke check failed")
+    print("Staged codec & 3D render check OK: bundled JPEG/GIF/PNG plugins and 3D EHT HOMO rendered cleanly")
 
 
 def make_tarball(version):

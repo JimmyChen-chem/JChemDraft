@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <mutex>
+#include <tuple>
 
 namespace xdc::gpu3d {
 
@@ -33,6 +35,76 @@ std::optional<ColorRGBA> parseHexRgbColor(const QString& hexStr) {
     QColor qc(hexStr.trimmed());
     if (!qc.isValid()) return std::nullopt;
     return ColorRGBA{float(qc.redF()), float(qc.greenF()), float(qc.blueF()), 1.0f};
+}
+
+struct BondStickGeom {
+    Vec3d p0{};
+    Vec3d p1{};
+    float radius = 0.115f;
+    float kind = 0.0f;      // 0 = flat cylinder, 1 = capsule
+    float dashCount = 0.0f;
+};
+
+// Shared exact stick geometry generator used identically by BOTH `buildSceneBatch` AND `pickBond` / `pickAtomOrBond`!
+void emitRenderedBondSticks(const Mol3DDocument& doc,
+                            const std::vector<Vec3d>& positions,
+                            const Bond3D& b,
+                            Mol3DRepresentation rep,
+                            float bndScale,
+                            bool showMultipleBonds,
+                            std::vector<BondStickGeom>& outSticks) {
+    outSticks.clear();
+    const Vec3d& pA = positions[size_t(b.atomA)];
+    const Vec3d& pB = positions[size_t(b.atomB)];
+    const float baseBondR = float(Mol3DSceneBatchBuilder::bondDisplayRadius(rep, bndScale));
+    const Vec3d axis = (pB - pA).normalized();
+
+    Vec3d planeRef{};
+    for (int nb : doc.neighborsOf(b.atomA, false)) {
+        if (nb == b.atomB || nb < 0 || size_t(nb) >= positions.size()) continue;
+        Vec3d v = positions[size_t(nb)] - pA;
+        Vec3d perp = v - axis * v.dot(axis);
+        if (perp.normSq() > 1e-4) { planeRef = perp.normalized(); break; }
+    }
+    if (planeRef.normSq() < 0.5) {
+        for (int nb : doc.neighborsOf(b.atomB, false)) {
+            if (nb == b.atomA || nb < 0 || size_t(nb) >= positions.size()) continue;
+            Vec3d v = positions[size_t(nb)] - pB;
+            Vec3d perp = v - axis * v.dot(axis);
+            if (perp.normSq() > 1e-4) { planeRef = perp.normalized(); break; }
+        }
+    }
+    if (planeRef.normSq() < 0.5) {
+        Vec3d helper = (std::abs(axis.z) < 0.85) ? Vec3d{0.0, 0.0, 1.0} : Vec3d{1.0, 0.0, 0.0};
+        planeRef = axis.cross(helper).normalized();
+    }
+
+    if (b.isCoordination || b.order <= 0.6) {
+        outSticks.push_back({pA, pB, baseBondR * 0.68f, 0.0f, 7.0f});
+    } else if (!showMultipleBonds ||
+               rep == Mol3DRepresentation::Licorice ||
+               rep == Mol3DRepresentation::Wireframe ||
+               rep == Mol3DRepresentation::Lines ||
+               rep == Mol3DRepresentation::BackboneTube) {
+        outSticks.push_back({pA, pB, baseBondR, 1.0f, 0.0f});
+    } else if (b.isAromatic || std::abs(b.order - 1.5) < 0.15) {
+        const double off = 0.095 * std::clamp(double(bndScale), 0.65, 1.35);
+        outSticks.push_back({pA - planeRef * off, pB - planeRef * off, baseBondR * 0.78f, 0.0f, 0.0f});
+        outSticks.push_back({pA + planeRef * off, pB + planeRef * off, baseBondR * 0.66f, 0.0f, 6.0f});
+    } else if (b.order >= 2.5) {
+        const double off = 0.135 * std::clamp(double(bndScale), 0.65, 1.35);
+        const float rT = baseBondR * 0.62f;
+        outSticks.push_back({pA, pB, rT, 0.0f, 0.0f});
+        outSticks.push_back({pA + planeRef * off, pB + planeRef * off, rT, 0.0f, 0.0f});
+        outSticks.push_back({pA - planeRef * off, pB - planeRef * off, rT, 0.0f, 0.0f});
+    } else if (b.order >= 1.75) {
+        const double off = 0.105 * std::clamp(double(bndScale), 0.65, 1.35);
+        const float rD = baseBondR * 0.74f;
+        outSticks.push_back({pA + planeRef * off, pB + planeRef * off, rD, 0.0f, 0.0f});
+        outSticks.push_back({pA - planeRef * off, pB - planeRef * off, rD, 0.0f, 0.0f});
+    } else {
+        outSticks.push_back({pA, pB, baseBondR, 0.0f, 0.0f});
+    }
 }
 
 } // namespace
@@ -350,15 +422,117 @@ QString Mol3DSceneBatchBuilder::formatAtomViewportLabel(int atomIndex0Based,
     return sym;
 }
 
+Mol3DCustomMaterialParams Mol3DCustomMaterialParams::forPreset(Mol3DSurfaceMaterial mat, Mol3DMaterialPreset theme) {
+    Mol3DCustomMaterialParams p{};
+    switch (mat) {
+        case Mol3DSurfaceMaterial::AOChalky:
+            p.ambient = 0.14f; p.diffuse = 0.88f; p.specular = 0.04f; p.shininess = 28.0f;
+            p.metallic = 0.0f; p.rimStrength = 0.06f; p.silhouetteStrength = 0.0f;
+            p.aoStrength = 0.92f; p.outlineStrength = 0.0f; p.outlineWidth = 0.90f;
+            p.opacity = 1.0f; p.fresnelGlass = false; p.shadingMode = 0;
+            return p;
+        case Mol3DSurfaceMaterial::AOShiny:
+            p.ambient = 0.12f; p.diffuse = 0.85f; p.specular = 0.36f; p.shininess = 54.0f;
+            p.metallic = 0.0f; p.rimStrength = 0.16f; p.silhouetteStrength = 0.0f;
+            p.aoStrength = 0.86f; p.outlineStrength = 0.0f; p.outlineWidth = 0.90f;
+            p.opacity = 1.0f; p.fresnelGlass = false; p.shadingMode = 0;
+            return p;
+        case Mol3DSurfaceMaterial::AOEdgy:
+            p.ambient = 0.12f; p.diffuse = 0.88f; p.specular = 0.28f; p.shininess = 48.0f;
+            p.metallic = 0.0f; p.rimStrength = 0.18f; p.silhouetteStrength = 0.0f;
+            p.aoStrength = 0.82f; p.outlineStrength = 0.65f; p.outlineWidth = 0.93f;
+            p.opacity = 1.0f; p.fresnelGlass = false; p.shadingMode = 2;
+            return p;
+        case Mol3DSurfaceMaterial::Opaque:
+            p.ambient = 0.18f; p.diffuse = 0.72f; p.specular = 0.50f; p.shininess = 54.0f;
+            p.metallic = 0.0f; p.rimStrength = 0.14f; p.silhouetteStrength = 0.0f;
+            p.aoStrength = 0.18f; p.outlineStrength = 0.0f; p.outlineWidth = 0.90f;
+            p.opacity = 1.0f; p.fresnelGlass = false; p.shadingMode = 0;
+            return p;
+        case Mol3DSurfaceMaterial::Glossy:
+            p.ambient = 0.14f; p.diffuse = 0.68f; p.specular = 0.96f; p.shininess = 112.0f;
+            p.metallic = 0.0f; p.rimStrength = 0.28f; p.silhouetteStrength = 0.0f;
+            p.aoStrength = 0.20f; p.outlineStrength = 0.0f; p.outlineWidth = 0.90f;
+            p.opacity = 1.0f; p.fresnelGlass = false; p.shadingMode = 0;
+            return p;
+        case Mol3DSurfaceMaterial::HardPlastic:
+            p.ambient = 0.18f; p.diffuse = 0.60f; p.specular = 0.34f; p.shininess = 82.0f;
+            p.metallic = 0.0f; p.rimStrength = 0.15f; p.silhouetteStrength = 0.0f;
+            p.aoStrength = 0.22f; p.outlineStrength = 0.0f; p.outlineWidth = 0.90f;
+            p.opacity = 1.0f; p.fresnelGlass = false; p.shadingMode = 0;
+            return p;
+        case Mol3DSurfaceMaterial::BrushedMetal:
+            p.ambient = 0.20f; p.diffuse = 0.42f; p.specular = 0.62f; p.shininess = 18.0f;
+            p.metallic = 0.85f; p.rimStrength = 0.32f; p.silhouetteStrength = 0.0f;
+            p.aoStrength = 0.35f; p.outlineStrength = 0.0f; p.outlineWidth = 0.90f;
+            p.opacity = 1.0f; p.fresnelGlass = false; p.shadingMode = 0;
+            return p;
+        case Mol3DSurfaceMaterial::MetallicPastel:
+            p.ambient = 0.24f; p.diffuse = 0.50f; p.specular = 0.56f; p.shininess = 22.0f;
+            p.metallic = 0.48f; p.rimStrength = 0.22f; p.silhouetteStrength = 0.0f;
+            p.aoStrength = 0.25f; p.outlineStrength = 0.0f; p.outlineWidth = 0.90f;
+            p.opacity = 1.0f; p.fresnelGlass = false; p.shadingMode = 0;
+            return p;
+        case Mol3DSurfaceMaterial::Edgy:
+            p.ambient = 0.16f; p.diffuse = 0.70f; p.specular = 0.06f; p.shininess = 64.0f;
+            p.metallic = 0.0f; p.rimStrength = 0.10f; p.silhouetteStrength = 0.0f;
+            p.aoStrength = 0.25f; p.outlineStrength = 0.75f; p.outlineWidth = 0.92f;
+            p.opacity = 1.0f; p.fresnelGlass = false; p.shadingMode = 2;
+            return p;
+        case Mol3DSurfaceMaterial::EdgyShiny:
+            p.ambient = 0.14f; p.diffuse = 0.68f; p.specular = 0.94f; p.shininess = 84.0f;
+            p.metallic = 0.0f; p.rimStrength = 0.20f; p.silhouetteStrength = 0.0f;
+            p.aoStrength = 0.22f; p.outlineStrength = 0.85f; p.outlineWidth = 0.92f;
+            p.opacity = 1.0f; p.fresnelGlass = false; p.shadingMode = 2;
+            return p;
+        case Mol3DSurfaceMaterial::Goodsell:
+            p.ambient = 0.52f; p.diffuse = 0.62f; p.specular = 0.0f; p.shininess = 4.0f;
+            p.metallic = 0.0f; p.rimStrength = 0.0f; p.silhouetteStrength = 0.0f;
+            p.aoStrength = 0.55f; p.outlineStrength = 2.80f; p.outlineWidth = 0.88f;
+            p.opacity = 1.0f; p.fresnelGlass = false; p.shadingMode = 1;
+            return p;
+        case Mol3DSurfaceMaterial::Glass:
+            p.ambient = 0.16f; p.diffuse = 0.42f; p.specular = 0.92f; p.shininess = 120.0f;
+            p.metallic = 0.0f; p.rimStrength = 0.42f; p.silhouetteStrength = 0.0f;
+            p.aoStrength = 0.15f; p.outlineStrength = 0.0f; p.outlineWidth = 0.90f;
+            p.opacity = 0.32f; p.fresnelGlass = true; p.shadingMode = 0;
+            return p;
+        case Mol3DSurfaceMaterial::ThemeDefault:
+        case Mol3DSurfaceMaterial::Custom:
+        default:
+            if (theme == Mol3DMaterialPreset::StudioMatte) {
+                p.ambient = 0.42f; p.diffuse = 0.78f; p.specular = 0.22f; p.shininess = 28.0f;
+                p.rimStrength = 0.16f; p.silhouetteStrength = 0.62f;
+            } else if (theme == Mol3DMaterialPreset::GlossyDark) {
+                p.ambient = 0.28f; p.diffuse = 0.78f; p.specular = 0.58f; p.shininess = 64.0f;
+                p.rimStrength = 0.32f; p.silhouetteStrength = 0.0f;
+            } else {
+                p.ambient = 0.35f; p.diffuse = 0.78f; p.specular = 0.44f; p.shininess = 48.0f;
+                p.rimStrength = 0.20f; p.silhouetteStrength = 0.15f;
+            }
+            p.metallic = 0.0f; p.aoStrength = 0.0f; p.outlineStrength = 0.0f;
+            p.outlineWidth = 0.90f; p.opacity = 1.0f; p.fresnelGlass = false; p.shadingMode = 0;
+            return p;
+    }
+}
+
 ColorRGBA Mol3DSceneBatchBuilder::atomColor(const Atom3D& atom,
                                             Mol3DMaterialPreset preset,
-                                            bool colorByPartialCharge) {
+                                            bool colorByPartialCharge,
+                                            Mol3DColoringMethod method,
+                                            int atomIndex0Based,
+                                            int totalAtoms) {
     const auto& prefs = Mol3DColorPreferences::instance();
     if (atom.atomicNumber <= 0) {
         // Pure NICS/ESP ghost probe `Bq` (cyan-teal default) vs geometric dummy center `X` (magenta default)
         return prefs.effectiveElementColor(0, atom.isGhost, preset);
     }
-    if (colorByPartialCharge && atom.hasPartialCharge) {
+    const Mol3DColoringMethod effMethod =
+        (colorByPartialCharge && method == Mol3DColoringMethod::ElementCpk)
+            ? Mol3DColoringMethod::PartialCharge
+            : method;
+
+    if (effMethod == Mol3DColoringMethod::PartialCharge && atom.hasPartialCharge) {
         float t = std::clamp(float((atom.partialCharge + 0.55) / 1.10), 0.0f, 1.0f);
         if (t < 0.5f) {
             float u = t * 2.0f;
@@ -367,7 +541,55 @@ ColorRGBA Mol3DSceneBatchBuilder::atomColor(const Atom3D& atom,
         float u = (t - 0.5f) * 2.0f;
         return {0.98f * (1.0f - u) + 0.15f * u, 0.96f * (1.0f - u) + 0.38f * u, 0.96f * (1.0f - u) + 0.94f * u, 1.0f};
     }
-    ColorRGBA base = prefs.effectiveElementColor(atom.atomicNumber, false, preset);
+
+    if (effMethod == Mol3DColoringMethod::AtomIndex) {
+        const float t = (totalAtoms > 1)
+            ? std::clamp(float(atomIndex0Based) / float(totalAtoms - 1), 0.0f, 1.0f)
+            : 0.5f;
+        // Smooth VMD-style spectral ramp: blue -> cyan -> green -> amber -> crimson
+        auto lerpC = [](ColorRGBA a, ColorRGBA b, float u) -> ColorRGBA {
+            return {a.r + (b.r - a.r) * u, a.g + (b.g - a.g) * u, a.b + (b.b - a.b) * u, 1.0f};
+        };
+        const ColorRGBA stops[5] = {
+            {0.18f, 0.36f, 0.92f, 1.0f},
+            {0.10f, 0.76f, 0.84f, 1.0f},
+            {0.20f, 0.78f, 0.38f, 1.0f},
+            {0.96f, 0.72f, 0.16f, 1.0f},
+            {0.88f, 0.22f, 0.22f, 1.0f}
+        };
+        const float scaled = t * 4.0f;
+        const int seg = std::clamp(int(std::floor(scaled)), 0, 3);
+        return lerpC(stops[seg], stops[seg + 1], scaled - float(seg));
+    }
+
+    if (effMethod == Mol3DColoringMethod::Fragment) {
+        static constexpr uint32_t kFragPalette[10] = {
+            0x2563EB, 0xEA580C, 0x059669, 0x9333EA, 0xDC2626,
+            0x0891B2, 0xCA8A04, 0xDB2777, 0x4F46E5, 0x16A34A
+        };
+        int fid = std::max(0, atom.fragmentId);
+        return ColorRGBA::fromHex(kFragPalette[size_t(fid) % 10u], 1.0f);
+    }
+
+    ColorRGBA base{};
+    if (effMethod == Mol3DColoringMethod::ElementVmd) {
+        // Classic VMD Element palette (cyan carbon, crisp white H, vivid O/N/S, ochre P/halogens)
+        switch (atom.atomicNumber) {
+            case 1:  base = {0.96f, 0.96f, 0.97f, 1.0f}; break;
+            case 6:  base = {0.25f, 0.75f, 0.75f, 1.0f}; break; // Iconic VMD cyan Carbon
+            case 7:  base = {0.15f, 0.28f, 0.95f, 1.0f}; break;
+            case 8:  base = {0.92f, 0.16f, 0.16f, 1.0f}; break;
+            case 15: base = {0.55f, 0.55f, 0.22f, 1.0f}; break;
+            case 16: base = {0.94f, 0.88f, 0.18f, 1.0f}; break;
+            case 9:
+            case 17: base = {0.24f, 0.78f, 0.36f, 1.0f}; break;
+            case 35: base = {0.62f, 0.24f, 0.16f, 1.0f}; break;
+            case 53: base = {0.54f, 0.20f, 0.72f, 1.0f}; break;
+            default: base = prefs.effectiveElementColor(atom.atomicNumber, false, preset); break;
+        }
+    } else {
+        base = prefs.effectiveElementColor(atom.atomicNumber, false, preset);
+    }
     if (atom.isGhost) {
         // Basis-carrying counterpoise ghost (`El-Bq` / `El:`): pastel cyan-tinted appearance
         base.r = 0.55f * base.r + 0.45f * 0.38f;
@@ -377,28 +599,60 @@ ColorRGBA Mol3DSceneBatchBuilder::atomColor(const Atom3D& atom,
     return base;
 }
 
-double Mol3DSceneBatchBuilder::atomDisplayRadius(int atomicNumber, Mol3DRepresentation rep) {
+bool Mol3DSceneBatchBuilder::isAtomVisible(const mol3d::Atom3D& atom,
+                                           int atomIndex0Based,
+                                           bool showHydrogens,
+                                           const std::unordered_set<int>* selectedSet,
+                                           int hotLinkAtomIndex) noexcept {
+    if (atom.atomicNumber < 0) return false;
+    if (!showHydrogens && atom.atomicNumber == 1 &&
+        hotLinkAtomIndex != atomIndex0Based &&
+        (!selectedSet || !selectedSet->count(atomIndex0Based))) {
+        return false;
+    }
+    return true;
+}
+
+double Mol3DSceneBatchBuilder::bondDisplayRadius(Mol3DRepresentation rep, float bondRadiusScale) {
+    const double bndScale = std::clamp(double(bondRadiusScale), 0.25, 2.20);
+    const double rawBondR = (rep == Mol3DRepresentation::Licorice) ? 0.19
+                          : (rep == Mol3DRepresentation::Cpk) ? 0.135
+                          : (rep == Mol3DRepresentation::Lines) ? 0.032
+                          : (rep == Mol3DRepresentation::Wireframe) ? 0.055
+                          : 0.115;
+    return rawBondR * bndScale;
+}
+
+double Mol3DSceneBatchBuilder::atomDisplayRadius(int atomicNumber, Mol3DRepresentation rep, float sphereScale) {
+    const double sScale = std::clamp(double(sphereScale), 0.15, 1.80);
     if (atomicNumber <= 0) {
         switch (rep) {
-            case Mol3DRepresentation::VdwSpacefill: return 0.55;
-            case Mol3DRepresentation::Licorice: return 0.17;
-            case Mol3DRepresentation::Wireframe: return 0.09;
-            default: return 0.25;
+            case Mol3DRepresentation::VdwSpacefill: return 0.55 * sScale;
+            case Mol3DRepresentation::Licorice: return 0.17 * sScale;
+            case Mol3DRepresentation::Wireframe: return 0.09 * sScale;
+            case Mol3DRepresentation::Lines: return 0.045 * sScale;
+            case Mol3DRepresentation::Cpk: return 0.28 * sScale;
+            default: return 0.25 * sScale;
         }
     }
     const auto& ei = elementInfo3D(atomicNumber);
     switch (rep) {
         case Mol3DRepresentation::VdwSpacefill:
-            return ei.vdwRadiusAng;
+            return ei.vdwRadiusAng * sScale;
         case Mol3DRepresentation::Licorice:
-            return 0.19;
+            return 0.19 * sScale;
         case Mol3DRepresentation::Wireframe:
-            return 0.075;
+            return 0.075 * sScale;
+        case Mol3DRepresentation::Lines:
+            return 0.036 * sScale;
         case Mol3DRepresentation::BackboneTube:
-            return (atomicNumber == 1) ? 0.16 : 0.28;
+            return ((atomicNumber == 1) ? 0.16 : 0.28) * sScale;
+        case Mol3DRepresentation::Cpk:
+            // Classic VMD CPK proportion (~0.27-0.31x vdW radius so H and heavy atoms show crisp chemical hierarchy)
+            return std::clamp(ei.vdwRadiusAng * 0.275, 0.26, 0.72) * sScale;
         case Mol3DRepresentation::BallAndStick:
         default:
-            return (atomicNumber == 1) ? 0.24 : std::clamp(ei.covalentRadiusAng * 0.44 + 0.11, 0.28, 0.68);
+            return ((atomicNumber == 1) ? 0.24 : std::clamp(ei.covalentRadiusAng * 0.44 + 0.11, 0.28, 0.68)) * sScale;
     }
 }
 
@@ -434,48 +688,64 @@ void Mol3DSceneBatchBuilder::buildSceneBatch(const Mol3DDocument& doc,
 
     outBatch.ubo.cameraParams[0] = camera.orthographic ? 1.0f : 0.0f;
     outBatch.ubo.cameraParams[1] = orthoH;
-    outBatch.ubo.cameraParams[2] = float(opts.material);
+    outBatch.ubo.cameraParams[2] = float(std::max(1.5, camera.distance));
 
     if (opts.material == Mol3DMaterialPreset::StudioMatte) {
         outBatch.clearColor = {0.968f, 0.976f, 0.988f, 1.0f};
-        outBatch.ubo.cameraParams[3] = 0.62f; // Crisp Studio Matte silhouette edge
         outBatch.ubo.lightDirAndAmbient[0] = 0.38f;
         outBatch.ubo.lightDirAndAmbient[1] = 0.56f;
         outBatch.ubo.lightDirAndAmbient[2] = 0.73f;
-        outBatch.ubo.lightDirAndAmbient[3] = 0.42f;
-        outBatch.ubo.materialParams[0] = 0.22f;
-        outBatch.ubo.materialParams[1] = 28.0f;
-        outBatch.ubo.materialParams[2] = 0.16f;
     } else if (opts.material == Mol3DMaterialPreset::GlossyDark) {
         outBatch.clearColor = {0.055f, 0.075f, 0.125f, 1.0f};
-        outBatch.ubo.cameraParams[3] = 0.0f;
         outBatch.ubo.lightDirAndAmbient[0] = 0.45f;
         outBatch.ubo.lightDirAndAmbient[1] = 0.55f;
         outBatch.ubo.lightDirAndAmbient[2] = 0.70f;
-        outBatch.ubo.lightDirAndAmbient[3] = 0.28f;
-        outBatch.ubo.materialParams[0] = 0.58f;
-        outBatch.ubo.materialParams[1] = 64.0f;
-        outBatch.ubo.materialParams[2] = 0.32f;
     } else {
         // Classic Slate theme
         outBatch.clearColor = {0.265f, 0.355f, 0.545f, 1.0f};
-        outBatch.ubo.cameraParams[3] = 0.15f;
         outBatch.ubo.lightDirAndAmbient[0] = 0.35f;
         outBatch.ubo.lightDirAndAmbient[1] = 0.48f;
         outBatch.ubo.lightDirAndAmbient[2] = 0.80f;
-        outBatch.ubo.lightDirAndAmbient[3] = 0.35f;
-        outBatch.ubo.materialParams[0] = 0.44f;
-        outBatch.ubo.materialParams[1] = 48.0f;
-        outBatch.ubo.materialParams[2] = 0.20f;
     }
+    if (opts.useCustomLightDir) {
+        const double az = double(opts.lightAzimuthDeg) * kDegToRadD;
+        const double el = double(std::clamp(opts.lightElevationDeg, -75.0f, 85.0f)) * kDegToRadD;
+        outBatch.ubo.lightDirAndAmbient[0] = float(std::cos(el) * std::sin(az));
+        outBatch.ubo.lightDirAndAmbient[1] = float(std::sin(el));
+        outBatch.ubo.lightDirAndAmbient[2] = float(std::cos(el) * std::cos(az));
+    }
+
+    const Mol3DCustomMaterialParams matP = (opts.surfaceMaterial == Mol3DSurfaceMaterial::Custom)
+        ? opts.customMaterial
+        : Mol3DCustomMaterialParams::forPreset(opts.surfaceMaterial, opts.material);
+
+    outBatch.ubo.cameraParams[3]       = std::clamp(matP.silhouetteStrength, 0.0f, 1.0f);
+    outBatch.ubo.lightDirAndAmbient[3] = std::clamp(matP.ambient, 0.0f, 1.0f);
+    outBatch.ubo.materialParams[0]     = std::clamp(matP.specular, 0.0f, 1.5f);
+    outBatch.ubo.materialParams[1]     = std::clamp(matP.shininess, 2.0f, 180.0f);
+    outBatch.ubo.materialParams[2]     = std::clamp(matP.rimStrength, 0.0f, 1.2f);
+    outBatch.ubo.materialParams[3]     = std::clamp(opts.depthFogStrength, 0.0f, 1.0f);
+
+    outBatch.ubo.vmdMatParams0[0]      = std::clamp(matP.diffuse, 0.0f, 1.5f);
+    outBatch.ubo.vmdMatParams0[1]      = std::clamp(matP.metallic, 0.0f, 1.0f);
+    outBatch.ubo.vmdMatParams0[2]      = std::clamp(matP.opacity, 0.05f, 1.0f);
+    outBatch.ubo.vmdMatParams0[3]      = std::clamp(matP.outlineStrength, 0.0f, 4.0f);
+
+    outBatch.ubo.vmdMatParams1[0]      = std::clamp(matP.outlineWidth, 0.05f, 1.0f);
+    outBatch.ubo.vmdMatParams1[1]      = std::clamp(matP.aoStrength, 0.0f, 1.0f);
+    outBatch.ubo.vmdMatParams1[2]      = matP.fresnelGlass ? 1.0f : 0.0f;
+    outBatch.ubo.vmdMatParams1[3]      = float(std::clamp(matP.shadingMode, 0, 2));
+
+    // Preserve the theme backdrop RGB inside `bgAndFogColor.rgb` ALWAYS so transparent-background PNG exports
+    // still evaluate Depth Cueing fog identically to the live viewport; only clearColor becomes transparent black!
+    const ColorRGBA themeFogColor = outBatch.clearColor;
     if (transparentBackground) {
-        // Clear to transparent black so alpha blending never contaminates translucent orbital RGB fringes
         outBatch.clearColor = {0.0f, 0.0f, 0.0f, 0.0f};
     }
-    outBatch.ubo.bgAndFogColor[0] = outBatch.clearColor.r;
-    outBatch.ubo.bgAndFogColor[1] = outBatch.clearColor.g;
-    outBatch.ubo.bgAndFogColor[2] = outBatch.clearColor.b;
-    outBatch.ubo.bgAndFogColor[3] = outBatch.clearColor.a;
+    outBatch.ubo.bgAndFogColor[0] = themeFogColor.r;
+    outBatch.ubo.bgAndFogColor[1] = themeFogColor.g;
+    outBatch.ubo.bgAndFogColor[2] = themeFogColor.b;
+    outBatch.ubo.bgAndFogColor[3] = transparentBackground ? 0.0f : 1.0f;
 
     if (doc.atoms.empty() && !activeSurface && opts.lassoLogicalPoints.size() < 2) return;
 
@@ -493,16 +763,116 @@ void Mol3DSceneBatchBuilder::buildSceneBatch(const Mol3DDocument& doc,
     }
 
     std::unordered_set<int> selSet(opts.selectedAtoms.begin(), opts.selectedAtoms.end());
+    const float sphScale = std::clamp(opts.sphereScale, 0.15f, 1.80f);
+    const float bndScale = std::clamp(opts.bondRadiusScale, 0.25f, 2.20f);
+
+    // Analytical O(N) steric neighbor solid-angle ambient occlusion (cached across pure camera/lighting repaints!)
+    std::vector<float> atomAo(nAtoms, 1.0f);
+    if (matP.aoStrength > 0.01f && nAtoms > 1) {
+        std::vector<float> effRad(nAtoms, 0.0f);
+        std::vector<uint8_t> visMask(nAtoms, 0);
+        uint64_t sig = 14695981039346656037ULL ^ (uint64_t(nAtoms) * 0x9E3779B97F4A7C15ULL);
+        auto hashMix = [&](uint64_t v) {
+            sig ^= v + 0x9E3779B97F4A7C15ULL + (sig << 6) + (sig >> 2);
+        };
+        for (size_t i = 0; i < nAtoms; ++i) {
+            const auto& a = doc.atoms[i];
+            if (!isAtomVisible(a, int(i), opts.showHydrogens, &selSet, opts.hotLinkAtomIndex)) {
+                hashMix(0xFFFFFFFFULL);
+                continue;
+            }
+            visMask[i] = 1;
+            const float r = std::max(0.24f, float(atomDisplayRadius(a.atomicNumber, opts.representation, sphScale)));
+            effRad[i] = r;
+            const int64_t qx = static_cast<int64_t>(std::llround(animPos[i].x * 1e4));
+            const int64_t qy = static_cast<int64_t>(std::llround(animPos[i].y * 1e4));
+            const int64_t qz = static_cast<int64_t>(std::llround(animPos[i].z * 1e4));
+            const int64_t qr = static_cast<int64_t>(std::llround(double(r) * 1e3));
+            hashMix(static_cast<uint64_t>(qx));
+            hashMix(static_cast<uint64_t>(qy));
+            hashMix(static_cast<uint64_t>(qz));
+            hashMix(static_cast<uint64_t>(qr));
+        }
+
+        struct AoCacheEntry {
+            uint64_t sig = 0;
+            size_t count = 0;
+            std::vector<float> ao;
+        };
+        static std::mutex s_aoCacheMutex;
+        static std::array<AoCacheEntry, 4> s_aoCache{};
+        static size_t s_aoWriteIdx = 0;
+
+        bool cacheHit = false;
+        {
+            std::lock_guard<std::mutex> lk(s_aoCacheMutex);
+            for (const auto& entry : s_aoCache) {
+                if (entry.count == nAtoms && entry.sig == sig && entry.ao.size() == nAtoms) {
+                    atomAo = entry.ao;
+                    cacheHit = true;
+                    break;
+                }
+            }
+        }
+
+        if (!cacheHit) {
+            constexpr double kAoCell = 4.6;
+            auto aoKey = [](int cx, int cy, int cz) -> uint64_t {
+                uint64_t ux = static_cast<uint64_t>(static_cast<uint32_t>(cx + 32768)) & 0xFFFFFULL;
+                uint64_t uy = static_cast<uint64_t>(static_cast<uint32_t>(cy + 32768)) & 0xFFFFFULL;
+                uint64_t uz = static_cast<uint64_t>(static_cast<uint32_t>(cz + 32768)) & 0xFFFFFULL;
+                return (ux << 40) | (uy << 20) | uz;
+            };
+            std::unordered_map<uint64_t, std::vector<int>> aoGrid;
+            aoGrid.reserve(nAtoms);
+            for (size_t i = 0; i < nAtoms; ++i) {
+                if (!visMask[i]) continue;
+                int cx = int(std::floor(animPos[i].x / kAoCell));
+                int cy = int(std::floor(animPos[i].y / kAoCell));
+                int cz = int(std::floor(animPos[i].z / kAoCell));
+                aoGrid[aoKey(cx, cy, cz)].push_back(int(i));
+            }
+            for (size_t i = 0; i < nAtoms; ++i) {
+                if (!visMask[i]) continue;
+                int cx = int(std::floor(animPos[i].x / kAoCell));
+                int cy = int(std::floor(animPos[i].y / kAoCell));
+                int cz = int(std::floor(animPos[i].z / kAoCell));
+                double occ = 0.0;
+                const double ri = double(effRad[i]);
+                for (int dx = -1; dx <= 1; ++dx) {
+                    for (int dy = -1; dy <= 1; ++dy) {
+                        for (int dz = -1; dz <= 1; ++dz) {
+                            auto it = aoGrid.find(aoKey(cx + dx, cy + dy, cz + dz));
+                            if (it == aoGrid.end()) continue;
+                            for (int j : it->second) {
+                                if (j == int(i)) continue;
+                                double d2 = (animPos[size_t(j)] - animPos[i]).normSq();
+                                if (d2 < 0.04 || d2 > kAoCell * kAoCell) continue;
+                                double rj = double(effRad[size_t(j)]);
+                                double falloff = 1.0 - std::sqrt(d2) / kAoCell;
+                                double omega = (rj * rj) / (d2 + ri * ri * 0.45);
+                                occ += omega * falloff * 0.95;
+                            }
+                        }
+                    }
+                }
+                // Smooth exponential cavity falloff in [0.28, 1.0]
+                atomAo[i] = float(std::clamp(0.28 + 0.72 * std::exp(-0.42 * occ), 0.28, 1.0));
+            }
+            {
+                std::lock_guard<std::mutex> lk(s_aoCacheMutex);
+                s_aoCache[s_aoWriteIdx] = AoCacheEntry{sig, nAtoms, atomAo};
+                s_aoWriteIdx = (s_aoWriteIdx + 1) % s_aoCache.size();
+            }
+        }
+    }
 
     // 2. Atom Sphere Impostors (including Z==0 Ghost `Bq` probes and Dummy `X` centers)
     for (size_t i = 0; i < nAtoms; ++i) {
         const auto& a = doc.atoms[i];
-        if (a.atomicNumber < 0) continue;
-        if (!opts.showHydrogens && a.atomicNumber == 1 && !selSet.count(int(i)) && opts.hotLinkAtomIndex != int(i)) {
-            continue;
-        }
-        ColorRGBA col = atomColor(a, opts.material, opts.colorByPartialCharge);
-        float rad = float(atomDisplayRadius(a.atomicNumber, opts.representation));
+        if (!isAtomVisible(a, int(i), opts.showHydrogens, &selSet, opts.hotLinkAtomIndex)) continue;
+        ColorRGBA col = atomColor(a, opts.material, opts.colorByPartialCharge, opts.coloringMethod, int(i), int(nAtoms));
+        float rad = float(atomDisplayRadius(a.atomicNumber, opts.representation, sphScale));
         bool isHotLink = (opts.hotLinkAtomIndex == int(i));
         bool isSelected = isHotLink || (selSet.count(int(i)) > 0);
         SphereImpostorInstance sp;
@@ -514,17 +884,14 @@ void Mol3DSceneBatchBuilder::buildSceneBatch(const Mol3DDocument& doc,
         sp.selected = isSelected ? 1.0f : 0.0f;
         sp.highlightKind = isHotLink ? 1.0f : 0.0f; // 1.0 = golden-amber 3D Link-Point halo!
         sp.atomIndex = float(i);
+        sp.outlineScale = atomAo[i]; // Carries per-atom analytical steric AO into mol3d_sphere.frag!
         outBatch.spheres.push_back(sp);
     }
 
     // 3. Bond Cylinder Impostors (Single, Double, Triple, Aromatic, Coordination / TS Dashed)
     if (opts.representation != Mol3DRepresentation::VdwSpacefill) {
-        const float baseBondR = (opts.representation == Mol3DRepresentation::Licorice) ? 0.19f
-                              : (opts.representation == Mol3DRepresentation::Wireframe) ? 0.055f
-                              : 0.115f;
-
         auto pushCyl = [&](const Vec3d& p0, const Vec3d& p1, float r0, float r1,
-                           ColorRGBA cA, ColorRGBA cB, float kind, bool sel, float dashes) {
+                           ColorRGBA cA, ColorRGBA cB, float kind, bool sel, float dashes, float bondAo = 1.0f) {
             CylinderImpostorInstance ci;
             ci.p0x = float(p0.x); ci.p0y = float(p0.y); ci.p0z = float(p0.z); ci.r0 = r0;
             ci.p1x = float(p1.x); ci.p1y = float(p1.y); ci.p1z = float(p1.z); ci.r1 = r1;
@@ -533,66 +900,29 @@ void Mol3DSceneBatchBuilder::buildSceneBatch(const Mol3DDocument& doc,
             ci.kind = kind;
             ci.selected = sel ? 1.0f : 0.0f;
             ci.dashCount = dashes;
+            ci.reserved = bondAo; // Carries endpoint steric AO into mol3d_cylinder.frag!
             outBatch.cylinders.push_back(ci);
         };
 
+        std::vector<BondStickGeom> sticks;
+        sticks.reserve(3);
         for (const auto& b : doc.bonds) {
             if (b.atomA < 0 || b.atomB < 0 || size_t(b.atomA) >= nAtoms || size_t(b.atomB) >= nAtoms) continue;
             const auto& aA = doc.atoms[size_t(b.atomA)];
             const auto& aB = doc.atoms[size_t(b.atomB)];
-            if (!opts.showHydrogens && (aA.atomicNumber == 1 || aB.atomicNumber == 1)) continue;
+            if (!isAtomVisible(aA, b.atomA, opts.showHydrogens, &selSet, opts.hotLinkAtomIndex) ||
+                !isAtomVisible(aB, b.atomB, opts.showHydrogens, &selSet, opts.hotLinkAtomIndex)) {
+                continue;
+            }
 
-            const Vec3d& pA = animPos[size_t(b.atomA)];
-            const Vec3d& pB = animPos[size_t(b.atomB)];
-            ColorRGBA cA = atomColor(aA, opts.material, opts.colorByPartialCharge);
-            ColorRGBA cB = atomColor(aB, opts.material, opts.colorByPartialCharge);
+            ColorRGBA cA = atomColor(aA, opts.material, opts.colorByPartialCharge, opts.coloringMethod, b.atomA, int(nAtoms));
+            ColorRGBA cB = atomColor(aB, opts.material, opts.colorByPartialCharge, opts.coloringMethod, b.atomB, int(nAtoms));
+            const float bAo = 0.5f * (atomAo[size_t(b.atomA)] + atomAo[size_t(b.atomB)]);
             bool bothSel = selSet.count(b.atomA) > 0 && selSet.count(b.atomB) > 0;
 
-            Vec3d axis = (pB - pA).normalized();
-            // Reference plane normal from adjacent neighbors for coplanar double/aromatic bonds
-            Vec3d planeRef{};
-            for (int nb : doc.neighborsOf(b.atomA, false)) {
-                if (nb == b.atomB) continue;
-                Vec3d v = animPos[size_t(nb)] - pA;
-                Vec3d perp = v - axis * v.dot(axis);
-                if (perp.normSq() > 1e-4) { planeRef = perp.normalized(); break; }
-            }
-            if (planeRef.normSq() < 0.5) {
-                for (int nb : doc.neighborsOf(b.atomB, false)) {
-                    if (nb == b.atomA) continue;
-                    Vec3d v = animPos[size_t(nb)] - pB;
-                    Vec3d perp = v - axis * v.dot(axis);
-                    if (perp.normSq() > 1e-4) { planeRef = perp.normalized(); break; }
-                }
-            }
-            if (planeRef.normSq() < 0.5) {
-                Vec3d helper = (std::abs(axis.z) < 0.85) ? Vec3d{0.0, 0.0, 1.0} : Vec3d{1.0, 0.0, 0.0};
-                planeRef = axis.cross(helper).normalized();
-            }
-
-            if (b.isCoordination || b.order <= 0.6) {
-                pushCyl(pA, pB, baseBondR * 0.68f, baseBondR * 0.68f, cA, cB, 0.0f, bothSel, 7.0f);
-            } else if (opts.representation == Mol3DRepresentation::Licorice ||
-                       opts.representation == Mol3DRepresentation::Wireframe ||
-                       opts.representation == Mol3DRepresentation::BackboneTube) {
-                pushCyl(pA, pB, baseBondR, baseBondR, cA, cB, 1.0f, bothSel, 0.0f);
-            } else if (b.isAromatic || std::abs(b.order - 1.5) < 0.15) {
-                double off = 0.095;
-                pushCyl(pA - planeRef * off, pB - planeRef * off, baseBondR * 0.78f, baseBondR * 0.78f, cA, cB, 0.0f, bothSel, 0.0f);
-                pushCyl(pA + planeRef * off, pB + planeRef * off, baseBondR * 0.66f, baseBondR * 0.66f, cA, cB, 0.0f, bothSel, 6.0f);
-            } else if (b.order >= 2.5) {
-                double off = 0.135;
-                float rT = baseBondR * 0.62f;
-                pushCyl(pA, pB, rT, rT, cA, cB, 0.0f, bothSel, 0.0f);
-                pushCyl(pA + planeRef * off, pB + planeRef * off, rT, rT, cA, cB, 0.0f, bothSel, 0.0f);
-                pushCyl(pA - planeRef * off, pB - planeRef * off, rT, rT, cA, cB, 0.0f, bothSel, 0.0f);
-            } else if (b.order >= 1.75) {
-                double off = 0.105;
-                float rD = baseBondR * 0.74f;
-                pushCyl(pA + planeRef * off, pB + planeRef * off, rD, rD, cA, cB, 0.0f, bothSel, 0.0f);
-                pushCyl(pA - planeRef * off, pB - planeRef * off, rD, rD, cA, cB, 0.0f, bothSel, 0.0f);
-            } else {
-                pushCyl(pA, pB, baseBondR, baseBondR, cA, cB, 0.0f, bothSel, 0.0f);
+            emitRenderedBondSticks(doc, animPos, b, opts.representation, bndScale, opts.showMultipleBonds, sticks);
+            for (const auto& st : sticks) {
+                pushCyl(st.p0, st.p1, st.radius, st.radius, cA, cB, st.kind, bothSel, st.dashCount, bAo);
             }
         }
 
@@ -827,6 +1157,64 @@ void Mol3DSceneBatchBuilder::buildSceneBatch(const Mol3DDocument& doc,
         }
     }
 
+    // Unified back-to-front depth sort interleaving spheres AND cylinders when using translucent / Fresnel Glass materials
+    outBatch.translucentMoleculeRuns.clear();
+    outBatch.translucentMeshBehindMolecule = false;
+    auto viewZOf = [&](float wx, float wy, float wz) -> float {
+        return (viewM * QVector4D(wx, wy, wz, 1.0f)).z();
+    };
+    float molMinViewZ = 1e30f;
+    if (isMoleculeBatchTranslucent(outBatch.ubo)) {
+        struct PrimRef {
+            int64_t qz = 0; // Independently quantized depth guarantees exact strict weak ordering for std::sort!
+            uint8_t isSphere = 1;
+            uint32_t oldIndex = 0;
+        };
+        std::vector<PrimRef> order;
+        order.reserve(outBatch.spheres.size() + outBatch.cylinders.size());
+        for (size_t i = 0; i < outBatch.spheres.size(); ++i) {
+            const auto& s = outBatch.spheres[i];
+            const float z = viewZOf(s.cx, s.cy, s.cz);
+            molMinViewZ = std::min(molMinViewZ, z - s.radius);
+            order.push_back({static_cast<int64_t>(std::llround(double(z) * 1e4)), 1u, static_cast<uint32_t>(i)});
+        }
+        for (size_t i = 0; i < outBatch.cylinders.size(); ++i) {
+            const auto& c = outBatch.cylinders[i];
+            const float zMid = viewZOf(0.5f * (c.p0x + c.p1x), 0.5f * (c.p0y + c.p1y), 0.5f * (c.p0z + c.p1z));
+            molMinViewZ = std::min(molMinViewZ, zMid - std::max(c.r0, c.r1));
+            order.push_back({static_cast<int64_t>(std::llround(double(zMid) * 1e4)), 0u, static_cast<uint32_t>(i)});
+        }
+        // More negative viewZ = farther from camera -> draw first; deterministic strict weak ordering!
+        std::sort(order.begin(), order.end(), [](const PrimRef& a, const PrimRef& b) {
+            return std::tie(a.qz, a.isSphere, a.oldIndex) < std::tie(b.qz, b.isSphere, b.oldIndex);
+        });
+
+        std::vector<SphereImpostorInstance> sortedSpheres;
+        std::vector<CylinderImpostorInstance> sortedCylinders;
+        sortedSpheres.reserve(outBatch.spheres.size());
+        sortedCylinders.reserve(outBatch.cylinders.size());
+        for (const auto& pr : order) {
+            const bool isSph = (pr.isSphere != 0u);
+            uint32_t newIdx = 0;
+            if (isSph) {
+                newIdx = static_cast<uint32_t>(sortedSpheres.size());
+                sortedSpheres.push_back(outBatch.spheres[pr.oldIndex]);
+            } else {
+                newIdx = static_cast<uint32_t>(sortedCylinders.size());
+                sortedCylinders.push_back(outBatch.cylinders[pr.oldIndex]);
+            }
+            if (!outBatch.translucentMoleculeRuns.empty() &&
+                outBatch.translucentMoleculeRuns.back().isSphere == isSph &&
+                outBatch.translucentMoleculeRuns.back().firstInstance + outBatch.translucentMoleculeRuns.back().instanceCount == newIdx) {
+                ++outBatch.translucentMoleculeRuns.back().instanceCount;
+            } else {
+                outBatch.translucentMoleculeRuns.push_back({isSph, newIdx, 1u});
+            }
+        }
+        outBatch.spheres = std::move(sortedSpheres);
+        outBatch.cylinders = std::move(sortedCylinders);
+    }
+
     // 5. Molecular Orbital / Electron Density / Multi-Shell Cloud / ESP Isosurface Mesh(es)
     auto appendOneShellMesh = [&](const IsosurfaceMesh3D& surf, float overrideAlpha) {
         if (surf.empty()) return;
@@ -888,6 +1276,14 @@ void Mol3DSceneBatchBuilder::buildSceneBatch(const Mol3DDocument& doc,
         outBatch.meshIsTranslucent = opts.surfaceTranslucent;
         const float alpha = opts.surfaceTranslucent ? std::clamp(opts.surfaceOpacity, 0.10f, 0.96f) : 1.0f;
         appendOneShellMesh(*activeSurface, alpha);
+    }
+
+    if (outBatch.meshIsTranslucent && !outBatch.meshVertices.empty() && isMoleculeBatchTranslucent(outBatch.ubo) && molMinViewZ < 1e20f) {
+        float meshMaxViewZ = -1e30f;
+        for (const auto& mv : outBatch.meshVertices) {
+            meshMaxViewZ = std::max(meshMaxViewZ, viewZOf(mv.px, mv.py, mv.pz));
+        }
+        outBatch.translucentMeshBehindMolecule = (meshMaxViewZ <= molMinViewZ);
     }
 
     // 6. 2D Premultiplied RGBA8 HUD Overlay (Atom Element/Serial Labels `C`, `(7,C)` & Live Freehand Lasso Contour)
@@ -995,35 +1391,151 @@ void Mol3DSceneBatchBuilder::buildSceneBatch(const Mol3DDocument& doc,
     }
 }
 
+namespace {
+
+bool isWorldPointInClip(const QMatrix4x4& viewProj, const Vec3d& pt) {
+    QVector4D clip = viewProj * QVector4D(float(pt.x), float(pt.y), float(pt.z), 1.0f);
+    if (clip.w() <= 1e-6f) return false;
+    float d = clip.z() / clip.w();
+    return d >= 0.0f && d <= 1.0f;
+}
+
+// Returns the nearest positive in-clip sphere intersection (accepts exit hit when camera starts inside a space-filling sphere, matching mol3d_sphere.frag!)
+bool raySphereHitInClip(const Vec3d& ro, const Vec3d& rd, const Vec3d& center, double radius,
+                        const QMatrix4x4& viewProj, double& outT) {
+    Vec3d oc = ro - center;
+    double b = oc.dot(rd);
+    double c = oc.normSq() - radius * radius;
+    double disc = b * b - c;
+    if (disc < 0.0) return false;
+    double sq = std::sqrt(disc);
+    double t1 = -b - sq;
+    double t2 = -b + sq;
+    if (t1 > 0.0) {
+        if (!isWorldPointInClip(viewProj, ro + rd * t1)) return false;
+        outT = t1;
+        return true;
+    }
+    if (t2 > 0.0 && isWorldPointInClip(viewProj, ro + rd * t2)) {
+        outT = t2;
+        return true;
+    }
+    return false;
+}
+
+// Exact ray vs single cylinder/capsule stick matching `emitRenderedBondSticks` & `mol3d_cylinder.frag` (including dashed gaps!)
+bool rayStickHit(const Vec3d& ro, const Vec3d& rd, const BondStickGeom& st, double extraRadius,
+                 const QMatrix4x4& viewProj, double& outT, double& outDistFromSurf) {
+    Vec3d seg = st.p1 - st.p0;
+    double segLen = seg.norm();
+    if (segLen < 1e-6) return false;
+    Vec3d axis = seg / segLen;
+    const double effR = std::max(0.004, double(st.radius)) + extraRadius;
+    const bool roundCaps = (st.kind > 0.5f);
+
+    Vec3d w0 = ro - st.p0;
+    double bDot = rd.dot(axis);
+    double dDot = rd.dot(w0);
+    double eDot = axis.dot(w0);
+    double denom = 1.0 - bDot * bDot;
+    double sParam = 0.0;
+    if (std::abs(denom) > 1e-8) {
+        sParam = (eDot - bDot * dDot) / denom;
+    } else {
+        sParam = eDot;
+    }
+    const double sClamped = std::clamp(sParam, 0.0, segLen);
+    if (!roundCaps && (sParam < -extraRadius || sParam > segLen + extraRadius)) {
+        return false;
+    }
+    Vec3d ptOnSeg = st.p0 + axis * sClamped;
+    double t = (ptOnSeg - ro).dot(rd);
+    if (t <= 0.0) return false;
+    double dist = ((ro + rd * t) - ptOnSeg).norm();
+    if (dist > effR) return false;
+
+    if (st.dashCount > 0.5f && extraRadius <= 0.0) {
+        double hAlong = std::clamp(sClamped / segLen, 0.0, 1.0);
+        double phase = hAlong * double(st.dashCount);
+        phase -= std::floor(phase);
+        if (phase > 0.56) return false;
+    }
+    const double hitT = std::max(1e-4, t - std::sqrt(std::max(0.0, effR * effR - dist * dist)));
+    if (!isWorldPointInClip(viewProj, ro + rd * hitT)) return false;
+    outT = hitT;
+    outDistFromSurf = std::max(0.0, dist - std::max(0.004, double(st.radius)));
+    return true;
+}
+
+} // namespace
+
 int Mol3DSceneBatchBuilder::pickAtom(const Mol3DDocument& doc,
                                      const Mol3DCameraState& camera,
                                      QPointF logicalPos,
                                      QSize logicalViewport,
                                      Mol3DRepresentation rep,
-                                     bool showHydrogens) {
+                                     bool showHydrogens,
+                                     float sphereScale,
+                                     const std::vector<int>* selectedAtoms,
+                                     int hotLinkAtomIndex) {
     if (doc.atoms.empty() || logicalViewport.width() <= 0 || logicalViewport.height() <= 0) return -1;
     Vec3d ro, rd;
     camera.logicalScreenToWorldRay(logicalPos, logicalViewport, ro, rd);
+    QMatrix4x4 viewM, projM;
+    float nearP = 0.1f, farP = 200.0f, orthoH = 6.0f;
+    camera.buildMatrices(logicalViewport, viewM, projM, nearP, farP, orthoH);
+    const QMatrix4x4 viewProj = projM * viewM;
 
-    int bestIdx = -1;
-    double bestT = 1e30;
+    std::unordered_set<int> selSet;
+    if (selectedAtoms && !selectedAtoms->empty()) {
+        selSet.insert(selectedAtoms->begin(), selectedAtoms->end());
+    }
+    const std::unordered_set<int>* selPtr = selSet.empty() ? nullptr : &selSet;
+
+    // Pass 1: Exact rendered sphere intersection (supports camera inside VDW sphere via exit intersection!)
+    int exactBestIdx = -1;
+    double exactBestT = 1e30;
     for (size_t i = 0; i < doc.atoms.size(); ++i) {
         const auto& a = doc.atoms[i];
-        if (a.atomicNumber < 0) continue;
-        if (!showHydrogens && a.atomicNumber == 1) continue;
-        double R = std::max(0.22, atomDisplayRadius(a.atomicNumber, rep) * 1.12);
-        Vec3d oc = ro - a.pos;
-        double b = oc.dot(rd);
-        double c = oc.normSq() - R * R;
-        double disc = b * b - c;
-        if (disc < 0.0) continue;
-        double t = -b - std::sqrt(disc);
-        if (t > 0.0 && t < bestT) {
-            bestT = t;
-            bestIdx = static_cast<int>(i);
+        if (!isAtomVisible(a, int(i), showHydrogens, selPtr, hotLinkAtomIndex)) continue;
+        const double R = std::max(0.005, atomDisplayRadius(a.atomicNumber, rep, sphereScale));
+        double t = 0.0;
+        if (raySphereHitInClip(ro, rd, a.pos, R, viewProj, t) && t < exactBestT) {
+            exactBestT = t;
+            exactBestIdx = static_cast<int>(i);
         }
     }
-    return bestIdx;
+    if (exactBestIdx >= 0) return exactBestIdx;
+
+    // Pass 2: Bounded screen-pixel slop (7 px) ONLY when the click missed every exact rendered sphere
+    const double vh = std::max(1.0, double(logicalViewport.height()));
+    const double tanHalfFov = std::tan(0.5 * camera.fovYDeg * kDegToRadD);
+    int slopBestIdx = -1;
+    double slopBestDistPx = 1e30;
+    double slopBestT = 1e30;
+    for (size_t i = 0; i < doc.atoms.size(); ++i) {
+        const auto& a = doc.atoms[i];
+        if (!isAtomVisible(a, int(i), showHydrogens, selPtr, hotLinkAtomIndex)) continue;
+        const double rExact = std::max(0.005, atomDisplayRadius(a.atomicNumber, rep, sphereScale));
+        Vec3d toAtom = a.pos - ro;
+        double tAlong = toAtom.dot(rd);
+        if (tAlong <= 0.0) continue;
+        const double worldPerPx = camera.orthographic
+            ? (2.0 * std::max(0.5, camera.distance * tanHalfFov) / vh)
+            : (2.0 * std::max(0.25, tAlong) * tanHalfFov / vh);
+        const double tolWorld = std::min(0.22, 7.0 * worldPerPx);
+        const double R = rExact + tolWorld;
+        double t = 0.0;
+        if (!raySphereHitInClip(ro, rd, a.pos, R, viewProj, t)) continue;
+        double perpAng = ((ro + rd * tAlong) - a.pos).norm();
+        double distPx = std::max(0.0, perpAng - rExact) / std::max(1e-6, worldPerPx);
+        if (distPx < slopBestDistPx - 0.5 || (std::abs(distPx - slopBestDistPx) <= 0.5 && t < slopBestT)) {
+            slopBestDistPx = distPx;
+            slopBestT = t;
+            slopBestIdx = static_cast<int>(i);
+        }
+    }
+    return slopBestIdx;
 }
 
 int Mol3DSceneBatchBuilder::pickBond(const Mol3DDocument& doc,
@@ -1031,43 +1543,193 @@ int Mol3DSceneBatchBuilder::pickBond(const Mol3DDocument& doc,
                                      QPointF logicalPos,
                                      QSize logicalViewport,
                                      Mol3DRepresentation rep,
-                                     bool showHydrogens) {
-    if (doc.bonds.empty() || rep == Mol3DRepresentation::VdwSpacefill) return -1;
+                                     bool showHydrogens,
+                                     float bondRadiusScale,
+                                     const std::vector<int>* selectedAtoms,
+                                     int hotLinkAtomIndex,
+                                     bool showMultipleBonds) {
+    if (doc.bonds.empty() || rep == Mol3DRepresentation::VdwSpacefill ||
+        logicalViewport.width() <= 0 || logicalViewport.height() <= 0) {
+        return -1;
+    }
     Vec3d ro, rd;
     camera.logicalScreenToWorldRay(logicalPos, logicalViewport, ro, rd);
+    QMatrix4x4 viewM, projM;
+    float nearP = 0.1f, farP = 200.0f, orthoH = 6.0f;
+    camera.buildMatrices(logicalViewport, viewM, projM, nearP, farP, orthoH);
+    const QMatrix4x4 viewProj = projM * viewM;
 
-    int bestBond = -1;
-    double bestT = 1e30;
+    std::unordered_set<int> selSet;
+    if (selectedAtoms && !selectedAtoms->empty()) {
+        selSet.insert(selectedAtoms->begin(), selectedAtoms->end());
+    }
+    const std::unordered_set<int>* selPtr = selSet.empty() ? nullptr : &selSet;
+
+    std::vector<Vec3d> positions(doc.atoms.size());
+    for (size_t i = 0; i < doc.atoms.size(); ++i) positions[i] = doc.atoms[i].pos;
+
+    const float bndScale = std::clamp(bondRadiusScale, 0.25f, 2.20f);
+    const double vh = std::max(1.0, double(logicalViewport.height()));
+    const double tanHalfFov = std::tan(0.5 * camera.fovYDeg * kDegToRadD);
+
+    int exactBestBond = -1;
+    double exactBestT = 1e30;
+    int slopBestBond = -1;
+    double slopBestDistPx = 1e30;
+    double slopBestT = 1e30;
+    std::vector<BondStickGeom> sticks;
+    sticks.reserve(3);
+
     for (size_t bi = 0; bi < doc.bonds.size(); ++bi) {
         const auto& b = doc.bonds[bi];
         if (b.atomA < 0 || b.atomB < 0 || size_t(b.atomA) >= doc.atoms.size() || size_t(b.atomB) >= doc.atoms.size()) continue;
-        if (!showHydrogens && (doc.atoms[size_t(b.atomA)].atomicNumber == 1 || doc.atoms[size_t(b.atomB)].atomicNumber == 1)) continue;
-        const Vec3d& pa = doc.atoms[size_t(b.atomA)].pos;
-        const Vec3d& pb = doc.atoms[size_t(b.atomB)].pos;
-        Vec3d seg = pb - pa;
-        double segLen2 = seg.normSq();
-        if (segLen2 < 1e-8) continue;
-
-        // Closest approach between ray (ro + t*rd) and bond segment (pa + u*seg, u in [0,1])
-        Vec3d w0 = ro - pa;
-        double aDot = 1.0; // rd.normSq()
-        double bDot = rd.dot(seg);
-        double cDot = segLen2;
-        double dDot = rd.dot(w0);
-        double eDot = seg.dot(w0);
-        double denom = aDot * cDot - bDot * bDot;
-        if (std::abs(denom) < 1e-8) continue;
-        double u = std::clamp((aDot * eDot - bDot * dDot) / denom, 0.15, 0.85);
-        Vec3d ptOnBond = pa + seg * u;
-        double t = (ptOnBond - ro).dot(rd);
-        if (t <= 0.0 || t >= bestT) continue;
-        double dist = ((ro + rd * t) - ptOnBond).norm();
-        if (dist <= 0.24) {
-            bestT = t;
-            bestBond = static_cast<int>(bi);
+        if (!isAtomVisible(doc.atoms[size_t(b.atomA)], b.atomA, showHydrogens, selPtr, hotLinkAtomIndex) ||
+            !isAtomVisible(doc.atoms[size_t(b.atomB)], b.atomB, showHydrogens, selPtr, hotLinkAtomIndex)) {
+            continue;
+        }
+        emitRenderedBondSticks(doc, positions, b, rep, bndScale, showMultipleBonds, sticks);
+        for (const auto& st : sticks) {
+            double tHit = 0.0, dSurf = 0.0;
+            if (rayStickHit(ro, rd, st, 0.0, viewProj, tHit, dSurf)) {
+                if (tHit < exactBestT) {
+                    exactBestT = tHit;
+                    exactBestBond = static_cast<int>(bi);
+                }
+            }
+            const Vec3d mid = (st.p0 + st.p1) * 0.5;
+            const double tMid = std::max(0.25, (mid - ro).dot(rd));
+            const double worldPerPx = camera.orthographic
+                ? (2.0 * std::max(0.5, camera.distance * tanHalfFov) / vh)
+                : (2.0 * tMid * tanHalfFov / vh);
+            const double extraTol = std::min(0.20, 6.5 * worldPerPx);
+            if (rayStickHit(ro, rd, st, extraTol, viewProj, tHit, dSurf)) {
+                double distPx = dSurf / std::max(1e-6, worldPerPx);
+                if (distPx < slopBestDistPx - 0.5 || (std::abs(distPx - slopBestDistPx) <= 0.5 && tHit < slopBestT)) {
+                    slopBestDistPx = distPx;
+                    slopBestT = tHit;
+                    slopBestBond = static_cast<int>(bi);
+                }
+            }
         }
     }
-    return bestBond;
+    return (exactBestBond >= 0) ? exactBestBond : slopBestBond;
+}
+
+Mol3DPickHit Mol3DSceneBatchBuilder::pickAtomOrBond(const Mol3DDocument& doc,
+                                                    const Mol3DCameraState& camera,
+                                                    QPointF logicalPos,
+                                                    QSize logicalViewport,
+                                                    Mol3DRepresentation rep,
+                                                    bool showHydrogens,
+                                                    float sphereScale,
+                                                    float bondRadiusScale,
+                                                    bool showMultipleBonds,
+                                                    const std::vector<int>* selectedAtoms,
+                                                    int hotLinkAtomIndex) {
+    Mol3DPickHit result;
+    if (doc.atoms.empty() || logicalViewport.width() <= 0 || logicalViewport.height() <= 0) return result;
+    Vec3d ro, rd;
+    camera.logicalScreenToWorldRay(logicalPos, logicalViewport, ro, rd);
+    QMatrix4x4 viewM, projM;
+    float nearP = 0.1f, farP = 200.0f, orthoH = 6.0f;
+    camera.buildMatrices(logicalViewport, viewM, projM, nearP, farP, orthoH);
+    const QMatrix4x4 viewProj = projM * viewM;
+
+    std::unordered_set<int> selSet;
+    if (selectedAtoms && !selectedAtoms->empty()) {
+        selSet.insert(selectedAtoms->begin(), selectedAtoms->end());
+    }
+    const std::unordered_set<int>* selPtr = selSet.empty() ? nullptr : &selSet;
+
+    // Pass 1: Compare EXACT rendered atom sphere intersections vs EXACT rendered bond stick intersections by depth!
+    Mol3DPickHit exactBest;
+    for (size_t i = 0; i < doc.atoms.size(); ++i) {
+        const auto& a = doc.atoms[i];
+        if (!isAtomVisible(a, int(i), showHydrogens, selPtr, hotLinkAtomIndex)) continue;
+        const double R = std::max(0.005, atomDisplayRadius(a.atomicNumber, rep, sphereScale));
+        double t = 0.0;
+        if (raySphereHitInClip(ro, rd, a.pos, R, viewProj, t) && t < exactBest.depthT) {
+            exactBest = {Mol3DPickHit::Kind::Atom, static_cast<int>(i), t, true};
+        }
+    }
+
+    std::vector<Vec3d> positions(doc.atoms.size());
+    for (size_t i = 0; i < doc.atoms.size(); ++i) positions[i] = doc.atoms[i].pos;
+    const float bndScale = std::clamp(bondRadiusScale, 0.25f, 2.20f);
+    std::vector<BondStickGeom> sticks;
+    sticks.reserve(3);
+
+    if (rep != Mol3DRepresentation::VdwSpacefill) {
+        for (size_t bi = 0; bi < doc.bonds.size(); ++bi) {
+            const auto& b = doc.bonds[bi];
+            if (b.atomA < 0 || b.atomB < 0 || size_t(b.atomA) >= doc.atoms.size() || size_t(b.atomB) >= doc.atoms.size()) continue;
+            if (!isAtomVisible(doc.atoms[size_t(b.atomA)], b.atomA, showHydrogens, selPtr, hotLinkAtomIndex) ||
+                !isAtomVisible(doc.atoms[size_t(b.atomB)], b.atomB, showHydrogens, selPtr, hotLinkAtomIndex)) {
+                continue;
+            }
+            emitRenderedBondSticks(doc, positions, b, rep, bndScale, showMultipleBonds, sticks);
+            for (const auto& st : sticks) {
+                double tHit = 0.0, dSurf = 0.0;
+                if (rayStickHit(ro, rd, st, 0.0, viewProj, tHit, dSurf) && tHit < exactBest.depthT) {
+                    exactBest = {Mol3DPickHit::Kind::Bond, static_cast<int>(bi), tHit, true};
+                }
+            }
+        }
+    }
+    if (exactBest.kind != Mol3DPickHit::Kind::None) return exactBest;
+
+    // Pass 2: Neither atom nor bond had an exact rendered hit -> compare bounded screen-pixel tolerance by screen distance!
+    const double vh = std::max(1.0, double(logicalViewport.height()));
+    const double tanHalfFov = std::tan(0.5 * camera.fovYDeg * kDegToRadD);
+    double bestDistPx = 1e30;
+
+    for (size_t i = 0; i < doc.atoms.size(); ++i) {
+        const auto& a = doc.atoms[i];
+        if (!isAtomVisible(a, int(i), showHydrogens, selPtr, hotLinkAtomIndex)) continue;
+        const double rExact = std::max(0.005, atomDisplayRadius(a.atomicNumber, rep, sphereScale));
+        double tAlong = (a.pos - ro).dot(rd);
+        if (tAlong <= 0.0) continue;
+        const double worldPerPx = camera.orthographic
+            ? (2.0 * std::max(0.5, camera.distance * tanHalfFov) / vh)
+            : (2.0 * std::max(0.25, tAlong) * tanHalfFov / vh);
+        const double tolWorld = std::min(0.22, 7.0 * worldPerPx);
+        double t = 0.0;
+        if (!raySphereHitInClip(ro, rd, a.pos, rExact + tolWorld, viewProj, t)) continue;
+        double perpAng = ((ro + rd * tAlong) - a.pos).norm();
+        double distPx = std::max(0.0, perpAng - rExact) / std::max(1e-6, worldPerPx);
+        if (distPx < bestDistPx - 0.5 || (std::abs(distPx - bestDistPx) <= 0.5 && t < result.depthT)) {
+            bestDistPx = distPx;
+            result = {Mol3DPickHit::Kind::Atom, static_cast<int>(i), t, false};
+        }
+    }
+    if (rep != Mol3DRepresentation::VdwSpacefill) {
+        for (size_t bi = 0; bi < doc.bonds.size(); ++bi) {
+            const auto& b = doc.bonds[bi];
+            if (b.atomA < 0 || b.atomB < 0 || size_t(b.atomA) >= doc.atoms.size() || size_t(b.atomB) >= doc.atoms.size()) continue;
+            if (!isAtomVisible(doc.atoms[size_t(b.atomA)], b.atomA, showHydrogens, selPtr, hotLinkAtomIndex) ||
+                !isAtomVisible(doc.atoms[size_t(b.atomB)], b.atomB, showHydrogens, selPtr, hotLinkAtomIndex)) {
+                continue;
+            }
+            emitRenderedBondSticks(doc, positions, b, rep, bndScale, showMultipleBonds, sticks);
+            for (const auto& st : sticks) {
+                const Vec3d mid = (st.p0 + st.p1) * 0.5;
+                const double tMid = std::max(0.25, (mid - ro).dot(rd));
+                const double worldPerPx = camera.orthographic
+                    ? (2.0 * std::max(0.5, camera.distance * tanHalfFov) / vh)
+                    : (2.0 * tMid * tanHalfFov / vh);
+                const double extraTol = std::min(0.20, 6.5 * worldPerPx);
+                double tHit = 0.0, dSurf = 0.0;
+                if (rayStickHit(ro, rd, st, extraTol, viewProj, tHit, dSurf)) {
+                    double distPx = dSurf / std::max(1e-6, worldPerPx);
+                    if (distPx < bestDistPx - 0.5 || (std::abs(distPx - bestDistPx) <= 0.5 && tHit < result.depthT)) {
+                        bestDistPx = distPx;
+                        result = {Mol3DPickHit::Kind::Bond, static_cast<int>(bi), tHit, false};
+                    }
+                }
+            }
+        }
+    }
+    return result;
 }
 
 } // namespace xdc::gpu3d

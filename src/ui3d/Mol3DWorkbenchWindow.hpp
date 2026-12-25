@@ -98,11 +98,29 @@ public:
     void setAtomElementLabelsVisible(bool on);
     void setAtomIndexLabelsVisible(bool on);
 
+    // Floating tool window accessors & rendering controls
+    QDialog* builderToolboxWindow() const { return builderFloatingDialog_.data(); }
+    QDialog* renderMaterialWindow() const { return renderMaterialDialog_.data(); }
+    QDialog* coordinateEditorWindow() const { return coordEditorDialog_.data(); }
+    QDialog* orbitalPaletteWindow() const { return orbitalFloatingDialog_.data(); }
+    std::vector<QDialog*> floatingToolWindows() const;
+
+    const gpu3d::Mol3DBuildOptions& viewOptions() const { return viewOpts_; }
+    void setRepresentation(gpu3d::Mol3DRepresentation rep);
+    void setSurfaceMaterial(gpu3d::Mol3DSurfaceMaterial mat);
+    void setColoringMethod(gpu3d::Mol3DColoringMethod method);
+    void setSphereAndBondScale(float sphereScale, float bondRadiusScale);
+    bool isToolboxPinned() const;
+    void setToolboxPinned(bool pinned);
+    void setToolMode(Mol3DToolMode mode) { setActiveToolMode(mode); }
+    QWidget* topHeaderScrollWidget() const { return topHeaderScrollWrap_; }
+
     // Applies a freehand lasso polygon (in logical viewport coordinates) to select or deselect enclosed atoms
     int applyLassoSelectionPolygon(const QPolygonF& logicalPoly, QSize logicalViewport, bool deselectMode);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
+    void changeEvent(QEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void keyReleaseEvent(QKeyEvent* event) override;
     void focusOutEvent(QFocusEvent* event) override;
@@ -114,6 +132,7 @@ signals:
 public slots:
     // Floating tool window launchers & bulk selection actions
     void onShowBuilderPalette();
+    void onToggleRenderMaterialDialog();
     void onToggleSmartSlidePalette();
     void onToggleCoordinateEditor();
     void onToggleOrbitalPalette();
@@ -211,7 +230,17 @@ private slots:
 private:
     void buildMenusAndToolbars();
     void buildFloatingPalettesAndPlayerBar();
+    void buildRenderMaterialStudioDialog();
+    QWidget* makeFloatingWindowPinHeader(QDialog* dlg, const QString& subtitle, QToolButton** outPinBtn = nullptr);
+    void setFloatingWindowPinned(QDialog* dlg, bool pinned);
+    uint64_t pushPeerModalLock(QWidget* exceptWindow = nullptr);
+    void popPeerModalLock(uint64_t lockId);
+    void syncPeerModalLockStates();
+    void openColorPreferencesForOwner(QWidget* owner);
+    void positionFloatingWindowSmart(QDialog* dlg, const QPoint& preferredOffset);
     QWidget* createViewportContainer(bool isMainViewport, QWidget* hostParent);
+    mol3d::Mol3DDocument displayedDocumentForInteraction() const;
+    void advanceMetadataMutationEpoch();
     void requestMainViewportUpdate();
     void requestFragViewportUpdate();
 
@@ -222,6 +251,10 @@ private:
     void switchBuilderDeck(int deckIndex);
     void syncBuilderGridHighlights();
     void refreshPeriodicTableTileColors();
+    void rebuildElementGeometryStrip();
+    void syncElementGeometryStripHighlight();
+    void syncRenderMaterialControlsFromOptions();
+    void applyCustomMaterialFromSliders();
     void syncDipoleActionChecks();
     void syncAtomLabelActionChecks();
     void updateElementToolbarButtonSummary();
@@ -288,11 +321,26 @@ private:
     int pressedAtomIndex_ = -1;
     bool fragmentEditUndoPushed_ = false;
 
-    // Floating Tool Windows (replacing permanent left/right sidebars; Builder & SmartSlide unified!)
+    // Floating Tool Windows (independent peer windows that auto-sink unless pinned!)
     QWidget* topHeaderBar_ = nullptr;
-    QDialog* builderFloatingDialog_ = nullptr;
-    QDialog* coordEditorDialog_ = nullptr;
-    QDialog* orbitalFloatingDialog_ = nullptr;
+    QWidget* topHeaderScrollWrap_ = nullptr;
+    QPointer<QDialog> builderFloatingDialog_;
+    QPointer<QDialog> renderMaterialDialog_;
+    QPointer<QDialog> coordEditorDialog_;
+    QPointer<QDialog> orbitalFloatingDialog_;
+    std::vector<QPointer<QDialog>> hiddenOnMinimizePeers_;
+    struct PeerModalLockEntry {
+        uint64_t id = 0;
+        QPointer<QWidget> exceptWindow;
+    };
+    struct PeerSavedVisualState {
+        bool wasEnabled = true;
+        bool wasPinned = false;
+    };
+    uint64_t nextPeerModalLockId_ = 1;
+    std::vector<PeerModalLockEntry> activePeerModalLocks_;
+    std::vector<std::pair<QPointer<QDialog>, PeerSavedVisualState>> savedPeerPreLockStates_;
+    QToolButton* builderPinBtn_ = nullptr;
     int colorPrefListenerId_ = 0;
 
     // Unified 4x4 Rounded-Square Icon Grid & Contextual Decks inside `builderFloatingDialog_`
@@ -304,6 +352,9 @@ private:
     std::vector<std::pair<int, QPushButton*>> periodicTableElemButtons_;
     QPushButton* periodicBqBtn_ = nullptr;
     QPushButton* periodicDummyXBtn_ = nullptr;
+    QLabel* elemGeomStripTitleLabel_ = nullptr;
+    QWidget* elemGeomStripContainer_ = nullptr;
+    std::vector<std::pair<mol3d::ElementCoordGeometry, QToolButton*>> elemGeomStripButtons_;
 
     // Fragment Preview Small Viewport inside `builderFloatingDialog_`
     gpu3d::VulkanMol3DWindow* fragVkWin_ = nullptr;
@@ -323,9 +374,17 @@ private:
     QAction* actShowDipole_ = nullptr;
     QAction* actShowAtomElemLabels_ = nullptr;
     QAction* actShowAtomIndexLabels_ = nullptr;
+    QAction* actShowHydrogenBonds_ = nullptr;
+    QAction* actColorByPartialCharge_ = nullptr;
     QPushButton* dipoleHeaderBtn_ = nullptr;
     QPushButton* elemToolbarBtn_ = nullptr;
+    QPushButton* headerInquireBtn_ = nullptr;
+    QPushButton* headerBuildBtn_ = nullptr;
+    QPushButton* headerLassoBtn_ = nullptr;
+    QPushButton* headerDeleteBtn_ = nullptr;
     QComboBox* repCombo_ = nullptr;
+    QComboBox* surfaceMatCombo_ = nullptr;
+    QComboBox* coloringMethodCombo_ = nullptr;
     QComboBox* themeCombo_ = nullptr;
     QLabel* elemSelectedTitleLabel_ = nullptr;
     QLabel* elemValenceHintLabel_ = nullptr;
@@ -335,6 +394,46 @@ private:
     QComboBox* builderSplicePolicyCombo_ = nullptr;
     QListWidget* fragmentListWidget_ = nullptr;
     QLabel* linkPointBadgeLabel_ = nullptr;
+
+    // UI Controls — Floating VMD-Style Representation, CPK & GPU Material Studio
+    bool updatingRenderUi_ = false;
+    QComboBox* rmRepCombo_ = nullptr;
+    QComboBox* rmColorCombo_ = nullptr;
+    QComboBox* rmMaterialCombo_ = nullptr;
+    QComboBox* rmThemeCombo_ = nullptr;
+    QComboBox* rmShadingModeCombo_ = nullptr;
+    QSlider* rmSphereScaleSlider_ = nullptr;
+    QDoubleSpinBox* rmSphereScaleSpin_ = nullptr;
+    QSlider* rmBondRadiusSlider_ = nullptr;
+    QDoubleSpinBox* rmBondRadiusSpin_ = nullptr;
+    QCheckBox* rmMultiBondCheck_ = nullptr;
+    QCheckBox* rmShowHCheck_ = nullptr;
+    QCheckBox* rmShowHBondCheck_ = nullptr;
+    QSlider* rmAmbientSlider_ = nullptr;
+    QLabel* rmAmbientVal_ = nullptr;
+    QSlider* rmDiffuseSlider_ = nullptr;
+    QLabel* rmDiffuseVal_ = nullptr;
+    QSlider* rmSpecularSlider_ = nullptr;
+    QLabel* rmSpecularVal_ = nullptr;
+    QSlider* rmShininessSlider_ = nullptr;
+    QLabel* rmShininessVal_ = nullptr;
+    QSlider* rmMetallicSlider_ = nullptr;
+    QLabel* rmMetallicVal_ = nullptr;
+    QSlider* rmAoSlider_ = nullptr;
+    QLabel* rmAoVal_ = nullptr;
+    QSlider* rmOutlineSlider_ = nullptr;
+    QLabel* rmOutlineVal_ = nullptr;
+    QSlider* rmOutlineWidthSlider_ = nullptr;
+    QLabel* rmOutlineWidthVal_ = nullptr;
+    QSlider* rmOpacitySlider_ = nullptr;
+    QLabel* rmOpacityVal_ = nullptr;
+    QCheckBox* rmFresnelGlassCheck_ = nullptr;
+    QSlider* rmFogSlider_ = nullptr;
+    QLabel* rmFogVal_ = nullptr;
+    QSlider* rmLightAzimuthSlider_ = nullptr;
+    QLabel* rmLightAzimuthVal_ = nullptr;
+    QSlider* rmLightElevSlider_ = nullptr;
+    QLabel* rmLightElevVal_ = nullptr;
 
     // UI Controls — Floating Internal Coordinate SmartSlide Palette
     QLabel* smartSlideTitleLabel_ = nullptr;

@@ -11,6 +11,8 @@ layout(std140, binding = 0) uniform Mol3DSceneUBO {
     vec4 lightDirAndAmbient;
     vec4 materialParams;
     vec4 bgAndFogColor;
+    vec4 vmdMatParams0;
+    vec4 vmdMatParams1;
 } ubo;
 
 layout(location = 0) in vec3 v_viewSamplePos;
@@ -242,17 +244,71 @@ void main() {
     float diff2 = max(dot(N, L2), 0.0) * 0.24;
     float hemi = 0.5 + 0.5 * N.y;
 
-    vec3 H = normalize(L1 + V);
-    float spec = pow(max(dot(N, H), 0.0), max(4.0, ubo.materialParams.y)) * ubo.materialParams.x;
+    float diffStrength = max(0.0, ubo.vmdMatParams0.x);
+    float metallicTint = clamp(ubo.vmdMatParams0.y, 0.0, 1.0);
+    float matOpacity   = clamp(ubo.vmdMatParams0.z, 0.04, 1.0);
+    float outlineStr   = max(0.0, ubo.vmdMatParams0.w);
+    float outlineWidth = clamp(ubo.vmdMatParams1.x, 0.05, 1.0);
+    float aoStrength   = clamp(ubo.vmdMatParams1.y, 0.0, 1.0);
+    float transMode    = ubo.vmdMatParams1.z;
+    int shadingMode    = int(floor(ubo.vmdMatParams1.w + 0.5));
+
     float ndotv = clamp(dot(N, V), 0.0, 1.0);
-    float fresnel = pow(1.0 - ndotv, 3.0) * ubo.materialParams.z;
+
+    // Endpoint steric AO (v_meta.w) + bond-junction crevice contact darkening near both ends (hAlong -> 0 or 1)
+    float endOcc = (v_meta.w > 0.05) ? clamp(v_meta.w, 0.22, 1.0) : 1.0;
+    float jointCrevice = mix(0.74, 1.0, sin(clamp(hAlong, 0.0, 1.0) * 3.14159265));
+    float skyAo = mix(0.72, 1.05, hemi);
+    float aoFactor = mix(1.0, clamp(endOcc * jointCrevice * skyAo, 0.24, 1.06), aoStrength);
+
+    vec3 specCol = mix(vec3(1.0), baseCol * 0.85 + vec3(0.15), metallicTint);
+    float specScalar = 0.0;
+    if (diff1 > 0.0) {
+        vec3 halfSum = L1 + V;
+        float halfLenSq = dot(halfSum, halfSum);
+        if (halfLenSq > 1e-6) {
+            vec3 H = halfSum * inversesqrt(halfLenSq);
+            specScalar = pow(max(dot(N, H), 0.0), max(2.0, ubo.materialParams.y)) * ubo.materialParams.x * mix(1.0, aoFactor, 0.45);
+        }
+    }
+    float fresnel = pow(1.0 - ndotv, 2.8) * ubo.materialParams.z;
     float amb = ubo.lightDirAndAmbient.w * mix(0.82, 1.12, hemi);
 
-    vec3 lit = baseCol * (amb + 0.78 * diff1 + diff2) + vec3(spec + fresnel * 0.28);
-    if (ubo.cameraParams.w > 0.001) {
-        float edgeMask = smoothstep(0.05, 0.25, ndotv);
-        lit = mix(baseCol * 0.16, lit, mix(1.0, edgeMask, clamp(ubo.cameraParams.w, 0.0, 1.0)));
+    vec3 lit;
+    if (shadingMode == 1) {
+        float cel = 0.62 + 0.38 * smoothstep(0.08, 0.55, diff1);
+        lit = baseCol * clamp(amb + diffStrength * cel, 0.0, 1.15) * mix(1.0, endOcc, aoStrength * 0.55);
+        float thresh = clamp(0.14 + 0.24 * outlineWidth, 0.10, 0.48);
+        float inkMask = smoothstep(thresh - 0.055, thresh + 0.055, ndotv);
+        lit = mix(vec3(0.06, 0.07, 0.09), lit, mix(1.0, inkMask, clamp(outlineStr * 0.35, 0.0, 1.0)));
+    } else {
+        lit = baseCol * (amb + diffStrength * diff1 + diff2 * (1.0 + 0.25 * aoStrength)) * aoFactor
+            + specCol * (specScalar + fresnel * (0.28 + 0.35 * metallicTint));
+
+        if (shadingMode == 2 && outlineStr > 0.001) {
+            float edgePow = mix(4.2, 1.35, outlineWidth);
+            float edgyRim = pow(1.0 - ndotv, edgePow) * clamp(outlineStr, 0.0, 2.0);
+            lit += mix(baseCol, vec3(1.0), 0.48) * edgyRim * 0.44;
+        }
+        if (ubo.cameraParams.w > 0.001) {
+            float edgeMask = smoothstep(0.05, 0.25, ndotv);
+            lit = mix(baseCol * 0.16, lit, mix(1.0, edgeMask, clamp(ubo.cameraParams.w, 0.0, 1.0)));
+        }
     }
 
-    fragColor = vec4(clamp(lit, 0.0, 1.0), baseRgba.a);
+    float fogStr = clamp(ubo.materialParams.w, 0.0, 1.0);
+    if (fogStr > 0.001) {
+        float pivotZ = max(2.0, ubo.cameraParams.z);
+        float distZ = -hitView.z;
+        float fogT = clamp((distZ - pivotZ * 0.72) / max(3.5, pivotZ * 1.15), 0.0, 1.0);
+        lit = mix(lit, ubo.bgAndFogColor.rgb, fogT * fogStr * 0.85);
+    }
+
+    float outAlpha = baseRgba.a * matOpacity;
+    if (transMode > 0.5) {
+        float glassEdge = pow(1.0 - ndotv, 2.2);
+        outAlpha = clamp(outAlpha + (1.0 - outAlpha) * glassEdge * 0.80, 0.04, 0.96);
+    }
+
+    fragColor = vec4(clamp(lit, 0.0, 1.0), clamp(outAlpha, 0.02, 1.0));
 }

@@ -44,7 +44,7 @@ preferred-citation:
   year: 2026
   doi: "10.26434/chemrxiv.15013510/v2"
   url: "https://doi.org/10.26434/chemrxiv.15013510/v2"
-date-released: "2026-12-24"
+date-released: "2026-12-25"
 license: GPL-3.0-or-later
 repository-code: "https://github.com/JimmyChen-chem/JChemDraft"
 url: "https://www.hajimmy.top/jchemdraft"
@@ -52,6 +52,9 @@ keywords:
   - cheminformatics
   - chemical structure editor
   - 2D molecular visualization
+  - 3D molecular modeling
+  - quantum chemistry
+  - molecular orbitals
   - Vulkan
   - signed distance field
   - CDXML
@@ -60,15 +63,17 @@ keywords:
   - open-source chemistry software
 abstract: >-
   JChemDraft is an open-source, native cross-platform (Linux, MacOS, Windows)
-  bilingual (English/Chinese) 2D chemical structure, stereochemistry, and
-  reaction mechanism editor written in C++20 with Qt 6, multi-core parallel
-  scene batching, and a single-draw-call instanced Vulkan Signed Distance Field
-  (SDF) renderer (with software QPainter fallback). It supports strict CDXML DTD
-  bidirectional interoperability and single-record V2000 MOL/SDF I/O, zero-JVM
-  native IUPAC name-to-structure parsing via an ahead-of-time GraalVM Community
-  Edition build of MIT-licensed OPSIN 2.9.0, optional process-isolated Open
-  Babel (obabel CLI) integration for SMILES/InChI and 2D/3D coordinate layout,
-  publication-scale SVG 1.1 and multi-page PDF export, headless CLI batch
-  rendering, native CIP (R)/(S)/(E)/(Z) perception, 1H NMR multiplet simulation,
-  interactive TLC plate annotation, and GPU-accelerated interactive reaction
-  stoichiometry tables with ELN export.
+  bilingual (English/Chinese) desktop suite uniting publication-grade 2D
+  chemical structure, stereochemistry, and reaction mechanism drawing with a
+  full-stack 3D quantum chemistry modeling, Vulkan 1.2 GPU orbital/ESP
+  visualization, and spectroscopy workbench. Written in C++20 with Qt 6,
+  multi-core parallel scene batching, an instanced Vulkan SDF 2D renderer, and
+  ray-cast 3D Vulkan shaders (with CPK/Lines modes, 13 VMD-style GPU surface
+  materials, analytical GPU ambient occlusion, Fresnel glass, depth cueing, and
+  hardware compute-shader MO/density/ESP isosurfaces, plus CPU/QPainter
+  fallbacks). It supports strict CDXML DTD bidirectional interoperability,
+  V2000 MOL/SDF, Gaussian 16 (.gjf) and ORCA 6 (.inp) Cartesian/Z-Matrix I/O,
+  wavefunction plugins (.fchk, .molden, .cube, .chk, .gbw), zero-JVM native
+  OPSIN 2.9.0 IUPAC naming, process-isolated Open Babel (obabel CLI) SMILES/InChI
+  conversion, Opt/IRC/PES/Freq playback, and adjustable-FWHM IR/UV-Vis/ECD
+  spectroscopy.

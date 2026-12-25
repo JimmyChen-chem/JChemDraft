@@ -3,20 +3,25 @@
 
 #include "AnalysisPlotsDialog.hpp"
 #include "../ui/I18n.hpp"
+#include "../ui/ModernWidgets.hpp"
 
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainterPath>
 #include <QSaveFile>
+#include <QScreen>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QSvgGenerator>
+#include <QToolButton>
 #include <QVBoxLayout>
+#include <QWindow>
 #include <algorithm>
 #include <cmath>
 
@@ -30,7 +35,8 @@ inline QString trUi(const char* zh) { return xdc::i18n::tr(zh); }
 // ScientificPlotCanvas
 // ============================================================================
 ScientificPlotCanvas::ScientificPlotCanvas(QWidget* parent) : QWidget(parent) {
-    setMinimumSize(540, 320);
+    setMinimumSize(260, 180);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setMouseTracking(true);
     setAutoFillBackground(true);
 }
@@ -376,9 +382,16 @@ bool ScientificPlotCanvas::exportPng(const QString& filePath, int widthPx, int h
 // AnalysisPlotsDialog
 // ============================================================================
 AnalysisPlotsDialog::AnalysisPlotsDialog(mol3d::Mol3DDocument* docPtr, QWidget* parent)
-    : QDialog(parent), doc_(docPtr) {
+    : QDialog(parent, Qt::Window), doc_(docPtr) {
     setWindowTitle(trUi("量化观察、振动虚频消除与展宽光谱分析工作台 — JChemDraft 2.0"));
-    resize(1060, 700);
+    if (QScreen* scr = QGuiApplication::primaryScreen()) {
+        const QSize avail = scr->availableGeometry().size();
+        setMinimumSize(QSize(500, 380).boundedTo(avail));
+        resize(QSize(1060, 700).boundedTo(QSize(int(avail.width() * 0.92), int(avail.height() * 0.90))));
+    } else {
+        setMinimumSize(500, 380);
+        resize(1060, 700);
+    }
 
     auto* root = new QVBoxLayout(this);
     tabs_ = new QTabWidget(this);
@@ -389,13 +402,19 @@ AnalysisPlotsDialog::AnalysisPlotsDialog(mol3d::Mol3DDocument* docPtr, QWidget* 
     // ------------------------------------------------------------------------
     auto* tab1 = new QWidget(tabs_);
     auto* t1Lay = new QVBoxLayout(tab1);
-    auto* t1Bar = new QHBoxLayout();
+    auto* t1BarWrap = new QWidget(tab1);
+    auto* t1Bar = new FlowLayout();
+    t1Bar->setSpacing(6);
 
     curveSourceCombo_ = new QComboBox(tab1);
+    curveSourceCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    curveSourceCombo_->setMinimumContentsLength(12);
     curveSourceCombo_->addItem(trUi("几何优化轨迹 (Opt Convergence)"), 0);
     curveSourceCombo_->addItem(trUi("IRC / 柔性势能面扫描 (Reaction Path)"), 1);
 
     curveMetricCombo_ = new QComboBox(tab1);
+    curveMetricCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    curveMetricCombo_->setMinimumContentsLength(12);
     curveMetricCombo_->addItem(trUi("能量变化曲线 (Energy)"), 0);
     curveMetricCombo_->addItem(trUi("最大受力 / 梯度 (Max Force / Gradient)"), 1);
     curveMetricCombo_->addItem(trUi("均方根受力 / 梯度 (RMS Force / Gradient)"), 2);
@@ -414,17 +433,21 @@ AnalysisPlotsDialog::AnalysisPlotsDialog(mol3d::Mol3DDocument* docPtr, QWidget* 
     auto* nextBtn = new QPushButton(trUi("下一步 ▶"), tab1);
     reversePathBtn_ = new QPushButton(trUi("⇄ 翻转 IRC 反应物/产物方向"), tab1);
 
-    t1Bar->addWidget(new QLabel(trUi("数据源:"), tab1));
-    t1Bar->addWidget(curveSourceCombo_);
-    t1Bar->addWidget(new QLabel(trUi("物理量:"), tab1));
-    t1Bar->addWidget(curveMetricCombo_);
-    t1Bar->addWidget(energyUnitCombo_);
+    auto* gSrc = t1Bar->addGroup();
+    gSrc->addWidget(new QLabel(trUi("数据源:"), tab1));
+    gSrc->addWidget(curveSourceCombo_);
+    auto* gMet = t1Bar->addGroup();
+    gMet->addWidget(new QLabel(trUi("物理量:"), tab1));
+    gMet->addWidget(curveMetricCombo_);
+    gMet->addWidget(energyUnitCombo_);
     t1Bar->addWidget(reversePathBtn_);
-    t1Bar->addStretch(1);
-    t1Lay->addLayout(t1Bar);
+    t1BarWrap->setLayout(t1Bar);
+    t1Lay->addWidget(t1BarWrap);
 
-    // Trajectory Playback Control Bar (Forward / Reverse / Ping-Pong, FPS, Frame Stride, Scrubber, Adopt Frame)
-    auto* playBar = new QHBoxLayout();
+    // Trajectory Playback Control Bar (Adaptive FlowLayout groups)
+    auto* playBarWrap = new QWidget(tab1);
+    auto* playBar = new FlowLayout();
+    playBar->setSpacing(6);
     auto* firstBtn = new QPushButton(QStringLiteral("⏮"), tab1);
     firstBtn->setFixedWidth(32);
     firstBtn->setToolTip(trUi("跳至首帧"));
@@ -461,23 +484,28 @@ AnalysisPlotsDialog::AnalysisPlotsDialog(mol3d::Mol3DDocument* docPtr, QWidget* 
 
     curveFrameSlider_ = new QSlider(Qt::Horizontal, tab1);
     curveFrameSlider_->setRange(0, 0);
+    curveFrameSlider_->setMinimumWidth(120);
 
     adoptCurveFrameBtn_ = new QPushButton(trUi("采纳此帧为当前构型"), tab1);
     adoptCurveFrameBtn_->setToolTip(trUi("将当前正在查看的轨迹帧永久应用为 3D 工作台的活动分子结构（支持 ⌘Z 撤销）"));
 
-    playBar->addWidget(firstBtn);
-    playBar->addWidget(prevBtn);
-    playBar->addWidget(curvePlayBtn_);
-    playBar->addWidget(nextBtn);
-    playBar->addWidget(lastBtn);
-    playBar->addWidget(curvePlayDirCombo_);
-    playBar->addWidget(curveLoopCheck_);
-    playBar->addWidget(new QLabel(trUi("速度:"), tab1));
-    playBar->addWidget(curveFpsSpin_);
-    playBar->addWidget(curveStrideSpin_);
-    playBar->addWidget(curveFrameSlider_, 1);
-    playBar->addWidget(adoptCurveFrameBtn_);
-    t1Lay->addLayout(playBar);
+    auto* gTrans = playBar->addGroup();
+    gTrans->addWidget(firstBtn);
+    gTrans->addWidget(prevBtn);
+    gTrans->addWidget(curvePlayBtn_);
+    gTrans->addWidget(nextBtn);
+    gTrans->addWidget(lastBtn);
+    auto* gPlayOpt = playBar->addGroup();
+    gPlayOpt->addWidget(curvePlayDirCombo_);
+    gPlayOpt->addWidget(curveLoopCheck_);
+    gPlayOpt->addWidget(new QLabel(trUi("速度:"), tab1));
+    gPlayOpt->addWidget(curveFpsSpin_);
+    gPlayOpt->addWidget(curveStrideSpin_);
+    auto* gScrub = playBar->addGroup();
+    gScrub->addWidget(curveFrameSlider_, 1);
+    gScrub->addWidget(adoptCurveFrameBtn_);
+    playBarWrap->setLayout(playBar);
+    t1Lay->addWidget(playBarWrap);
 
     curvePlayTimer_ = new QTimer(this);
     curvePlayTimer_->setInterval(100);
@@ -526,23 +554,25 @@ AnalysisPlotsDialog::AnalysisPlotsDialog(mol3d::Mol3DDocument* docPtr, QWidget* 
     modesTable_->setSelectionMode(QAbstractItemView::SingleSelection);
     vibLay->addWidget(modesTable_, 1);
 
-    auto* animRow = new QHBoxLayout();
-    animateModeBtn_ = new QPushButton(trUi("▶ 播放振动动画"), vibPanel);
+    auto* animRowWrap = new QWidget(vibPanel);
+    auto* animRow = new FlowLayout();
+    animRow->setSpacing(6);
+    animateModeBtn_ = new QPushButton(trUi("▶ 播放振动动画"), animRowWrap);
     animateModeBtn_->setCheckable(true);
-    showModeVectorsCheck_ = new QCheckBox(trUi("显示 3D 绿色位移矢量"), vibPanel);
+    showModeVectorsCheck_ = new QCheckBox(trUi("显示 3D 绿色位移矢量"), animRowWrap);
     showModeVectorsCheck_->setChecked(true);
-    animAmpSpin_ = new QDoubleSpinBox(vibPanel);
+    animAmpSpin_ = new QDoubleSpinBox(animRowWrap);
     animAmpSpin_->setRange(0.05, 1.80);
     animAmpSpin_->setSingleStep(0.05);
     animAmpSpin_->setValue(0.35);
     animAmpSpin_->setSuffix(QStringLiteral(" Å"));
 
-    vibFpsSpin_ = new QSpinBox(vibPanel);
+    vibFpsSpin_ = new QSpinBox(animRowWrap);
     vibFpsSpin_->setRange(5, 120);
     vibFpsSpin_->setValue(60);
     vibFpsSpin_->setSuffix(QStringLiteral(" FPS"));
 
-    vibSpeedHzSpin_ = new QDoubleSpinBox(vibPanel);
+    vibSpeedHzSpin_ = new QDoubleSpinBox(animRowWrap);
     vibSpeedHzSpin_->setRange(0.20, 6.00);
     vibSpeedHzSpin_->setSingleStep(0.20);
     vibSpeedHzSpin_->setValue(1.35);
@@ -550,39 +580,48 @@ AnalysisPlotsDialog::AnalysisPlotsDialog(mol3d::Mol3DDocument* docPtr, QWidget* 
 
     animRow->addWidget(animateModeBtn_);
     animRow->addWidget(showModeVectorsCheck_);
-    animRow->addWidget(new QLabel(trUi("振幅:"), vibPanel));
-    animRow->addWidget(animAmpSpin_);
-    animRow->addWidget(new QLabel(trUi("帧率:"), vibPanel));
-    animRow->addWidget(vibFpsSpin_);
-    animRow->addWidget(new QLabel(trUi("往复频率:"), vibPanel));
-    animRow->addWidget(vibSpeedHzSpin_);
-    animRow->addStretch(1);
-    vibLay->addLayout(animRow);
+    auto* gAmp = animRow->addGroup();
+    gAmp->addWidget(new QLabel(trUi("振幅:"), animRowWrap));
+    gAmp->addWidget(animAmpSpin_);
+    auto* gFps = animRow->addGroup();
+    gFps->addWidget(new QLabel(trUi("帧率:"), animRowWrap));
+    gFps->addWidget(vibFpsSpin_);
+    auto* gHz = animRow->addGroup();
+    gHz->addWidget(new QLabel(trUi("往复频率:"), animRowWrap));
+    gHz->addWidget(vibSpeedHzSpin_);
+    animRowWrap->setLayout(animRow);
+    vibLay->addWidget(animRowWrap);
 
     auto* dispBox = new QGroupBox(trUi("虚频消除 / 沿选定简正模式手动微调构型 (Manual Displacement)"), vibPanel);
     auto* dispLay = new QVBoxLayout(dispBox);
-    auto* dispRow1 = new QHBoxLayout();
-    manualDispSlider_ = new QSlider(Qt::Horizontal, dispBox);
+    auto* dispRowWrap = new QWidget(dispBox);
+    auto* dispRow1 = new FlowLayout();
+    dispRow1->setSpacing(6);
+    manualDispSlider_ = new QSlider(Qt::Horizontal, dispRowWrap);
     manualDispSlider_->setRange(-150, 150);
     manualDispSlider_->setValue(0);
-    manualDispSpin_ = new QDoubleSpinBox(dispBox);
+    manualDispSlider_->setMinimumWidth(110);
+    manualDispSpin_ = new QDoubleSpinBox(dispRowWrap);
     manualDispSpin_->setRange(-1.50, 1.50);
     manualDispSpin_->setDecimals(3);
     manualDispSpin_->setSingleStep(0.05);
     manualDispSpin_->setSuffix(QStringLiteral(" Å"));
 
-    auto* minus03Btn = new QPushButton(QStringLiteral("-0.30 Å"), dispBox);
-    auto* zeroBtn = new QPushButton(trUi("归零复位"), dispBox);
-    auto* plus03Btn = new QPushButton(QStringLiteral("+0.30 Å"), dispBox);
+    auto* minus03Btn = new QPushButton(QStringLiteral("-0.30 Å"), dispRowWrap);
+    auto* zeroBtn = new QPushButton(trUi("归零复位"), dispRowWrap);
+    auto* plus03Btn = new QPushButton(QStringLiteral("+0.30 Å"), dispRowWrap);
     applyDispBtn_ = new QPushButton(trUi("应用位移至当前 3D 结构 (可撤销)"), dispBox);
 
-    dispRow1->addWidget(new QLabel(trUi("最大原子位移 α:"), dispBox));
-    dispRow1->addWidget(manualDispSlider_, 1);
-    dispRow1->addWidget(manualDispSpin_);
-    dispRow1->addWidget(minus03Btn);
-    dispRow1->addWidget(zeroBtn);
-    dispRow1->addWidget(plus03Btn);
-    dispLay->addLayout(dispRow1);
+    auto* gAlpha = dispRow1->addGroup();
+    gAlpha->addWidget(new QLabel(trUi("最大原子位移 α:"), dispRowWrap));
+    gAlpha->addWidget(manualDispSlider_, 1);
+    gAlpha->addWidget(manualDispSpin_);
+    auto* gQuickD = dispRow1->addGroup();
+    gQuickD->addWidget(minus03Btn);
+    gQuickD->addWidget(zeroBtn);
+    gQuickD->addWidget(plus03Btn);
+    dispRowWrap->setLayout(dispRow1);
+    dispLay->addWidget(dispRowWrap);
     dispLay->addWidget(applyDispBtn_);
     vibLay->addWidget(dispBox);
 
@@ -600,14 +639,17 @@ AnalysisPlotsDialog::AnalysisPlotsDialog(mol3d::Mol3DDocument* docPtr, QWidget* 
     isotopesTable_->horizontalHeader()->setStretchLastSection(true);
     isoLay->addWidget(isotopesTable_, 1);
 
-    auto* isoBtns = new QHBoxLayout();
-    auto* deutBtn = new QPushButton(trUi("一键全氘代 (H → D)"), isoPanel);
-    auto* resetIsoBtn = new QPushButton(trUi("恢复天然丰度质量"), isoPanel);
-    auto* loadHessBtn = new QPushButton(trUi("载入 ORCA .hess 力常数…"), isoPanel);
+    auto* isoBtnsWrap = new QWidget(isoPanel);
+    auto* isoBtns = new FlowLayout();
+    isoBtns->setSpacing(5);
+    auto* deutBtn = new QPushButton(trUi("一键全氘代 (H → D)"), isoBtnsWrap);
+    auto* resetIsoBtn = new QPushButton(trUi("恢复天然丰度质量"), isoBtnsWrap);
+    auto* loadHessBtn = new QPushButton(trUi("载入 ORCA .hess 力常数…"), isoBtnsWrap);
     isoBtns->addWidget(deutBtn);
     isoBtns->addWidget(resetIsoBtn);
     isoBtns->addWidget(loadHessBtn);
-    isoLay->addLayout(isoBtns);
+    isoBtnsWrap->setLayout(isoBtns);
+    isoLay->addWidget(isoBtnsWrap);
 
     t2Split->addWidget(vibPanel);
     t2Split->addWidget(isoPanel);
@@ -621,100 +663,142 @@ AnalysisPlotsDialog::AnalysisPlotsDialog(mol3d::Mol3DDocument* docPtr, QWidget* 
     auto* tab3 = new QWidget(tabs_);
     auto* t3Lay = new QVBoxLayout(tab3);
 
-    auto* sRow1 = new QHBoxLayout();
-    specKindCombo_ = new QComboBox(tab3);
+    auto* sRow1Wrap = new QWidget(tab3);
+    auto* sRow1 = new FlowLayout();
+    sRow1->setSpacing(6);
+    specKindCombo_ = new QComboBox(sRow1Wrap);
+    specKindCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    specKindCombo_->setMinimumContentsLength(10);
     specKindCombo_->addItem(trUi("红外光谱 (IR Spectrum)"), 0);
     specKindCombo_->addItem(trUi("拉曼光谱 (Raman Spectrum)"), 1);
     specKindCombo_->addItem(trUi("紫外-可见吸收光谱 (UV-Vis)"), 2);
     specKindCombo_->addItem(trUi("电子圆二色谱 (ECD)"), 3);
 
-    lineshapeCombo_ = new QComboBox(tab3);
+    lineshapeCombo_ = new QComboBox(sRow1Wrap);
+    lineshapeCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    lineshapeCombo_->setMinimumContentsLength(10);
     lineshapeCombo_->addItem(trUi("Lorentzian 洛伦兹展宽"), int(mol3d::BroadeningLineshape::Lorentzian));
     lineshapeCombo_->addItem(trUi("Gaussian 高斯展宽"), int(mol3d::BroadeningLineshape::Gaussian));
     lineshapeCombo_->addItem(trUi("Pseudo-Voigt 混合展宽"), int(mol3d::BroadeningLineshape::PseudoVoigt));
 
-    fwhmSpin_ = new QDoubleSpinBox(tab3);
+    fwhmSpin_ = new QDoubleSpinBox(sRow1Wrap);
     fwhmSpin_->setRange(0.02, 200.0);
     fwhmSpin_->setDecimals(3);
     fwhmSpin_->setValue(12.0);
-    fwhmSlider_ = new QSlider(Qt::Horizontal, tab3);
+    fwhmSlider_ = new QSlider(Qt::Horizontal, sRow1Wrap);
     fwhmSlider_->setRange(10, 1200);
     fwhmSlider_->setValue(120);
+    fwhmSlider_->setMinimumWidth(90);
 
-    voigtWeightSpin_ = new QDoubleSpinBox(tab3);
+    voigtWeightSpin_ = new QDoubleSpinBox(sRow1Wrap);
     voigtWeightSpin_->setRange(0.0, 1.0);
     voigtWeightSpin_->setSingleStep(0.1);
     voigtWeightSpin_->setValue(0.5);
 
-    sRow1->addWidget(new QLabel(trUi("谱图类型:"), tab3));
-    sRow1->addWidget(specKindCombo_);
-    sRow1->addWidget(new QLabel(trUi("展宽线型:"), tab3));
-    sRow1->addWidget(lineshapeCombo_);
-    sRow1->addWidget(new QLabel(trUi("半高全宽 (FWHM):"), tab3));
-    sRow1->addWidget(fwhmSpin_);
-    sRow1->addWidget(fwhmSlider_, 1);
-    sRow1->addWidget(new QLabel(trUi("Voigt 高斯权重:"), tab3));
-    sRow1->addWidget(voigtWeightSpin_);
-    t3Lay->addLayout(sRow1);
+    auto* gSk = sRow1->addGroup();
+    gSk->addWidget(new QLabel(trUi("谱图类型:"), sRow1Wrap));
+    gSk->addWidget(specKindCombo_);
+    auto* gLs = sRow1->addGroup();
+    gLs->addWidget(new QLabel(trUi("展宽线型:"), sRow1Wrap));
+    gLs->addWidget(lineshapeCombo_);
+    auto* gFw = sRow1->addGroup();
+    gFw->addWidget(new QLabel(trUi("半高全宽 (FWHM):"), sRow1Wrap));
+    gFw->addWidget(fwhmSpin_);
+    gFw->addWidget(fwhmSlider_);
+    auto* gVw = sRow1->addGroup();
+    gVw->addWidget(new QLabel(trUi("Voigt 高斯权重:"), sRow1Wrap));
+    gVw->addWidget(voigtWeightSpin_);
+    sRow1Wrap->setLayout(sRow1);
+    t3Lay->addWidget(sRow1Wrap);
 
-    auto* sRow2 = new QHBoxLayout();
-    freqScaleSpin_ = new QDoubleSpinBox(tab3);
+    auto* sRow2Wrap = new QWidget(tab3);
+    auto* sRow2 = new FlowLayout();
+    sRow2->setSpacing(6);
+    freqScaleSpin_ = new QDoubleSpinBox(sRow2Wrap);
     freqScaleSpin_->setRange(0.8000, 1.1500);
     freqScaleSpin_->setDecimals(4);
     freqScaleSpin_->setSingleStep(0.0050);
     freqScaleSpin_->setValue(1.0000);
 
-    irPercentTCheck_ = new QCheckBox(trUi("透射率模式 (%T 峰朝下)"), tab3);
+    irPercentTCheck_ = new QCheckBox(trUi("透射率模式 (%T 峰朝下)"), sRow2Wrap);
     irPercentTCheck_->setChecked(true);
-    reverseCm1Check_ = new QCheckBox(trUi("波数轴 4000 → 400 cm⁻¹"), tab3);
+    reverseCm1Check_ = new QCheckBox(trUi("波数轴 4000 → 400 cm⁻¹"), sRow2Wrap);
     reverseCm1Check_->setChecked(true);
 
-    elecDomainCombo_ = new QComboBox(tab3);
+    elecDomainCombo_ = new QComboBox(sRow2Wrap);
     elecDomainCombo_->addItem(trUi("波长 λ (nm)"), int(mol3d::SpectrumDomainUnit::WavelengthNm));
     elecDomainCombo_->addItem(trUi("激发能 E (eV)"), int(mol3d::SpectrumDomainUnit::EnergyEv));
 
-    rangeMinSpin_ = new QDoubleSpinBox(tab3);
+    rangeMinSpin_ = new QDoubleSpinBox(sRow2Wrap);
     rangeMinSpin_->setRange(0.1, 10000.0);
     rangeMinSpin_->setValue(400.0);
-    rangeMaxSpin_ = new QDoubleSpinBox(tab3);
+    rangeMaxSpin_ = new QDoubleSpinBox(sRow2Wrap);
     rangeMaxSpin_->setRange(0.5, 10000.0);
     rangeMaxSpin_->setValue(4000.0);
 
-    velocityGaugeCheck_ = new QCheckBox(trUi("ECD 速度规范 R(vel)"), tab3);
+    velocityGaugeCheck_ = new QCheckBox(trUi("ECD 速度规范 R(vel)"), sRow2Wrap);
     velocityGaugeCheck_->setChecked(true);
-    invertEnantiomerCheck_ = new QCheckBox(trUi("镜像对映体翻转 (-Δε)"), tab3);
+    invertEnantiomerCheck_ = new QCheckBox(trUi("镜像对映体翻转 (-Δε)"), sRow2Wrap);
 
-    sRow2->addWidget(new QLabel(trUi("频率校正因子:"), tab3));
-    sRow2->addWidget(freqScaleSpin_);
+    auto* gFs = sRow2->addGroup();
+    gFs->addWidget(new QLabel(trUi("频率校正因子:"), sRow2Wrap));
+    gFs->addWidget(freqScaleSpin_);
     sRow2->addWidget(irPercentTCheck_);
     sRow2->addWidget(reverseCm1Check_);
     sRow2->addWidget(elecDomainCombo_);
-    sRow2->addWidget(new QLabel(trUi("范围:"), tab3));
-    sRow2->addWidget(rangeMinSpin_);
-    sRow2->addWidget(new QLabel(QStringLiteral("–"), tab3));
-    sRow2->addWidget(rangeMaxSpin_);
+    auto* gRng = sRow2->addGroup();
+    gRng->addWidget(new QLabel(trUi("范围:"), sRow2Wrap));
+    gRng->addWidget(rangeMinSpin_);
+    gRng->addWidget(new QLabel(QStringLiteral("–"), sRow2Wrap));
+    gRng->addWidget(rangeMaxSpin_);
     sRow2->addWidget(velocityGaugeCheck_);
     sRow2->addWidget(invertEnantiomerCheck_);
-    sRow2->addStretch(1);
-    t3Lay->addLayout(sRow2);
+    sRow2Wrap->setLayout(sRow2);
+    t3Lay->addWidget(sRow2Wrap);
 
     spectrumCanvas_ = new ScientificPlotCanvas(tab3);
     t3Lay->addWidget(spectrumCanvas_, 1);
 
     tabs_->addTab(tab3, trUi("IR / Raman / UV-Vis / ECD 光谱 (FWHM)"));
 
-    // Bottom export & close toolbar
-    auto* botBar = new QHBoxLayout();
-    expCsvBtn_ = new QPushButton(trUi("导出光谱数据 (.csv)…"), this);
-    expSvgBtn_ = new QPushButton(trUi("导出当前图表 (.svg)…"), this);
-    expPngBtn_ = new QPushButton(trUi("导出高清图表 (.png)…"), this);
-    auto* closeBtn = new QPushButton(trUi("关闭窗口"), this);
+    // Bottom export, pin & close toolbar
+    auto* botBarWrap = new QWidget(this);
+    auto* botBar = new FlowLayout();
+    botBar->setSpacing(6);
+    auto* pinBtn = new QToolButton(botBarWrap);
+    pinBtn->setCheckable(true);
+    pinBtn->setChecked(false);
+    pinBtn->setText(trUi("置顶窗口"));
+    pinBtn->setToolTip(trUi("切换浮窗是否始终置顶：默认关闭，点击 3D 主窗口时本浮窗将自动智能下沉，不遮挡画布"));
+    connect(pinBtn, &QToolButton::toggled, this, [this, pinBtn](bool pinned) {
+        pinBtn->setText(pinned ? trUi("已置顶") : trUi("置顶窗口"));
+        const QRect savedGeo = geometry();
+        const bool wasVis = isVisible();
+        setWindowFlag(Qt::WindowStaysOnTopHint, pinned);
+        winId();
+        if (QWindow* wh = windowHandle()) {
+            // Setting transientParent on Pin makes Pin work reliably on Qt 6.2 Wayland xdg-shell as well as X11/macOS/Windows!
+            wh->setTransientParent(pinned ? ownerWindow_.data() : nullptr);
+        }
+        if (wasVis) {
+            show();
+            if (savedGeo.isValid() && savedGeo.width() > 60 && savedGeo.height() > 60) {
+                setGeometry(savedGeo);
+            }
+            raise();
+        }
+    });
+    expCsvBtn_ = new QPushButton(trUi("导出光谱数据 (.csv)…"), botBarWrap);
+    expSvgBtn_ = new QPushButton(trUi("导出当前图表 (.svg)…"), botBarWrap);
+    expPngBtn_ = new QPushButton(trUi("导出高清图表 (.png)…"), botBarWrap);
+    auto* closeBtn = new QPushButton(trUi("关闭窗口"), botBarWrap);
+    botBar->addWidget(pinBtn);
     botBar->addWidget(expCsvBtn_);
     botBar->addWidget(expSvgBtn_);
     botBar->addWidget(expPngBtn_);
-    botBar->addStretch(1);
     botBar->addWidget(closeBtn);
-    root->addLayout(botBar);
+    botBarWrap->setLayout(botBar);
+    root->addWidget(botBarWrap);
 
     // Wire signals
     connect(curveSourceCombo_, &QComboBox::currentIndexChanged, this, &AnalysisPlotsDialog::rebuildCurvePlot);
@@ -1297,10 +1381,14 @@ void AnalysisPlotsDialog::populateIsotopesTable() {
 
         connect(combo, &QComboBox::currentIndexChanged, this, [this, atomIdx = int(i), combo]() {
             if (!doc_ || atomIdx < 0 || size_t(atomIdx) >= doc_->atoms.size()) return;
-            doc_->atoms[size_t(atomIdx)].isotope = combo->currentData().toInt();
-            doc_->atoms[size_t(atomIdx)].customMassAmu = 0.0;
+            const int newIso = combo->currentData().toInt();
+            auto& atom = doc_->atoms[size_t(atomIdx)];
+            if (atom.isotope == newIso && std::abs(atom.customMassAmu) < 1e-12) return;
+            emit aboutToModifyIsotopesInDocument();
+            atom.isotope = newIso;
+            atom.customMassAmu = 0.0;
             if (auto* mi = isotopesTable_->item(atomIdx, 2)) {
-                mi->setText(QString::number(doc_->atoms[size_t(atomIdx)].effectiveMassAmu(), 'f', 6));
+                mi->setText(QString::number(atom.effectiveMassAmu(), 'f', 6));
             }
             recomputeHessianIfAvailable();
             emit isotopesModifiedInDocument();
@@ -1411,6 +1499,15 @@ void AnalysisPlotsDialog::onApplyDisplacedGeometry() {
 
 void AnalysisPlotsDialog::onDeuterateAllHydrogens() {
     if (!doc_) return;
+    bool anyChange = false;
+    for (const auto& a : doc_->atoms) {
+        if (a.atomicNumber == 1 && (a.isotope != 2 || std::abs(a.customMassAmu) > 1e-12)) {
+            anyChange = true;
+            break;
+        }
+    }
+    if (!anyChange) return;
+    emit aboutToModifyIsotopesInDocument();
     for (auto& a : doc_->atoms) {
         if (a.atomicNumber == 1) {
             a.isotope = 2;
@@ -1424,6 +1521,15 @@ void AnalysisPlotsDialog::onDeuterateAllHydrogens() {
 
 void AnalysisPlotsDialog::onResetNaturalIsotopes() {
     if (!doc_) return;
+    bool anyChange = false;
+    for (const auto& a : doc_->atoms) {
+        if (a.isotope != 0 || std::abs(a.customMassAmu) > 1e-12) {
+            anyChange = true;
+            break;
+        }
+    }
+    if (!anyChange) return;
+    emit aboutToModifyIsotopesInDocument();
     for (auto& a : doc_->atoms) {
         a.isotope = 0;
         a.customMassAmu = 0.0;
@@ -1444,6 +1550,7 @@ void AnalysisPlotsDialog::onLoadOrcaHessianFile() {
         QMessageBox::warning(this, trUi("载入 .hess 失败"), xdc::i18n::coreMessage(xdc::i18n::current(), err));
         return;
     }
+    emit aboutToModifyIsotopesInDocument();
     *doc_ = std::move(txnDoc);
     dispAnchorPositions_ = doc_->snapshotPositions();
     populateIsotopesTable();

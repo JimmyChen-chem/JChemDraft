@@ -11,6 +11,8 @@ layout(std140, binding = 0) uniform Mol3DSceneUBO {
     vec4 lightDirAndAmbient;
     vec4 materialParams;
     vec4 bgAndFogColor;
+    vec4 vmdMatParams0;
+    vec4 vmdMatParams1;
 } ubo;
 
 // MeshVertex3D: 40 bytes (pos.xyz, normal.xyz, color.rgba)

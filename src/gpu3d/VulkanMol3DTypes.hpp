@@ -26,27 +26,76 @@ enum class Mol3DRepresentation : uint8_t {
     Licorice = 1,
     VdwSpacefill = 2,
     Wireframe = 3,
-    BackboneTube = 4
+    BackboneTube = 4,
+    Cpk = 5,   // VMD-style CPK (clean tunable sphere-scale + bond-radius ball-and-stick)
+    Lines = 6  // VMD-style crisp thin bond lines
 };
 
 enum class Mol3DMaterialPreset : uint8_t {
     StudioMatte = 0,    // Studio soft matte + crisp silhouette outline + clean light/white background
-    GlossyDark = 1,    // High-contrast specular glossy + deep dark navy/black background
-    ClassicSlate = 2  // Classic 3D Builder slate-blue background & element palette
+    GlossyDark = 1,     // High-contrast specular glossy + deep dark navy/black background
+    ClassicSlate = 2    // Classic 3D Builder slate-blue background & element palette
 };
 
-// Matches `layout(std140, binding = 0) uniform Mol3DSceneUBO` across all 6 3D graphics shaders (272 bytes)
+// VMD-inspired hardware GPU surface material presets (evaluated in Vulkan 1.2 ray-cast shaders)
+enum class Mol3DSurfaceMaterial : uint8_t {
+    ThemeDefault = 0,   // Uses the active backdrop theme's default shading parameters
+    AOChalky = 1,       // VMD AOChalky: soft matte diffuse + strong analytical GPU ambient occlusion
+    AOShiny = 2,        // VMD AOShiny: polished diffuse/ceramic highlight + analytical GPU AO
+    AOEdgy = 3,         // VMD AOEdgy: analytical GPU AO + Fresnel grazing rim accent
+    Opaque = 4,         // VMD Opaque: balanced Blinn-Phong default
+    Glossy = 5,         // VMD Glossy: lacquered high-gloss specular highlight
+    HardPlastic = 6,    // VMD HardPlastic: crisp tight specular
+    BrushedMetal = 7,   // VMD BrushedMetal: tinted broad metallic reflection
+    MetallicPastel = 8, // VMD MetallicPastel: soft satin pastel metallic sheen
+    Edgy = 9,           // VMD Edgy: matte with grazing Fresnel rim lighting
+    EdgyShiny = 10,     // VMD EdgyShiny: glossy with grazing Fresnel rim lighting
+    Goodsell = 11,      // VMD Goodsell: flat molecular-illustration toon shading + crisp dark ink outline
+    Glass = 12,         // VMD BlownGlass/EdgyGlass: Fresnel angle-modulated translucency
+    Custom = 13         // Live user-tuned GPU shader parameters
+};
+
+// VMD-style atom coloring schemes
+enum class Mol3DColoringMethod : uint8_t {
+    ElementCpk = 0,     // Standard Element CPK (honors Preferences -> Color overrides)
+    ElementVmd = 1,     // Classic VMD Element palette (cyan carbon #40BFBF, white H, red O, blue N)
+    PartialCharge = 2,  // Electrostatic Red-White-Blue partial charge mapping
+    AtomIndex = 3,      // Sequential rainbow/spectrum ramp from atom 1 to N
+    Fragment = 4        // Distinct high-contrast categorical color per molecular fragment
+};
+
+struct Mol3DCustomMaterialParams {
+    float ambient = 0.36f;           // 0.0 .. 1.0
+    float diffuse = 0.78f;           // 0.0 .. 1.2
+    float specular = 0.32f;          // 0.0 .. 1.2
+    float shininess = 40.0f;         // 2.0 .. 160.0
+    float metallic = 0.0f;           // 0.0 .. 1.0 (tints specular by atom color)
+    float rimStrength = 0.20f;       // 0.0 .. 1.0
+    float silhouetteStrength = 0.0f; // 0.0 .. 1.0 (dark silhouette contour)
+    float aoStrength = 0.0f;         // 0.0 .. 1.0 (GPU analytical neighbor + sky AO)
+    float outlineStrength = 0.0f;    // 0.0 .. 4.0 (VMD Edgy/Goodsell outline strength)
+    float outlineWidth = 0.90f;      // 0.05 .. 1.0
+    float opacity = 1.0f;            // 0.08 .. 1.0
+    bool fresnelGlass = false;       // VMD TransMode: angle-modulated glass opacity
+    int shadingMode = 0;             // 0 = Blinn-Phong, 1 = Goodsell Toon, 2 = Edgy Rim
+
+    static Mol3DCustomMaterialParams forPreset(Mol3DSurfaceMaterial mat, Mol3DMaterialPreset theme);
+};
+
+// Matches `layout(std140, binding = 0) uniform Mol3DSceneUBO` across all 6 3D graphics shaders (304 bytes)
 struct alignas(16) Mol3DSceneUBO {
     float viewMatrix[16]{};
     float projMatrix[16]{};
     float invProjMatrix[16]{};
     float viewportAndNearFar[4]{1280.0f, 800.0f, 0.1f, 200.0f};
-    float cameraParams[4]{0.0f, 6.0f, 0.0f, 0.55f};
+    float cameraParams[4]{0.0f, 6.0f, 12.0f, 0.55f};
     float lightDirAndAmbient[4]{0.42f, 0.52f, 0.74f, 0.36f};
     float materialParams[4]{0.32f, 36.0f, 0.22f, 0.0f};
     float bgAndFogColor[4]{0.97f, 0.98f, 0.99f, 1.0f};
+    float vmdMatParams0[4]{0.78f, 0.0f, 1.0f, 0.0f};
+    float vmdMatParams1[4]{0.90f, 0.0f, 0.0f, 0.0f};
 };
-static_assert(sizeof(Mol3DSceneUBO) == 272, "Mol3DSceneUBO must match 272-byte std140 layout");
+static_assert(sizeof(Mol3DSceneUBO) == 304, "Mol3DSceneUBO must match 304-byte std140 layout");
 
 // Matches `mol3d_sphere.vert` per-instance vertex attributes (48 bytes)
 struct alignas(16) SphereImpostorInstance {
@@ -152,6 +201,16 @@ struct Mol3DCameraState {
 struct Mol3DBuildOptions {
     Mol3DRepresentation representation = Mol3DRepresentation::BallAndStick;
     Mol3DMaterialPreset material = Mol3DMaterialPreset::StudioMatte;
+    Mol3DSurfaceMaterial surfaceMaterial = Mol3DSurfaceMaterial::ThemeDefault;
+    Mol3DCustomMaterialParams customMaterial{};
+    Mol3DColoringMethod coloringMethod = Mol3DColoringMethod::ElementCpk;
+    float sphereScale = 1.0f;              // VMD-style atom sphere radius scale (0.15..1.80)
+    float bondRadiusScale = 1.0f;          // VMD-style bond cylinder radius scale (0.25..2.20)
+    bool showMultipleBonds = true;         // False gives clean single-stick VMD CPK / Licorice look
+    float depthFogStrength = 0.0f;         // VMD Depth Cueing fog intensity (0.0..1.0)
+    float lightAzimuthDeg = 30.0f;         // Key light horizontal azimuth (-180..180 deg)
+    float lightElevationDeg = 34.0f;       // Key light vertical elevation (-60..85 deg)
+    bool useCustomLightDir = false;
     bool showHydrogens = true;
     bool showHydrogenBonds = true;
     bool showDipoleVector = false;
@@ -241,22 +300,56 @@ struct MeshShellDrawRange {
     uint32_t indexCount = 0;
 };
 
+struct Mol3DTranslucentDrawRun {
+    bool isSphere = true;
+    uint32_t firstInstance = 0;
+    uint32_t instanceCount = 0;
+};
+
+struct Mol3DPickHit {
+    enum class Kind : uint8_t {
+        None = 0,
+        Atom = 1,
+        Bond = 2
+    };
+    Kind kind = Kind::None;
+    int index = -1;
+    double depthT = 1e30;
+    bool exact = false;
+};
+
+inline bool isMoleculeBatchTranslucent(const Mol3DSceneUBO& ubo) noexcept {
+    // Any material whose effective output alpha can be < 1.0 (either opacity < 1 or Fresnel glass transMode enabled)
+    // MUST use the depth-sorted translucent pass (depthWrite = false) to avoid occluding rear layers.
+    return (ubo.vmdMatParams0[2] < 0.995f) || (ubo.vmdMatParams1[2] > 0.5f);
+}
+
 struct Mol3DRenderBatch {
     Mol3DSceneUBO ubo{};
     ColorRGBA clearColor{0.97f, 0.98f, 0.99f, 1.0f};
     std::vector<SphereImpostorInstance> spheres;
     std::vector<CylinderImpostorInstance> cylinders;
+    // Unified back-to-front draw runs interleaving spheres and cylinders when `isMoleculeBatchTranslucent(ubo)` is true
+    std::vector<Mol3DTranslucentDrawRun> translucentMoleculeRuns;
     std::vector<MeshVertex3D> meshVertices;
     std::vector<uint32_t> meshIndices;
     // Ordered outer -> inner shell ranges (so back-faces draw outer->inner and front-faces draw inner->outer!)
     std::vector<MeshShellDrawRange> meshShellRanges;
     bool meshIsTranslucent = true;
+    // True when a translucent mesh lies strictly behind a translucent Glass molecule (draw both back & front before Glass)
+    bool translucentMeshBehindMolecule = false;
     // Optional premultiplied RGBA8 2D HUD overlay texture (atom labels `C` / `(7,C)` and live freehand lasso contour)
     QImage hudOverlayImage;
 };
 
 class Mol3DSceneBatchBuilder {
 public:
+    static bool isAtomVisible(const mol3d::Atom3D& atom,
+                              int atomIndex0Based,
+                              bool showHydrogens,
+                              const std::unordered_set<int>* selectedSet = nullptr,
+                              int hotLinkAtomIndex = -1) noexcept;
+
     static QString formatAtomViewportLabel(int atomIndex0Based,
                                            const mol3d::Atom3D& atom,
                                            bool showElementLabels,
@@ -264,9 +357,13 @@ public:
 
     static ColorRGBA atomColor(const mol3d::Atom3D& atom,
                                Mol3DMaterialPreset preset,
-                               bool colorByPartialCharge);
+                               bool colorByPartialCharge,
+                               Mol3DColoringMethod method = Mol3DColoringMethod::ElementCpk,
+                               int atomIndex0Based = 0,
+                               int totalAtoms = 1);
 
-    static double atomDisplayRadius(int atomicNumber, Mol3DRepresentation rep);
+    static double atomDisplayRadius(int atomicNumber, Mol3DRepresentation rep, float sphereScale = 1.0f);
+    static double bondDisplayRadius(Mol3DRepresentation rep, float bondRadiusScale = 1.0f);
 
     static void buildSceneBatch(const mol3d::Mol3DDocument& doc,
                                 const mol3d::IsosurfaceMesh3D* activeSurface,
@@ -277,20 +374,40 @@ public:
                                 Mol3DRenderBatch& outBatch,
                                 const std::vector<mol3d::IsosurfaceMesh3D>* extraOuterToInnerShells = nullptr);
 
-    // Exact ray-sphere & ray-cylinder 3D picking in logical window coordinates (Retina-exact!)
+    // Exact ray-sphere & ray-cylinder 3D picking in logical window coordinates (exact rendered hit first, then bounded pixel tolerance!)
     static int pickAtom(const mol3d::Mol3DDocument& doc,
                         const Mol3DCameraState& camera,
                         QPointF logicalPos,
                         QSize logicalViewport,
                         Mol3DRepresentation rep,
-                        bool showHydrogens = true);
+                        bool showHydrogens = true,
+                        float sphereScale = 1.0f,
+                        const std::vector<int>* selectedAtoms = nullptr,
+                        int hotLinkAtomIndex = -1);
 
     static int pickBond(const mol3d::Mol3DDocument& doc,
                         const Mol3DCameraState& camera,
                         QPointF logicalPos,
                         QSize logicalViewport,
                         Mol3DRepresentation rep,
-                        bool showHydrogens = true);
+                        bool showHydrogens = true,
+                        float bondRadiusScale = 1.0f,
+                        const std::vector<int>* selectedAtoms = nullptr,
+                        int hotLinkAtomIndex = -1,
+                        bool showMultipleBonds = true);
+
+    // Unified Delete-mode picker: resolves exact atom hits vs exact bond-stick hits by nearest depth BEFORE applying any pixel tolerance!
+    static Mol3DPickHit pickAtomOrBond(const mol3d::Mol3DDocument& doc,
+                                       const Mol3DCameraState& camera,
+                                       QPointF logicalPos,
+                                       QSize logicalViewport,
+                                       Mol3DRepresentation rep,
+                                       bool showHydrogens = true,
+                                       float sphereScale = 1.0f,
+                                       float bondRadiusScale = 1.0f,
+                                       bool showMultipleBonds = true,
+                                       const std::vector<int>* selectedAtoms = nullptr,
+                                       int hotLinkAtomIndex = -1);
 };
 
 } // namespace xdc::gpu3d

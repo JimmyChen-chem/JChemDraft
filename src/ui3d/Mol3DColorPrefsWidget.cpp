@@ -3,6 +3,7 @@
 
 #include "Mol3DColorPrefsWidget.hpp"
 #include "../ui/I18n.hpp"
+#include "../ui/ModernWidgets.hpp"
 
 #include <QColorDialog>
 #include <QDialog>
@@ -10,8 +11,11 @@
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QGroupBox>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QScreen>
+#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -75,14 +79,17 @@ Mol3DColorPrefsWidget::Mol3DColorPrefsWidget(gpu3d::Mol3DMaterialPreset referenc
     auto* lblLay = new QVBoxLayout(lblGroup);
     lblLay->setSpacing(7);
 
-    auto* lblColorRow = new QHBoxLayout();
-    auto* lblTitle = new QLabel(trUi("标签文字颜色:"), lblGroup);
-    labelColorBtn_ = new QPushButton(lblGroup);
-    labelColorBtn_->setMinimumWidth(120);
+    auto* lblColorWrap = new QWidget(lblGroup);
+    auto* lblColorRow = new FlowLayout();
+    lblColorRow->setSpacing(6);
+    auto* lblTitle = new QLabel(trUi("标签文字颜色:"), lblColorWrap);
+    labelColorBtn_ = new QPushButton(lblColorWrap);
+    labelColorBtn_->setMinimumWidth(96);
     labelColorBtn_->setFixedHeight(28);
     connect(labelColorBtn_, &QPushButton::clicked, this, &Mol3DColorPrefsWidget::pickLabelColor);
-    lblColorRow->addWidget(lblTitle);
-    lblColorRow->addWidget(labelColorBtn_);
+    auto* gMainCol = lblColorRow->addGroup();
+    gMainCol->addWidget(lblTitle);
+    gMainCol->addWidget(labelColorBtn_);
 
     // Quick high-contrast label color presets
     struct LabelPreset { const char* name; const char* hex; };
@@ -94,9 +101,10 @@ Mol3DColorPrefsWidget::Mol3DColorPrefsWidget(gpu3d::Mol3DMaterialPreset referenc
         {"#34D399", "#34D399"},
         {"#FB7185", "#FB7185"}
     };
+    auto* gSwatches = lblColorRow->addGroup();
     for (const auto& pr : kLabelPresets) {
         QColor qc(QString::fromLatin1(pr.hex));
-        auto* pBtn = new QPushButton(lblGroup);
+        auto* pBtn = new QPushButton(lblColorWrap);
         pBtn->setFixedSize(24, 24);
         pBtn->setToolTip(QString::fromLatin1(pr.name));
         pBtn->setStyleSheet(QStringLiteral(
@@ -106,21 +114,25 @@ Mol3DColorPrefsWidget::Mol3DColorPrefsWidget(gpu3d::Mol3DMaterialPreset referenc
             gpu3d::Mol3DColorPreferences::instance().setLabelColor(fromQColor(qc), persistImmediately_);
             refreshSwatches();
         });
-        lblColorRow->addWidget(pBtn);
+        gSwatches->addWidget(pBtn);
     }
-    lblColorRow->addStretch(1);
-    lblLay->addLayout(lblColorRow);
+    lblColorWrap->setLayout(lblColorRow);
+    lblLay->addWidget(lblColorWrap);
 
-    auto* lblOptRow = new QHBoxLayout();
-    haloCheck_ = new QCheckBox(trUi("启用高对比文字描边轮廓 (深浅背景与任意球体上均清晰醒目)"), lblGroup);
-    fontSizeSpin_ = new QSpinBox(lblGroup);
+    auto* lblOptWrap = new QWidget(lblGroup);
+    auto* lblOptRow = new FlowLayout();
+    lblOptRow->setSpacing(8);
+    haloCheck_ = new QCheckBox(trUi("启用高对比文字描边轮廓 (深浅背景与任意球体上均清晰醒目)"), lblOptWrap);
+    fontSizeSpin_ = new QSpinBox(lblOptWrap);
     fontSizeSpin_->setRange(7, 28);
     fontSizeSpin_->setSuffix(QStringLiteral(" pt"));
-    auto* fsLbl = new QLabel(trUi("标签字号:"), lblGroup);
-    lblOptRow->addWidget(haloCheck_, 1);
-    lblOptRow->addWidget(fsLbl);
-    lblOptRow->addWidget(fontSizeSpin_);
-    lblLay->addLayout(lblOptRow);
+    auto* fsLbl = new QLabel(trUi("标签字号:"), lblOptWrap);
+    lblOptRow->addWidget(haloCheck_);
+    auto* gFs = lblOptRow->addGroup();
+    gFs->addWidget(fsLbl);
+    gFs->addWidget(fontSizeSpin_);
+    lblOptWrap->setLayout(lblOptRow);
+    lblLay->addWidget(lblOptWrap);
 
     connect(haloCheck_, &QCheckBox::toggled, this, [this](bool on) {
         gpu3d::Mol3DColorPreferences::instance().setLabelHaloEnabled(on, persistImmediately_);
@@ -139,12 +151,14 @@ Mol3DColorPrefsWidget::Mol3DColorPrefsWidget(gpu3d::Mol3DMaterialPreset referenc
     auto* grid = new QGridLayout();
     grid->setSpacing(5);
     constexpr int kCols = 7;
+    for (int c = 0; c < kCols; ++c) grid->setColumnStretch(c, 1);
     const int nQuick = int(sizeof(kQuickElements) / sizeof(kQuickElements[0]));
     quickTiles_.reserve(size_t(nQuick));
     for (int i = 0; i < nQuick; ++i) {
         const auto& sp = kQuickElements[i];
         auto* btn = new QPushButton(QString::fromLatin1(sp.label), elemGroup);
-        btn->setMinimumSize(56, 30);
+        btn->setMinimumSize(36, 26);
+        btn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
         connect(btn, &QPushButton::clicked, this, [this, z = sp.z, gh = sp.isGhost]() {
             pickElementColor(z, gh);
         });
@@ -153,10 +167,14 @@ Mol3DColorPrefsWidget::Mol3DColorPrefsWidget(gpu3d::Mol3DMaterialPreset referenc
     }
     elemLay->addLayout(grid);
 
-    // Full Z=1..118 + Bq + X selector row
-    auto* anyRow = new QHBoxLayout();
-    auto* anyLbl = new QLabel(trUi("全部元素 (Z=1..118):"), elemGroup);
-    anyElemCombo_ = new QComboBox(elemGroup);
+    // Full Z=1..118 + Bq + X selector row (adaptive FlowLayout)
+    auto* anyWrap = new QWidget(elemGroup);
+    auto* anyRow = new FlowLayout();
+    anyRow->setSpacing(6);
+    auto* anyLbl = new QLabel(trUi("全部元素 (Z=1..118):"), anyWrap);
+    anyElemCombo_ = new QComboBox(anyWrap);
+    anyElemCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    anyElemCombo_->setMinimumContentsLength(10);
     for (int z = 1; z <= 118; ++z) {
         const auto& ei = mol3d::elementInfo3D(z);
         anyElemCombo_->addItem(QStringLiteral("Z=%1  %2").arg(z).arg(QLatin1String(ei.symbol)), z);
@@ -165,17 +183,19 @@ Mol3DColorPrefsWidget::Mol3DColorPrefsWidget(gpu3d::Mol3DMaterialPreset referenc
     anyElemCombo_->addItem(trUi("X (几何虚原子)"), gpu3d::Mol3DColorPreferences::kSlotDummyX);
     anyElemCombo_->setCurrentIndex(5); // Carbon (Z=6)
 
-    anyElemColorBtn_ = new QPushButton(trUi("修改颜色…"), elemGroup);
+    anyElemColorBtn_ = new QPushButton(trUi("修改颜色…"), anyWrap);
     anyElemColorBtn_->setFixedHeight(28);
-    resetOneElemBtn_ = new QPushButton(trUi("恢复该元素默认"), elemGroup);
-    auto* resetAllElemBtn = new QPushButton(trUi("全部恢复默认配色"), elemGroup);
+    resetOneElemBtn_ = new QPushButton(trUi("恢复该元素默认"), anyWrap);
+    auto* resetAllElemBtn = new QPushButton(trUi("全部恢复默认配色"), anyWrap);
 
-    anyRow->addWidget(anyLbl);
-    anyRow->addWidget(anyElemCombo_, 1);
+    auto* gAny = anyRow->addGroup();
+    gAny->addWidget(anyLbl);
+    gAny->addWidget(anyElemCombo_);
     anyRow->addWidget(anyElemColorBtn_);
     anyRow->addWidget(resetOneElemBtn_);
     anyRow->addWidget(resetAllElemBtn);
-    elemLay->addLayout(anyRow);
+    anyWrap->setLayout(anyRow);
+    elemLay->addWidget(anyWrap);
 
     connect(anyElemCombo_, &QComboBox::currentIndexChanged, this, [this]() {
         updateComboSelectedSwatch();
@@ -283,10 +303,21 @@ bool Mol3DColorPrefsWidget::execDialog(QWidget* parent, gpu3d::Mol3DMaterialPres
 
     QDialog dlg(parent);
     dlg.setWindowTitle(trUi("颜色偏好设置 (Color Preferences — 标签文字与元素配色)"));
-    dlg.setMinimumWidth(560);
+    if (QScreen* scr = QGuiApplication::primaryScreen()) {
+        const QSize avail = scr->availableGeometry().size();
+        dlg.setMinimumSize(QSize(380, 340).boundedTo(avail));
+        dlg.resize(QSize(600, 520).boundedTo(QSize(int(avail.width() * 0.90), int(avail.height() * 0.88))));
+    } else {
+        dlg.setMinimumSize(380, 340);
+        dlg.resize(600, 520);
+    }
     auto* lay = new QVBoxLayout(&dlg);
-    auto* widget = new Mol3DColorPrefsWidget(referencePreset, /*persistImmediately=*/false, &dlg);
-    lay->addWidget(widget, 1);
+    auto* scroll = new QScrollArea(&dlg);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    auto* widget = new Mol3DColorPrefsWidget(referencePreset, /*persistImmediately=*/false, scroll);
+    scroll->setWidget(widget);
+    lay->addWidget(scroll, 1);
 
     auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
     connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);

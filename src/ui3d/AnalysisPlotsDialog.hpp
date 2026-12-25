@@ -12,6 +12,7 @@
 #include <QDoubleSpinBox>
 #include <QLabel>
 #include <QPainter>
+#include <QPointer>
 #include <QPushButton>
 #include <QSlider>
 #include <QSpinBox>
@@ -19,6 +20,7 @@
 #include <QTableWidget>
 #include <QTimer>
 #include <QWidget>
+#include <QWindow>
 #include <vector>
 
 namespace xdc::ui3d {
@@ -90,6 +92,7 @@ public:
     void syncFromDocument(int preferredTab = -1, uint64_t docEpoch = 0);
     void notifyDocumentEpochChanged(uint64_t docEpoch);
     void highlightExternalFrame(bool isReactionPath, int sourceFrameIdx);
+    void setOwnerWindow(QWindow* ownerWindow) { ownerWindow_ = ownerWindow; }
 
 signals:
     // Updates 3D viewport transiently when user scrubs Opt / IRC / Scan steps or live manual-displacement slider
@@ -105,6 +108,7 @@ signals:
     void commitDisplacedGeometryRequested(const std::vector<mol3d::Vec3d>& newPositions,
                                           uint64_t anchorEpoch,
                                           const QString& undoDescription);
+    void aboutToModifyIsotopesInDocument();
     void isotopesModifiedInDocument();
 
 protected:
@@ -149,6 +153,7 @@ private:
     void updateExportButtonsForTab(int tabIdx);
 
     mol3d::Mol3DDocument* doc_ = nullptr;
+    QPointer<QWindow> ownerWindow_;
     uint64_t currentDocEpoch_ = 0;
     uint64_t dispAnchorEpoch_ = 0;
     QTabWidget* tabs_ = nullptr;

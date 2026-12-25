@@ -4,8 +4,11 @@
 // IMPORTANT: Do NOT include Qt Vulkan headers here so standard <vulkan/vulkan.h> function prototypes are active.
 #include "VulkanOffscreen3D.hpp"
 #include "generated_shaders.hpp"
+static_assert(JCHEMDRAFT_GENERATED_SHADERS_SCHEMA == 210,
+              "Stale generated_shaders.hpp ABI detected (expected schema 210 for 304-byte UBO & 6-vertex cylinder quad)");
 
 #include <vulkan/vulkan.h>
+#include <QLinearGradient>
 #include <QPainter>
 #include <algorithm>
 #include <chrono>
@@ -497,7 +500,8 @@ QImage VulkanOffscreen3D::renderBatchToImage(const Mol3DRenderBatch& batch,
         {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16},
         {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 32}
     };
-    VkPipeline pipeSphere = buildPipe(sphVs, sphFs, &sphBind, 1, sphAttrs, 3, VK_CULL_MODE_NONE, true, true);
+    VkPipeline pipeSphere            = buildPipe(sphVs, sphFs, &sphBind, 1, sphAttrs, 3, VK_CULL_MODE_NONE, true, true);
+    VkPipeline pipeSphereTranslucent = buildPipe(sphVs, sphFs, &sphBind, 1, sphAttrs, 3, VK_CULL_MODE_NONE, false, true);
 
     VkVertexInputBindingDescription cylBind{0, sizeof(CylinderImpostorInstance), VK_VERTEX_INPUT_RATE_INSTANCE};
     VkVertexInputAttributeDescription cylAttrs[5] = {
@@ -507,7 +511,8 @@ QImage VulkanOffscreen3D::renderBatchToImage(const Mol3DRenderBatch& batch,
         {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 48},
         {4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 64}
     };
-    VkPipeline pipeCylinder = buildPipe(cylVs, cylFs, &cylBind, 1, cylAttrs, 5, VK_CULL_MODE_NONE, true, false);
+    VkPipeline pipeCylinder            = buildPipe(cylVs, cylFs, &cylBind, 1, cylAttrs, 5, VK_CULL_MODE_NONE, true, true);
+    VkPipeline pipeCylinderTranslucent = buildPipe(cylVs, cylFs, &cylBind, 1, cylAttrs, 5, VK_CULL_MODE_NONE, false, true);
 
     VkVertexInputBindingDescription mshBind{0, sizeof(MeshVertex3D), VK_VERTEX_INPUT_RATE_VERTEX};
     VkVertexInputAttributeDescription mshAttrs[3] = {
@@ -555,49 +560,113 @@ QImage VulkanOffscreen3D::renderBatchToImage(const Mol3DRenderBatch& batch,
         vkCmdBeginRenderPass(cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
 
         VkDeviceSize zeroOff = 0;
-        if (!batch.spheres.empty() && pipeSphere) {
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeSphere);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout, 0, 1, &descSet, 0, nullptr);
-            vkCmdBindVertexBuffers(cmd, 0, 1, &sphBuf, &zeroOff);
-            vkCmdDraw(cmd, 6, static_cast<uint32_t>(batch.spheres.size()), 0, 0);
+        const bool translucentMol = isMoleculeBatchTranslucent(batch.ubo);
+        VkPipeline activeSphPipe = (translucentMol && pipeSphereTranslucent) ? pipeSphereTranslucent : pipeSphere;
+        VkPipeline activeCylPipe = (translucentMol && pipeCylinderTranslucent) ? pipeCylinderTranslucent : pipeCylinder;
+
+        // Pass 1: All opaque geometry first (depthWrite = true)
+        if (!translucentMol) {
+            if (!batch.spheres.empty() && activeSphPipe) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, activeSphPipe);
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout, 0, 1, &descSet, 0, nullptr);
+                vkCmdBindVertexBuffers(cmd, 0, 1, &sphBuf, &zeroOff);
+                vkCmdDraw(cmd, 6, static_cast<uint32_t>(batch.spheres.size()), 0, 0);
+            }
+            if (!batch.cylinders.empty() && activeCylPipe) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, activeCylPipe);
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout, 0, 1, &descSet, 0, nullptr);
+                vkCmdBindVertexBuffers(cmd, 0, 1, &cylBuf, &zeroOff);
+                vkCmdDraw(cmd, 6, static_cast<uint32_t>(batch.cylinders.size()), 0, 0);
+            }
         }
-        if (!batch.cylinders.empty() && pipeCylinder) {
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeCylinder);
+        if (!batch.meshIndices.empty() && !batch.meshVertices.empty() && !batch.meshIsTranslucent && pipeMeshOpaque) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeMeshOpaque);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout, 0, 1, &descSet, 0, nullptr);
-            vkCmdBindVertexBuffers(cmd, 0, 1, &cylBuf, &zeroOff);
-            vkCmdDraw(cmd, 36, static_cast<uint32_t>(batch.cylinders.size()), 0, 0);
+            vkCmdBindVertexBuffers(cmd, 0, 1, &mshVBuf, &zeroOff);
+            vkCmdBindIndexBuffer(cmd, mshIBuf, 0, VK_INDEX_TYPE_UINT32);
+            vkCmdDrawIndexed(cmd, static_cast<uint32_t>(batch.meshIndices.size()), 1, 0, 0, 0);
         }
-        if (!batch.meshIndices.empty() && !batch.meshVertices.empty()) {
+
+        auto drawTranslucentMeshFaces = [&](bool drawBack, bool drawFront) {
+            if (batch.meshIndices.empty() || batch.meshVertices.empty() || !batch.meshIsTranslucent) return;
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout, 0, 1, &descSet, 0, nullptr);
             vkCmdBindVertexBuffers(cmd, 0, 1, &mshVBuf, &zeroOff);
             vkCmdBindIndexBuffer(cmd, mshIBuf, 0, VK_INDEX_TYPE_UINT32);
             uint32_t nIdx = static_cast<uint32_t>(batch.meshIndices.size());
-            if (!batch.meshIsTranslucent && pipeMeshOpaque) {
-                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeMeshOpaque);
-                vkCmdDrawIndexed(cmd, nIdx, 1, 0, 0, 0);
-            } else {
-                if (pipeMeshBack) {
-                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeMeshBack);
-                    if (batch.meshShellRanges.size() > 1) {
-                        for (size_t si = 0; si < batch.meshShellRanges.size(); ++si) {
-                            vkCmdDrawIndexed(cmd, batch.meshShellRanges[si].indexCount, 1, batch.meshShellRanges[si].firstIndex, 0, 0);
-                        }
-                    } else {
-                        vkCmdDrawIndexed(cmd, nIdx, 1, 0, 0, 0);
+            if (drawBack && pipeMeshBack) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeMeshBack);
+                if (batch.meshShellRanges.size() > 1) {
+                    for (size_t si = 0; si < batch.meshShellRanges.size(); ++si) {
+                        vkCmdDrawIndexed(cmd, batch.meshShellRanges[si].indexCount, 1, batch.meshShellRanges[si].firstIndex, 0, 0);
                     }
-                }
-                if (pipeMeshFront) {
-                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeMeshFront);
-                    if (batch.meshShellRanges.size() > 1) {
-                        for (int si = int(batch.meshShellRanges.size()) - 1; si >= 0; --si) {
-                            const auto& rng = batch.meshShellRanges[size_t(si)];
-                            vkCmdDrawIndexed(cmd, rng.indexCount, 1, rng.firstIndex, 0, 0);
-                        }
-                    } else {
-                        vkCmdDrawIndexed(cmd, nIdx, 1, 0, 0, 0);
-                    }
+                } else {
+                    vkCmdDrawIndexed(cmd, nIdx, 1, 0, 0, 0);
                 }
             }
+            if (drawFront && pipeMeshFront) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeMeshFront);
+                if (batch.meshShellRanges.size() > 1) {
+                    for (int si = int(batch.meshShellRanges.size()) - 1; si >= 0; --si) {
+                        const auto& rng = batch.meshShellRanges[size_t(si)];
+                        vkCmdDrawIndexed(cmd, rng.indexCount, 1, rng.firstIndex, 0, 0);
+                    }
+                } else {
+                    vkCmdDrawIndexed(cmd, nIdx, 1, 0, 0, 0);
+                }
+            }
+        };
+
+        // Pass 2a: Rear translucent mesh faces (or entire rear mesh) before translucent Glass atoms
+        if (translucentMol && batch.meshIsTranslucent) {
+            drawTranslucentMeshFaces(true, batch.translucentMeshBehindMolecule);
+        }
+
+        // Pass 2b: Unified interleaved back-to-front translucent spheres & cylinders
+        if (translucentMol) {
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout, 0, 1, &descSet, 0, nullptr);
+            if (!batch.translucentMoleculeRuns.empty()) {
+                VkPipeline boundPipe = VK_NULL_HANDLE;
+                for (const auto& run : batch.translucentMoleculeRuns) {
+                    if (run.instanceCount == 0) continue;
+                    if (run.isSphere) {
+                        if (batch.spheres.empty() || !activeSphPipe) continue;
+                        if (boundPipe != activeSphPipe) {
+                            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, activeSphPipe);
+                            vkCmdBindVertexBuffers(cmd, 0, 1, &sphBuf, &zeroOff);
+                            boundPipe = activeSphPipe;
+                        }
+                        vkCmdDraw(cmd, 6, run.instanceCount, 0, run.firstInstance);
+                    } else {
+                        if (batch.cylinders.empty() || !activeCylPipe) continue;
+                        if (boundPipe != activeCylPipe) {
+                            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, activeCylPipe);
+                            vkCmdBindVertexBuffers(cmd, 0, 1, &cylBuf, &zeroOff);
+                            boundPipe = activeCylPipe;
+                        }
+                        vkCmdDraw(cmd, 6, run.instanceCount, 0, run.firstInstance);
+                    }
+                }
+            } else {
+                if (!batch.cylinders.empty() && activeCylPipe) {
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, activeCylPipe);
+                    vkCmdBindVertexBuffers(cmd, 0, 1, &cylBuf, &zeroOff);
+                    vkCmdDraw(cmd, 6, static_cast<uint32_t>(batch.cylinders.size()), 0, 0);
+                }
+                if (!batch.spheres.empty() && activeSphPipe) {
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, activeSphPipe);
+                    vkCmdBindVertexBuffers(cmd, 0, 1, &sphBuf, &zeroOff);
+                    vkCmdDraw(cmd, 6, static_cast<uint32_t>(batch.spheres.size()), 0, 0);
+                }
+            }
+        }
+
+        // Pass 3: Remaining translucent volumetric / orbital / ESP isosurface faces
+        if (translucentMol && batch.meshIsTranslucent) {
+            if (!batch.translucentMeshBehindMolecule) {
+                drawTranslucentMeshFaces(false, true);
+            }
+        } else {
+            drawTranslucentMeshFaces(true, true);
         }
 
         vkCmdEndRenderPass(cmd);
@@ -694,7 +763,8 @@ QImage VulkanOffscreen3D::renderBatchToImage(const Mol3DRenderBatch& batch,
         if (fence) vkDestroyFence(dev, fence, nullptr);
         if (readMapped) vkUnmapMemory(dev, readMem);
         if (cmdPool) vkDestroyCommandPool(dev, cmdPool, nullptr);
-        for (VkPipeline p : {pipeSphere, pipeCylinder, pipeMeshOpaque, pipeMeshBack, pipeMeshFront}) {
+        for (VkPipeline p : {pipeSphere, pipeSphereTranslucent, pipeCylinder, pipeCylinderTranslucent,
+                             pipeMeshOpaque, pipeMeshBack, pipeMeshFront}) {
             if (p) vkDestroyPipeline(dev, p, nullptr);
         }
         for (VkShaderModule m : {sphVs, sphFs, cylVs, cylFs, mshVs, mshFs}) {
@@ -802,20 +872,69 @@ QImage VulkanOffscreen3D::renderBatchSoftwareFallback(const Mol3DRenderBatch& ba
     }
     std::sort(cmds.begin(), cmds.end(), [](const DrawCmd& a, const DrawCmd& b) { return a.depth > b.depth; });
 
+    const float ambientStr = std::clamp(batch.ubo.lightDirAndAmbient[3], 0.0f, 1.0f);
+    const float diffuseStr = std::clamp(batch.ubo.vmdMatParams0[0], 0.0f, 1.5f);
+    const float matOpacity = std::clamp(batch.ubo.vmdMatParams0[2], 0.05f, 1.0f);
+    const float metallicTint = std::clamp(batch.ubo.vmdMatParams0[1], 0.0f, 1.0f);
+    const float aoStrength = std::clamp(batch.ubo.vmdMatParams1[1], 0.0f, 1.0f);
+    const bool fresnelGlass = (batch.ubo.vmdMatParams1[2] > 0.5f);
+    const int shadingMode = int(std::floor(batch.ubo.vmdMatParams1[3] + 0.5f));
+    const float specBoost = std::clamp(batch.ubo.materialParams[0], 0.0f, 1.2f);
+    const float shininessVal = std::clamp(batch.ubo.materialParams[1], 2.0f, 180.0f);
+    const float fogStr = std::clamp(batch.ubo.materialParams[3], 0.0f, 1.0f);
+    const float pivotZ = std::max(2.0f, batch.ubo.cameraParams[2]);
+    const QVector3D lightDir = QVector3D(batch.ubo.lightDirAndAmbient[0],
+                                         batch.ubo.lightDirAndAmbient[1],
+                                         batch.ubo.lightDirAndAmbient[2]).normalized();
+    const float fogR = batch.ubo.bgAndFogColor[0];
+    const float fogG = batch.ubo.bgAndFogColor[1];
+    const float fogB = batch.ubo.bgAndFogColor[2];
+    const float shadeBrightMul = std::clamp(ambientStr + diffuseStr * 0.72f, 0.15f, 1.40f);
+    const float hiRadiusScale = std::clamp(1.65f - 0.85f * (std::log2(shininessVal) / 7.5f), 0.45f, 1.45f);
+
+    auto applyAoAndFog = [&](float r, float g, float b, float aoVal, float distZ, float alpha) -> QColor {
+        const float aoMul = 1.0f + (std::clamp(aoVal, 0.25f, 1.0f) - 1.0f) * aoStrength;
+        float cr = std::clamp(r * shadeBrightMul * aoMul, 0.0f, 1.0f);
+        float cg = std::clamp(g * shadeBrightMul * aoMul, 0.0f, 1.0f);
+        float cb = std::clamp(b * shadeBrightMul * aoMul, 0.0f, 1.0f);
+        if (fogStr > 0.001f) {
+            const float fogT = std::clamp((distZ - pivotZ * 0.72f) / std::max(3.5f, pivotZ * 1.15f), 0.0f, 1.0f);
+            const float f = fogT * fogStr * 0.85f;
+            cr = cr * (1.0f - f) + fogR * f;
+            cg = cg * (1.0f - f) + fogG * f;
+            cb = cb * (1.0f - f) + fogB * f;
+        }
+        return QColor::fromRgbF(std::clamp(cr, 0.0f, 1.0f),
+                                std::clamp(cg, 0.0f, 1.0f),
+                                std::clamp(cb, 0.0f, 1.0f),
+                                std::clamp(alpha, 0.02f, 1.0f));
+    };
+
     for (const auto& dc : cmds) {
         if (dc.kind == 0) {
             const auto& c = batch.cylinders[dc.idx];
             QPointF p0, p1; float z0 = 0, z1 = 0;
             projPt(c.p0x, c.p0y, c.p0z, p0, z0);
             projPt(c.p1x, c.p1y, c.p1z, p1, z1);
-            QPointF mid = (p0 + p1) * 0.5;
-            float thick = std::max(1.5f, c.r0 * float(h) * 0.08f);
-            p.setPen(QPen(QColor::fromRgbF(c.rA, c.gA, c.bA, c.aA), thick,
-                          c.dashCount > 0.5f ? Qt::DashLine : Qt::SolidLine, Qt::RoundCap));
-            p.drawLine(p0, mid);
-            p.setPen(QPen(QColor::fromRgbF(c.rB, c.gB, c.bB, c.aB), thick,
-                          c.dashCount > 0.5f ? Qt::DashLine : Qt::SolidLine, Qt::RoundCap));
-            p.drawLine(mid, p1);
+            const QVector4D midV = viewM * QVector4D(0.5f * (c.p0x + c.p1x), 0.5f * (c.p0y + c.p1y), 0.5f * (c.p0z + c.p1z), 1.0f);
+            const float distZ = -midV.z();
+            const float bondAo = (c.reserved > 0.05f) ? c.reserved : 1.0f;
+            const float effAlphaA = fresnelGlass ? std::clamp(c.aA * matOpacity * 1.15f, 0.04f, 0.96f) : (c.aA * matOpacity);
+            const float effAlphaB = fresnelGlass ? std::clamp(c.aB * matOpacity * 1.15f, 0.04f, 0.96f) : (c.aB * matOpacity);
+            const QColor colA = applyAoAndFog(c.rA, c.gA, c.bA, bondAo, distZ, effAlphaA);
+            const QColor colB = applyAoAndFog(c.rB, c.gB, c.bB, bondAo, distZ, effAlphaB);
+            const float thick = std::max(1.5f, c.r0 * float(h) * 0.08f);
+            // Draw the entire bond in ONE continuous stroke via a crisp midpoint gradient so translucent bonds never double-blend at the midpoint!
+            QLinearGradient bg(p0, p1);
+            bg.setColorAt(0.0, colA);
+            bg.setColorAt(0.499, colA);
+            bg.setColorAt(0.501, colB);
+            bg.setColorAt(1.0, colB);
+            QPen bPen(QBrush(bg), thick,
+                      c.dashCount > 0.5f ? Qt::DashLine : Qt::SolidLine,
+                      (c.kind > 0.5f && c.kind < 1.5f) ? Qt::RoundCap : Qt::FlatCap);
+            p.setPen(bPen);
+            p.drawLine(p0, p1);
         } else if (dc.kind == 1) {
             const auto& s = batch.spheres[dc.idx];
             QPointF ps; float zs = 0;
@@ -823,14 +942,54 @@ QImage VulkanOffscreen3D::renderBatchSoftwareFallback(const Mol3DRenderBatch& ba
             QVector4D cv = viewM * QVector4D(s.cx, s.cy, s.cz, 1.0f);
             QVector4D ce = projM * QVector4D(cv.x() + s.radius, cv.y(), cv.z(), 1.0f);
             float radPx = std::max(3.0f, std::abs((ce.x() / std::max(1e-4f, ce.w()) * 0.5f + 0.5f) * float(w) - float(ps.x())));
-            QRadialGradient rg(ps - QPointF(radPx * 0.3, radPx * 0.3), radPx * 1.35);
-            QColor base = QColor::fromRgbF(s.r, s.g, s.b, s.a);
-            rg.setColorAt(0.0, base.lighter(145));
-            rg.setColorAt(0.7, base);
-            rg.setColorAt(1.0, base.darker(150));
-            p.setPen(s.selected > 0.5f ? QPen(QColor(35, 180, 250), 2.2) : QPen(base.darker(175), 0.9));
-            p.setBrush(rg);
-            p.drawEllipse(ps, radPx, radPx);
+            const float distZ = -cv.z();
+            const float atomAo = (s.outlineScale > 0.05f) ? s.outlineScale : 1.0f;
+            const QColor base = applyAoAndFog(s.r, s.g, s.b, atomAo, distZ, s.a * matOpacity);
+            if (shadingMode == 1) {
+                p.setPen(s.selected > 0.5f ? QPen(QColor(35, 180, 250), 2.4) : QPen(QColor(18, 22, 28), std::max(1.5, double(radPx) * 0.14)));
+                p.setBrush(base);
+                p.drawEllipse(ps, radPx, radPx);
+            } else {
+                const QPointF lightOff(double(lightDir.x()) * radPx * 0.42, -double(lightDir.y()) * radPx * 0.42);
+                const float baseAlphaF = fresnelGlass ? std::clamp(float(base.alphaF()) * 0.76f, 0.04f, 0.92f) : float(base.alphaF());
+                QColor coreBase = base;
+                coreBase.setAlphaF(baseAlphaF);
+                QColor hi = coreBase.lighter(115 + int(specBoost * 58.0f));
+                if (metallicTint > 0.05f) {
+                    hi = QColor::fromRgbF(
+                        std::clamp(hi.redF() * (1.0f - metallicTint) + std::min(1.0f, coreBase.redF() * 1.35f) * metallicTint, 0.0f, 1.0f),
+                        std::clamp(hi.greenF() * (1.0f - metallicTint) + std::min(1.0f, coreBase.greenF() * 1.35f) * metallicTint, 0.0f, 1.0f),
+                        std::clamp(hi.blueF() * (1.0f - metallicTint) + std::min(1.0f, coreBase.blueF() * 1.35f) * metallicTint, 0.0f, 1.0f),
+                        baseAlphaF);
+                }
+                hi.setAlphaF(baseAlphaF);
+                QColor rim = coreBase.darker(142);
+                rim.setAlphaF(baseAlphaF);
+                QRadialGradient rg(ps, radPx, ps + lightOff);
+                rg.setColorAt(0.0, hi);
+                rg.setColorAt(std::clamp(double(0.55f * hiRadiusScale), 0.22, 0.78), coreBase);
+                rg.setColorAt(1.0, rim);
+                p.setPen(Qt::NoPen);
+                p.setBrush(rg);
+                p.drawEllipse(ps, radPx, radPx);
+
+                if (fresnelGlass) {
+                    // Symmetric sphere-centered Fresnel rim opacity independent of key-light azimuth!
+                    QRadialGradient fg(ps, radPx);
+                    QColor centerClear = base;
+                    centerClear.setAlphaF(0.0);
+                    QColor rimGlass = base;
+                    rimGlass.setAlphaF(std::clamp((1.0 - double(baseAlphaF)) * 0.76, 0.04, 0.90));
+                    fg.setColorAt(0.0, centerClear);
+                    fg.setColorAt(0.55, centerClear);
+                    fg.setColorAt(1.0, rimGlass);
+                    p.setBrush(fg);
+                    p.drawEllipse(ps, radPx, radPx);
+                }
+                p.setBrush(Qt::NoBrush);
+                p.setPen(s.selected > 0.5f ? QPen(QColor(35, 180, 250), 2.2) : QPen(rim.darker(130), 0.9));
+                p.drawEllipse(ps, radPx, radPx);
+            }
         } else {
             const auto& v0 = batch.meshVertices[batch.meshIndices[dc.idx]];
             const auto& v1 = batch.meshVertices[batch.meshIndices[dc.idx + 1]];
@@ -839,7 +998,10 @@ QImage VulkanOffscreen3D::renderBatchSoftwareFallback(const Mol3DRenderBatch& ba
             projPt(v0.px, v0.py, v0.pz, q0, z0);
             projPt(v1.px, v1.py, v1.pz, q1, z1);
             projPt(v2.px, v2.py, v2.pz, q2, z2);
-            QColor mc = QColor::fromRgbF(v0.r, v0.g, v0.b, v0.a);
+            const QVector4D mv = viewM * QVector4D((v0.px + v1.px + v2.px) / 3.0f,
+                                                   (v0.py + v1.py + v2.py) / 3.0f,
+                                                   (v0.pz + v1.pz + v2.pz) / 3.0f, 1.0f);
+            QColor mc = applyAoAndFog(v0.r, v0.g, v0.b, 1.0f, -mv.z(), v0.a);
             p.setPen(Qt::NoPen);
             p.setBrush(mc);
             p.drawPolygon(QPolygonF({q0, q1, q2}));

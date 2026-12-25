@@ -105,10 +105,11 @@ Linux 的最低 glibc 版本见 README.txt。注意：后续不一定支持 Wind
 \subsection{v2.0.0 新增特性与重大升级}
 \begin{itemize}\setlength{\itemsep}{0.2ex}
 \item \textbf{一键 2D $\rightarrow$ 3D 保立体构型建模与独立 3D 量子工作台}：在二维主界面左侧工具栏新增醒目的 \texttt{3D} 建模入口（快捷键 \texttt{Ctrl+Shift+3} / \texttt{{\keysym ⌘}{\keysym ⇧}3}）。圈选二维分子（或直接转换整张画布，跨选区切断键自动补氢封端）即可利用解析梯度 UFF 力场在保持 \texttt{(R)/\allowbreak{}(S)} 楔形手性与 \texttt{(E)/\allowbreak{}(Z)} 双键立体化学的前提下生成三维结构，并打开独立的 3D 建模与波函数可视化窗口。
-\item \textbf{主视口优先架构、无折叠溢出顶栏与 \texttt{4×4} 圆角图标统一 3D 建模工具箱}：3D 工作台让三维分子主画布占据 \textbf{100\% 中央视野}，顶部采用无 \texttt{»} 溢出弹窗的精简原生控制栏，并将全部构建、选区与内坐标微调功能整合进 \textbf{\texttt{4×4} 圆角正方形矢量图标统一建模工具箱浮窗}（含\textbf{套索大范围框选 \texttt{L}}、\textbf{套索大范围减选 \texttt{Shift+L}}、\textbf{全选/反选/清空}、元素周期表/常见价态/3D 连接点小窗、环与基团库、\textbf{SmartSlide} 键长/键角/二面角/任意键级滑块及加氢/\texttt{Bq} 专项面板），配合独立的 \textbf{笛卡尔 \texttt{XYZ} 与内坐标 \texttt{Z-Matrix} 实时编辑器浮窗}及 \textbf{Vulkan GPU 波函数/分子轨道/静电势浮窗}。
-\item \textbf{主视口右键原子元素标签（\texttt{C}）、实际文件原子序号标签（\texttt{(7,C)}）与 \texttt{设置 $\rightarrow$ 颜色} 自定义配色}：在 3D 可视化主界面右键即可一键显示全分子原子元素符号（如 \texttt{C}）或实际文件中的 1 基原子序号标签（如第 7 个原子碳显示为 \texttt{(7,C)}），并在 \textbf{设置 $\rightarrow$ 颜色（Color）}（或 3D 顶栏\textbf{颜色…}）中自由设置标签文字颜色、高对比描边轮廓、字号以及各元素（\texttt{Z=1–118}、\texttt{Bq}、\texttt{X}）的三维渲染颜色。
+\item \textbf{主视口优先架构、浮窗智能下沉（置顶图钉）、全 3D 自适应拉伸与 \texttt{4×4} 统一建模工具箱}：3D 工作台让三维主画布占据 \textbf{100\% 中央视野}，顶部采用窄屏自动双行适配的原生控制栏（含直达\textbf{查询 / 建模 / 套索 / 删除}快捷按钮，窄至 580 px 无裁切）。全部五类 3D 悬浮工具窗（建模工具箱、渲染与材质工作室、坐标编辑器、轨道/波函数浮窗、曲线/光谱分析窗）均为独立对等窗口，\textbf{切换回主界面时自动智能下沉}，各自内置默认关闭的\textbf{置顶窗口（Pin）}图钉按钮，且全 3D 模块所有窗口与对话框均支持自由自适应拉伸。建模工具箱整合 \texttt{4×4} 圆角矢量图标、自适应 \texttt{Z=1–118} 元素周期表（带高亮当前元素与可点击的\textbf{可视化配位构型片段条}、金色 \textbf{Link-Point} 3D 预览小窗）、环/基团库、\textbf{SmartSlide} 内坐标滑块及加氢/\texttt{Bq} 专项面板。
+\item \textbf{VMD 风格 Vulkan 1.2 GPU 加速渲染、\texttt{CPK}/\texttt{Lines} 与 13 套实时 GPU 材质}：在 Vulkan 1.2 球/柱/等值面着色器中完整支持 \texttt{CPK}、\texttt{Lines}、球棍、棍状（Licorice）、空间填充（VDW）与骨架管状模式，实时调节球半径缩放、键粗细、多重键与氢键；提供 5 套配色模式（\texttt{Element CPK}、\texttt{VMD Classic} 青色碳、部分电荷谱图、原子序号渐变、分子片段着色）与 \textbf{13 套 GPU 表面材质}（\texttt{AOChalky}、\texttt{AOShiny}、\texttt{AOEdgy}、\texttt{Opaque}、\texttt{Glossy}、\texttt{HardPlastic}、\texttt{BrushedMetal}、\texttt{MetallicPastel}、\texttt{Edgy}、\texttt{EdgyShiny}、\texttt{Goodsell}、\texttt{Glass} 与 \texttt{Custom}），含解析 GPU 环境光遮蔽（AO）、Fresnel 角度调制玻璃透明、深度雾化（Depth Cueing）与主光源方位角/仰角实时调节。
+\item \textbf{精确深度优先拾取、主视口右键原子标签（\texttt{C} / \texttt{(7,C)}）与 \texttt{设置 $\rightarrow$ 颜色} 自定义配色}：点选、删除与套索统一作用于当前轨迹预览或简正振动位移帧，与多重键渲染几何 1:1 一致并支持缩入 VDW 球体内部的出口面精确拾取；在 3D 主界面右键即可一键显示全分子元素符号（\texttt{C}）或 1 基文件序号标签（\texttt{(7,C)}），并在 \textbf{设置 $\rightarrow$ 颜色（Color）}（或 3D 顶栏\textbf{颜色…}）中定制标签字色、描边轮廓、字号与各元素三维渲染配色。
 \item \textbf{无价态限制量子建模、完善加氢与鬼原子/虚原子（\texttt{Bq} / \texttt{El-Bq} / \texttt{X}）工具集}：彻底取消常规形式价态上限拦截，支持自由搭建五配位过渡态（\texttt{0.5} 半键）、超价中心、季铵盐与多配位金属络合物；内置开放价态补氢（严格冻结重原子坐标）、无限制追加 \texttt{+1 H}、仅优化氢位置、批量删氢，以及 \texttt{Bq} 放置、\textbf{NICS(0)} 环中心探针、\textbf{NICS(1)/NICS($d$)} 环法向 $\pm d$ 双探针、几何虚原子 \texttt{X} 与含基函数 BSSE 鬼原子 \texttt{El-Bq}（ORCA \texttt{El:}）切换。
-\item \textbf{相机视角 vs. \texttt{Option/\allowbreak{}Alt} 真实三维坐标编辑与 \texttt{Z-Matrix} 双向解析生成}：清晰区分纯相机视角旋转平移与按住 \texttt{Option/\allowbreak{}Alt} 对选中原子或连通片段执行真实三维空间旋转、屏幕平面平移和景深位移；支持实时表格修改 \texttt{XYZ} 或 \texttt{Z-Matrix} 内坐标（原位 NeRF 重构），以及导出和读取 Gaussian 16（\texttt{.gjf}）与 ORCA 6（\texttt{.inp}）的笛卡尔和符号 \texttt{Z-Matrix} 文件。
+\item \textbf{相机视角 vs. \texttt{Option/\allowbreak{}Alt} 真实三维坐标编辑与 \texttt{Z-Matrix} 双向解析生成}：清晰区分纯相机视角旋转平移与按住 \texttt{Option/\allowbreak{}Alt} 对选中原子或连通片段执行真实三维空间旋转、屏幕平面平移和景深位移；支持实时表格修改 \texttt{XYZ} 或 \texttt{Z-Matrix} 内坐标（原位 NeRF 重构），元数据撤销/重做（同位素、簇编号、冻结标记）完整保留已挂载波函数与轨道等值面；支持导出和读取 Gaussian 16（\texttt{.gjf}）与 ORCA 6（\texttt{.inp}）的笛卡尔和符号 \texttt{Z-Matrix} 文件。
 \item \textbf{Vulkan 1.2 计算着色器分子轨道/电子密度/ESP、插件化波函数、全功能轨迹播放与可调 FWHM 光谱}：硬件计算着色器实时计算分子轨道、总电子密度、自旋密度、多层电子云与静电势（ESP）映射曲面；内置扩展休克尔（EHT）即时轨道预览、外部 \texttt{xtb} 联动与 \texttt{.fchk}/\texttt{.molden}/\texttt{.cube}/\texttt{.chk}/\texttt{.gbw} 插件读取；底部可折叠轨迹播放栏与曲线弹窗同步支持 Opt / IRC / PES Scan / Freq \textbf{正放、倒放、往返播放、循环、\texttt{1–120 FPS} 帧率与 \texttt{1–50} 帧步进间隔}；顶部工具栏提供由用户自主控制的\textbf{偶极矩}开关（默认关闭），并支持可自由调节\textbf{半高全宽（FWHM）}的 IR、UV-Vis 与 ECD 光谱展宽。
 \end{itemize}
 
@@ -724,19 +725,29 @@ macOS 版的全部功能与快捷键都和上表一致，只是修饰键的略�
 
 JChemDraft 2.0 提供了面向计算化学与有机机理研究的全栈三维分子建模、波函数可视化与波谱分析工作台，打通了从二维结构式到量化输入文件生成、轨迹回放及轨道/光谱后处理的完整闭环。
 
-\subsection{进入 3D 工作台与主视口优先界面}
+\subsection{进入 3D 工作台、主视口优先界面与浮窗智能下沉}
 \begin{itemize}\setlength{\itemsep}{0.2ex}
 \item \textbf{从 2D 结构一键进入}：在二维画布上用框选或套索圈定目标结构（若未选中则默认转换当前画布全部结构），点击左侧工具栏底部的醒目 \textbf{\texttt{3D}} 按钮，或按 \texttt{Ctrl+Shift+3}（macOS 为 \texttt{{\keysym ⌘}{\keysym ⇧}3}），程序将保留二维实楔/虚楔手性与顺反双键立体构型，通过内置解析梯度 UFF 力场快速弛豫生成三维坐标，并在新窗口中打开 3D 工作台。跨选区边界被截断的共价键会自动按标准键长补氢封端。
 \item \textbf{直接打开外部三维与量化文件}：在 3D 工作台中按 \texttt{Ctrl+O}（macOS 为 \texttt{{\keysym ⌘}O}）可直接载入 \texttt{.gjf}/\texttt{.com}、\texttt{.inp}、Gaussian 与 ORCA 的 \texttt{.out}/\texttt{.log}、单帧或多帧 \texttt{.xyz}、\texttt{.mol}/\texttt{.sdf}/\texttt{.cdxml}，或直接拖入/打开波函数文件（\texttt{.fchk}/\texttt{.fch}、\texttt{.molden}/\texttt{.molden.input}、\texttt{.cub}/\texttt{.cube}、\texttt{.chk}、\texttt{.gbw}）。
-\item \textbf{100\% 中央主画布、无溢出顶栏与 \texttt{4×4} 圆角图标统一建模工具箱}：工作台将全部中央窗口面积留给三维分子视口，顶部原生控制栏仅保留\textbf{3D 建模工具箱}总入口、渲染风格、主题配色、\textbf{偶极矩 μ}开关、\textbf{轨道/电子云}、\textbf{曲线/振动/光谱}、\textbf{.gjf} / \textbf{.inp} 导出及\textbf{颜色…}按钮（彻底杜绝右侧 \texttt{»} 折叠菜单异常）。点击\textbf{3D 建模工具箱}（或按 \texttt{B}）即可呼出顶置 \textbf{\texttt{4×4} 圆角正方形矢量图标工具栏}（涵盖查看/测量、套索框选 \texttt{L}、套索减选 \texttt{Shift+L}、全选/清空 \texttt{{\keysym ⌘}A}/\texttt{Esc}、元素构建、环与基团、键长/键级、角/二面角、智能加氢、去氢工具、鬼原子 \texttt{Bq}、删原子/键、力场优化、点群对称、构建分子簇、三维坐标表）与快速批量选区栏的统一悬浮窗。
-\item \textbf{套索大范围选取/减选、右键原子标签（\texttt{C} 与 \texttt{(7,C)}）及颜色偏好设置}：在 \texttt{4×4} 工具箱中点击\textbf{套索框选}（\texttt{L}）或\textbf{套索减选}（\texttt{Shift+L}）即可在 3D 视口内自由画圈一次性批量选中或大范围取消选中原子（亦支持一键\textbf{全选}、\textbf{反选}与\textbf{清空选区}）；在 3D 主界面任意位置点击鼠标右键，可随时勾选\textbf{显示所有原子元素标签（如 \texttt{C}）}或\textbf{显示实际文件原子序号（如 \texttt{(7,C)}）}，并通过右键菜单、顶栏\textbf{颜色…}或主菜单\textbf{设置… $\rightarrow$ 颜色 / Color}自定义标签文字颜色、描边字号与各元素的三维球棍/空间填充渲染配色。
+\item \textbf{100\% 中央主画布、自适应双行顶栏与 \texttt{4×4} 统一建模工具箱}：工作台将全部中央窗口面积留给三维分子视口，顶部原生控制栏支持窄屏自动双行排布（窄至 580 px 无裁切，彻底杜绝 \texttt{»} 折叠溢出），直接提供\textbf{3D 建模工具箱}总入口、\textbf{查询 / 建模 / 套索 / 删除}快捷模式按钮、当前元素摘要按钮、显示模式、表面材质、配色方案、\textbf{渲染与材质工作室}、\textbf{偶极矩 μ}开关、\textbf{轨道/电子云}、\textbf{曲线/振动/光谱}、\textbf{.gjf} / \textbf{.inp} 导出及\textbf{颜色…}按钮。
+\item \textbf{独立对等浮窗智能下沉、置顶图钉（Pin）与全模块自适应拉伸}：3D 建模工具箱、渲染与材质工作室、笛卡尔/Z-Matrix 坐标编辑器、轨道/波函数浮窗及曲线/光谱分析窗全部作为独立对等窗口运行——\textbf{当您点击切回 3D 主界面时，所有未置顶的浮窗都会自动智能下沉}，无需手动拖到屏幕边角；每个浮窗顶部均配有可按需勾选的\textbf{置顶窗口（Pin）}图钉按钮（默认关闭），主窗口最小化或关闭时所有浮窗仍同步联动隐藏或关闭。同时，3D 主窗口及所有工具浮窗、量化输入对话框与颜色设置面板均支持与 2D 主界面一致的自由自适应拉伸缩放。
+\item \textbf{套索大范围选取/减选、精确拾取、右键原子标签（\texttt{C} 与 \texttt{(7,C)}）及颜色偏好}：在 \texttt{4×4} 工具箱中点击\textbf{套索框选}（\texttt{L}）或\textbf{套索减选}（\texttt{Shift+L}）即可在 3D 视口内自由画圈一次性批量选中或大范围取消选中原子（亦支持一键\textbf{全选}、\textbf{反选}与\textbf{清空选区}）；所有点选、删原子/删键与套索均直接匹配当前显示的轨迹预览或简正振动位移帧，并采用“精确球体/精确渲染键棒深度优先于像素容差”的仲裁策略，即便在 \texttt{Lines} 细线模式下点击化学键也不会误删附近原子。在 3D 主界面右键即可勾选\textbf{显示所有原子元素标签（如 \texttt{C}）}或\textbf{显示实际文件原子序号（如 \texttt{(7,C)}）}，并在\textbf{设置… $\rightarrow$ 颜色 / Color}中自定义标签样式与元素三维渲染配色。
 \end{itemize}
 
-\subsection{元素周期表、常见价态提示、连接点（Link-Point）与无价态限制建模}
+\subsection{自适应元素周期表、可视化配位构型条、连接点预览与无价态限制建模}
 \begin{itemize}\setlength{\itemsep}{0.2ex}
-\item \textbf{元素周期表与常见价态/构型卡片}：点击顶部工具栏的\textbf{元素/片段}按钮（或按 \texttt{B} 进入拼接建模模式）呼出 3D 建模浮窗。点击元素按钮可弹出完整 \texttt{Z=1–118} 元素周期表（底部额外集成无基函数鬼原子 \texttt{Bq} 与几何虚原子 \texttt{X}）；选定任意元素后，下方提示卡片会立即列出该元素的\textbf{常见价态与典型配位几何}（如四面体 \texttt{sp\textsuperscript{3}}、平面三角 \texttt{sp\textsuperscript{2}}、直线 \texttt{sp}、三角双锥、平面四方 \texttt{d\textsuperscript{8}}、正八面体及裸原子等），并可在下拉框中自由指定配位构型与连接键级（\texttt{0.0} 无键放置、\texttt{0.5} 过渡态半键、\texttt{1.0} 单键、\texttt{1.5} 芳香/离域键、\texttt{2.0} 双键、\texttt{3.0} 三键）。
+\item \textbf{自适应周期表与可点击可视化配位构型片段条}：点击顶部工具栏的\textbf{3D 建模工具箱}或元素按钮（或按 \texttt{B}）打开建模浮窗。完整 \texttt{Z=1–118} 元素周期表（顶部集成无基函数鬼原子 \texttt{Bq} 与几何虚原子 \texttt{X}）会随窗口宽度自适应缩放，并用高对比高亮框标出当前选定元素。紧贴周期表下方提供借鉴经典量子化学界面的\textbf{可视化配位构型片段条}（如碳原子的 \texttt{C}、\texttt{−C≡}、\texttt{=C=}、\texttt{=C<}、芳香、四面体，以及常见过渡金属的平面四方/三角双锥/八面体等），单击构型卡片即可直接切换配位几何并激活拼接模式；下方卡片同步提示该元素的常见价态与连接键级（\texttt{0.0} 无键放置、\texttt{0.5} 过渡态半键、\texttt{1.0} 单键、\texttt{1.5} 芳香/离域键、\texttt{2.0} 双键、\texttt{3.0} 三键）。
 \item \textbf{双视口金色连接点（Golden Link Point）预览}：建模浮窗内置独立的 3D 片段预览小窗（支持切换环系与常见取代基模板）。在预览小窗中单击片段上的任意氢原子或骨架重原子，即可将其设为金色高亮连接锚点；勾选“优先替换目标端基氢”可在点击主视口原子时自动取代端基氢并采样低位阻二面角，勾选“仅原位替换目标原子元素”则保持现有成键拓扑不变直接改变元素种类。
 \item \textbf{无形式价态上限拦截}：面向过渡态、超价化合物与配位化学建模需求，拼接引擎对目标原子的已有价态不做任何硬性拦截——即便在饱和碳、季铵氮、氢分子或高配位金属中心上，也可沿最小立体拥挤锥方向自由生长新键或半键。
+\end{itemize}
+
+\subsection{VMD 风格 GPU 加速渲染、\texttt{CPK} 表示与实时材质工作室}
+点击 3D 顶栏的\textbf{渲染与材质工作室}按钮（或菜单\textbf{视图 $\rightarrow$ VMD 风格渲染与 GPU 材质工作室…}），可呼出独立的实时渲染控制浮窗，所有视觉参数均在 Vulkan 1.2 图形着色器中实时生效并完整一致地用于高分辨率透明 PNG 导出与软件回退画布：
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{六种分子表示与实时几何滑块}：除经典\textbf{球棍（Ball \& Stick）}、\textbf{棍状（Licorice）}、\textbf{空间填充（VDW）}与\textbf{骨架管状（Backbone Tube）}外，新增 VMD 经典 \textbf{\texttt{CPK}} 与细线 \textbf{\texttt{Lines}} 模式，并支持实时拖动\textbf{球半径缩放（Sphere Scale，\texttt{0.15×–1.80×}）}与\textbf{键粗细缩放（Bond Radius，\texttt{0.25×–2.20×}）}滑块，以及多重键、显示氢原子与虚线氢键独立开关。
+\item \textbf{五种科学配色方案}：一键切换 \textbf{\texttt{Element (CPK)}}、\textbf{\texttt{VMD Classic}（标志性青色碳原子）}、\textbf{\texttt{Partial Charge}（红—白—蓝静电电荷谱图）}、\textbf{\texttt{Atom Index}（按文件原子序号红→蓝彩虹渐变）}与 \textbf{\texttt{Fragment}（按分子片段/簇分类着色，坐标表修改簇号即时刷新）}。
+\item \textbf{13 套 VMD GPU 材质预设与实时着色器微调}：内置 \texttt{AOChalky}、\texttt{AOShiny}、\texttt{AOEdgy}、\texttt{Opaque}、\texttt{Glossy}、\texttt{HardPlastic}、\texttt{BrushedMetal}、\texttt{MetallicPastel}、\texttt{Edgy}、\texttt{EdgyShiny}、\texttt{Goodsell}（科研插画赛璐璐描边风格）、\texttt{Glass}（Fresnel 角度调制玻璃透明）与 \texttt{Custom} 自定义材质；支持实时调节\textbf{环境光（Ambient）}、\textbf{漫反射（Diffuse）}、\textbf{高光强度（Specular）}、\textbf{光泽度（Shininess）}、\textbf{金属感（Metallic）}、\textbf{解析 GPU 环境光遮蔽（AO）}、\textbf{边缘轮廓/描边（Outline）}与\textbf{不透明度（Opacity）}。透明材质（如 \texttt{Glass}）采用单次正面投影无重影键棒与统一从后到前深度排序，并正确处理不透明/半透明轨道等值面与前景透明分子的前后混合次序。
+\item \textbf{背景主题、深度雾化（Depth Cueing）与主光源方向}：支持实时调节与背景色调同步的\textbf{深度雾化强度}（含透明底 PNG 导出保雾效）以及 3D 主光源的\textbf{方位角（Azimuth）}与\textbf{仰角（Elevation）}，方便快速调出论文插图与封面级光影质感。
 \end{itemize}
 
 \subsection{加氢与鬼原子 / 虚原子（\texttt{Bq} / \texttt{El-Bq} / \texttt{X}）辅助工具}
@@ -768,8 +779,8 @@ JChemDraft 2.0 提供了面向计算化学与有机机理研究的全栈三维�
 \midrule
 \endhead
 左键拖动（无 \texttt{Alt/\allowbreak{}Option}） & \textbf{否}（仅相机视角） & 围绕观察中心自由轨迹球旋转相机视角 \\
-右键拖动 或 \texttt{Shift}+左键拖动 & \textbf{否}（仅相机视角） & 在屏幕平面内平移相机观察中心 \\
-滚轮 / 触控板双指缩放 & \textbf{否}（仅相机视角） & 缩放相机视距（按 \texttt{R} 或空白处双击重置最佳视角） \\
+中键拖动 或 \texttt{Shift}+左键拖动 & \textbf{否}（仅相机视角） & 在屏幕平面内平移相机观察中心 \\
+右键拖动 / 滚轮 / 触控板双指 & \textbf{否}（仅相机视角） & 右键横向绕视线 Z 轴滚转、纵向平滑缩放；滚轮/双指缩放（按 \texttt{R} 或空白处双击重置最佳视角） \\
 \texttt{Option/\allowbreak{}Alt} + 左键拖动 & \textbf{是}（真实三维旋转） & 绕选区（未选时为整分子）质心真实旋转原子 \texttt{XYZ} 坐标 \\
 \texttt{Option/\allowbreak{}Alt} + 右键（或 \texttt{Shift}+左键）拖动 & \textbf{是}（真实平面平移） & 沿当前相机屏幕平面真实平移选中原子或片段的 \texttt{XYZ} 坐标 \\
 \texttt{Option/\allowbreak{}Alt} + 滚轮 & \textbf{是}（真实景深平移） & 沿相机视线纵深方向推拉选中原子或片段的真实 \texttt{XYZ} 坐标 \\
@@ -799,7 +810,7 @@ JChemDraft 2.0 提供了面向计算化学与有机机理研究的全栈三维�
   \item 支持自由设定播放帧率（\textbf{\texttt{1–120 FPS}}，每秒播放帧数）与帧间隔步长（\textbf{每 \texttt{1–50} 帧}抽帧播放），并可拖动时间轴滑块或逐帧前后步进；
   \item 点击\textbf{采纳此帧}即可将当前回放帧（如 IRC 终点或扫描鞍点）一键写入主工作区作为后续建模或新一轮量化计算的起始结构（支持 \texttt{Ctrl+Z} 撤销）。
   \end{enumerate}
-\item \textbf{同位素 Hessian 重算、虚频调节与可调半高全宽（FWHM）光谱}：在\textbf{曲线/振动/光谱}窗口中，可查看 Opt 能量与四项受力/位移收敛曲线、IRC/PES 能量剖面；在简正振动页可调节三维振动动画的振幅、\texttt{FPS} 与频率（\texttt{Hz}），遇到虚频（过渡态或高阶鞍点）可沿虚频向量按指定比例正/反向微调分子坐标以消除虚频或推向产物侧；当文档带有解析笛卡尔 Hessian（来自 \texttt{.fchk} 或 ORCA \texttt{.hess}）时，在右键菜单修改任意原子的同位素（如 \texttt{\textsuperscript{1}H $\rightarrow$ D}、\texttt{\textsuperscript{12}C $\rightarrow$ \textsuperscript{13}C}、\texttt{\textsuperscript{16}O $\rightarrow$ \textsuperscript{18}O}）会立即经质量加权与 Eckart 平动/转动投影精确重算全部谐振频率与简正模式；在光谱页支持像专业波函数分析程序一样自由设定展宽线型（Lorentzian / Gaussian）与\textbf{半高全宽（FWHM）}，实时绘制 **IR 红外光谱**（\texttt{cm\textsuperscript{-1}}）、**UV-Vis 紫外-可见吸收光谱**（\texttt{nm}）与 **ECD 电子圆二色谱**（速度规范/长度规范 Δε），并导出高分辨率 PNG 图谱或 CSV 原始曲线数据。
+\item \textbf{同位素 Hessian 重算、虚频调节与可调半高全宽（FWHM）光谱}：在\textbf{曲线/振动/光谱}窗口中，可查看 Opt 能量与四项受力/位移收敛曲线、IRC/PES 能量剖面；在简正振动页可调节三维振动动画的振幅、\texttt{FPS} 与频率（\texttt{Hz}），遇到虚频（过渡态或高阶鞍点）可沿虚频向量按指定比例正/反向微调分子坐标以消除虚频或推向产物侧；当文档带有解析笛卡尔 Hessian（来自 \texttt{.fchk} 或 ORCA \texttt{.hess}）时，在右键菜单修改任意原子的同位素（如 \texttt{\textsuperscript{1}H $\rightarrow$ D}、\texttt{\textsuperscript{12}C $\rightarrow$ \textsuperscript{13}C}、\texttt{\textsuperscript{16}O $\rightarrow$ \textsuperscript{18}O}）会立即经质量加权与 Eckart 平动/转动投影精确重算全部谐振频率与简正模式；在光谱页支持像专业波函数分析程序一样自由设定展宽线型（Lorentzian / Gaussian）与\textbf{半高全宽（FWHM）}，实时绘制\textbf{IR 红外光谱}（\texttt{cm\textsuperscript{-1}}）、\textbf{UV-Vis 紫外-可见吸收光谱}（\texttt{nm}）与\textbf{ECD 电子圆二色谱}（速度规范/长度规范 $\Delta\varepsilon$），并导出高分辨率 PNG 图谱或 CSV 原始曲线数据。
 \end{itemize}
 
 \section{Q\&A}
@@ -830,7 +841,7 @@ JChemDraft 2.0 提供了面向计算化学与有机机理研究的全栈三维�
 \texttt{src/\allowbreak{}mol3d/\allowbreak{}} & 三维分子文档与内坐标内核、解析梯度 UFF 力场、2D$\rightarrow$3D 保立体构型转换器、无价态限制拼接与加氢/\texttt{Bq}鬼原子建模引擎、Gaussian/ORCA（\texttt{XYZ} 与 \texttt{Z-Matrix}）读写器、波函数插件架构（\texttt{.fchk}/\texttt{.molden}/\texttt{.cube}/\texttt{.chk}/\texttt{.gbw}）、内置 EHT 求解器与 Eckart Hessian / FWHM 波谱引擎 \\
 \texttt{src/\allowbreak{}gpu3d/\allowbreak{}} & Vulkan 1.2 三维光线投射球柱体渲染器（\texttt{VulkanMol3DWindow}）与分子轨道/电子密度/静电势（ESP）硬件计算着色器管线（\texttt{VulkanOrbitalCompute}） \\
 \texttt{src/\allowbreak{}ui/\allowbreak{}} & Qt 6 二维主界面、五大工具扩展面板、中英双语国际化与交互控制器 \\
-\texttt{src/\allowbreak{}ui3d/\allowbreak{}} & Qt 6 三维量子建模工作台（主视口优先架构与四大悬浮工具窗）、量化输入生成对话框及收敛曲线/振动/FWHM 光谱与轨迹播放窗口 \\
+\texttt{src/\allowbreak{}ui3d/\allowbreak{}} & Qt 6 三维量子建模工作台（主视口优先架构、独立自动下沉/可置顶五大悬浮工具窗与 VMD GPU 材质工作室）、量化输入生成对话框及收敛曲线/振动/FWHM 光谱与轨迹播放窗口 \\
 \texttt{shaders/\allowbreak{}} & 二维 SDF/图像着色器以及三维球柱体（\texttt{mol3d\_*}）与分子轨道/静电势计算着色器（\texttt{orbital\_grid.comp}、\texttt{esp\_surface.comp}），构建时由 \texttt{qsb} 自动编译嵌入 \\
 \texttt{resources/\allowbreak{}} & 应用图标、内嵌全字库字体、25 类分子模板库、14 套期刊预设与离线 IUPAC 词库 \\
 \texttt{packaging/\allowbreak{}} & Linux / Windows / macOS 自动化打包脚本与安装器模板（\texttt{build\_macos\_native.py} 为 macOS 原生构建与 dmg 打包） \\
@@ -846,7 +857,7 @@ JChemDraft 2.0 提供了面向计算化学与有机机理研究的全栈三维�
 \item \textbf{编译器与构建工具}：支持 C++20 的编译器（GCC $\geq$ 12、Clang $\geq$ 15 或 MSVC 2022）、CMake $\geq$ 3.22、Ninja 或 Make、Python $\geq$ 3.9（可选，用于运行打包、资源生成与文档脚本）。
 \item \textbf{Qt 6（建议 $\geq$ 6.5）}：需包含 \texttt{Core}、\texttt{Gui}、\texttt{Widgets}、\texttt{Svg}、\texttt{PrintSupport}、\texttt{Test} 组件，以及提供 \texttt{qsb} 着色器编译工具的 \texttt{Qt6ShaderTools}。
 \item \textbf{图形与基础压缩库}：Vulkan Headers、Vulkan Loader（macOS 平台需额外安装 \texttt{MoltenVK}）及 \texttt{zlib}。
-\item \textbf{化学信息学工具（可选运行时 CLI）}：外部 Open Babel（\texttt{obabel}）$\geq$ 3.1 命令行工具（加入 \texttt{PATH} 或设置 \texttt{JCHEMDRAFT\_OBABEL\_BIN}）。编译 JChemDraft 无需 Open Babel 开发头文件，也不链接 \texttt{libopenbabel}；运行 SMILES/InChI 转换、2D/3D 构象排布及完整 15 组回归测试时需要 \texttt{obabel}。
+\item \textbf{化学信息学工具（可选运行时 CLI）}：外部 Open Babel（\texttt{obabel}）$\geq$ 3.1 命令行工具（加入 \texttt{PATH} 或设置 \texttt{JCHEMDRAFT\_OBABEL\_BIN}）。编译 JChemDraft 无需 Open Babel 开发头文件，也不链接 \texttt{libopenbabel}；运行 SMILES/InChI 转换、2D/3D 构象排布及完整自动化回归测试（16 组 2D/GPU 套件 + 21 项 3D/量子化学套件）时需要 \texttt{obabel}。
 \end{itemize}
 常见系统的一键安装编译依赖参考（\textbf{我们后续将不支持 Windows 开发}）：
 

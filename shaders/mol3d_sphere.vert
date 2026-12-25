@@ -7,10 +7,12 @@ layout(std140, binding = 0) uniform Mol3DSceneUBO {
     mat4 projMatrix;
     mat4 invProjMatrix;
     vec4 viewportAndNearFar;  // x=widthPx, y=heightPx, z=nearPlane, w=farPlane
-    vec4 cameraParams;        // x=isOrtho, y=orthoHalfH, z=stylePreset, w=silhouetteStrength
+    vec4 cameraParams;        // x=isOrtho, y=orthoHalfH, z=pivotDistView, w=silhouetteStrength
     vec4 lightDirAndAmbient;  // xyz=keyLightDirView, w=ambientStrength
     vec4 materialParams;      // x=specularStrength, y=shininess, z=rimStrength, w=depthFogStrength
-    vec4 bgAndFogColor;       // rgb=fog/bg color, a=unused
+    vec4 bgAndFogColor;       // rgb=fog/bg color, a=bgAlpha (0=transparent export)
+    vec4 vmdMatParams0;       // x=diffuseStrength, y=metallicTint, z=opacity, w=outlineStrength
+    vec4 vmdMatParams1;       // x=outlineWidth, y=aoStrength, z=transMode, w=shadingMode
 } ubo;
 
 // Per-instance attributes (48 bytes = 3 x vec4)

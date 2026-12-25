@@ -61,7 +61,7 @@ file(WRITE "${OUT_HEADER}"
 "#pragma once
 #include <cstdint>
 
-#define JCHEMDRAFT_GENERATED_SHADERS_SCHEMA 200
+#define JCHEMDRAFT_GENERATED_SHADERS_SCHEMA 210
 
 namespace xdc::shaders {
 

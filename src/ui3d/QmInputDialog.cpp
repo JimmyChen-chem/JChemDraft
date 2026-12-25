@@ -3,6 +3,7 @@
 
 #include "QmInputDialog.hpp"
 #include "../ui/I18n.hpp"
+#include "../ui/ModernWidgets.hpp"
 
 #include <QApplication>
 #include <QClipboard>
@@ -10,10 +11,13 @@
 #include <QFontDatabase>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QMessageBox>
 #include <QSaveFile>
+#include <QScreen>
+#include <QScrollArea>
 #include <QSplitter>
 #include <QVBoxLayout>
 
@@ -29,27 +33,44 @@ QmInputDialog::QmInputDialog(const mol3d::Mol3DDocument& doc,
                              QWidget* parent)
     : QDialog(parent), doc_(doc), selectedAtoms_(selectedAtoms0Based) {
     setWindowTitle(trUi("量化计算输入文件生成器 (Gaussian / ORCA) — JChemDraft 2.0"));
-    resize(1120, 760);
+    if (QScreen* scr = QGuiApplication::primaryScreen()) {
+        const QSize avail = scr->availableGeometry().size();
+        setMinimumSize(QSize(540, 420).boundedTo(avail));
+        resize(QSize(1120, 760).boundedTo(QSize(int(avail.width() * 0.92), int(avail.height() * 0.90))));
+    } else {
+        setMinimumSize(540, 420);
+        resize(1120, 760);
+    }
 
     auto* rootLayout = new QVBoxLayout(this);
     auto* splitter = new QSplitter(Qt::Horizontal, this);
+    splitter->setChildrenCollapsible(false);
     rootLayout->addWidget(splitter, 1);
 
-    // Left panel: Structured parameter controls + custom user keyword/script inputs
-    auto* leftWidget = new QWidget(splitter);
+    // Left panel wrapped in a scrollable area so the dialog resizes cleanly on compact screens!
+    auto* leftScroll = new QScrollArea(splitter);
+    leftScroll->setFrameShape(QFrame::NoFrame);
+    leftScroll->setWidgetResizable(true);
+    auto* leftWidget = new QWidget(leftScroll);
     auto* leftLayout = new QVBoxLayout(leftWidget);
     leftLayout->setContentsMargins(4, 4, 8, 4);
 
     auto* coreGroup = new QGroupBox(trUi("程序、任务类型与方法基组（均可自由输入自定义内容）"), leftWidget);
     auto* form = new QFormLayout(coreGroup);
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
 
     engineCombo_ = new QComboBox(coreGroup);
+    engineCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    engineCombo_->setMinimumContentsLength(12);
     engineCombo_->addItem(QStringLiteral("Gaussian 16 (.gjf / .com)"), int(mol3d::QmEngineTarget::Gaussian16));
     engineCombo_->addItem(QStringLiteral("ORCA 5 / 6 (.inp)"), int(mol3d::QmEngineTarget::Orca6));
     engineCombo_->setCurrentIndex(initialEngine == mol3d::QmEngineTarget::Orca6 ? 1 : 0);
     form->addRow(trUi("量化程序:"), engineCombo_);
 
     jobKindCombo_ = new QComboBox(coreGroup);
+    jobKindCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    jobKindCombo_->setMinimumContentsLength(12);
     jobKindCombo_->addItem(trUi("几何优化 + 振动频率 (Opt + Freq)"), int(mol3d::QmJobKind::OptPlusFreq));
     jobKindCombo_->addItem(trUi("单点能计算 (Single Point)"), int(mol3d::QmJobKind::SinglePoint));
     jobKindCombo_->addItem(trUi("几何构型优化 (Opt)"), int(mol3d::QmJobKind::Optimization));
@@ -62,6 +83,8 @@ QmInputDialog::QmInputDialog(const mol3d::Mol3DDocument& doc,
     form->addRow(trUi("计算任务:"), jobKindCombo_);
 
     coordFormatCombo_ = new QComboBox(coreGroup);
+    coordFormatCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    coordFormatCombo_->setMinimumContentsLength(12);
     coordFormatCombo_->addItem(trUi("笛卡尔坐标 (Cartesian XYZ)"), 0);
     coordFormatCombo_->addItem(trUi("内坐标矩阵 (Internal Z-Matrix: B1/A1/D1 | * gzmt)"), 1);
     form->addRow(trUi("坐标格式:"), coordFormatCombo_);
@@ -155,8 +178,8 @@ QmInputDialog::QmInputDialog(const mol3d::Mol3DDocument& doc,
     form->addRow(ecpRow);
 
     auto* flagsRow = new QWidget(coreGroup);
-    auto* flagsLay = new QHBoxLayout(flagsRow);
-    flagsLay->setContentsMargins(0, 0, 0, 0);
+    auto* flagsLay = new FlowLayout();
+    flagsLay->setSpacing(8);
     emitWfnCheck_ = new QCheckBox(trUi("附带波函数打印关键词"), flagsRow);
     freezeAtomsCheck_ = new QCheckBox(trUi("保留冻结原子标记"), flagsRow);
     freezeAtomsCheck_->setChecked(true);
@@ -165,6 +188,7 @@ QmInputDialog::QmInputDialog(const mol3d::Mol3DDocument& doc,
     flagsLay->addWidget(emitWfnCheck_);
     flagsLay->addWidget(freezeAtomsCheck_);
     flagsLay->addWidget(emitFragmentsCheck_);
+    flagsRow->setLayout(flagsLay);
     form->addRow(flagsRow);
 
     extraKeywordsEdit_ = new QLineEdit(coreGroup);
@@ -188,26 +212,31 @@ QmInputDialog::QmInputDialog(const mol3d::Mol3DDocument& doc,
     constraintsTable_->setMaximumHeight(110);
     cstLay->addWidget(constraintsTable_);
 
-    auto* cstCtrl = new QHBoxLayout();
-    constraintIsScanCheck_ = new QCheckBox(trUi("设为柔性扫描 (Scan)"), cstGroup);
-    scanEndSpin_ = new QDoubleSpinBox(cstGroup);
+    auto* cstCtrlWrap = new QWidget(cstGroup);
+    auto* cstCtrl = new FlowLayout();
+    cstCtrl->setSpacing(6);
+    constraintIsScanCheck_ = new QCheckBox(trUi("设为柔性扫描 (Scan)"), cstCtrlWrap);
+    scanEndSpin_ = new QDoubleSpinBox(cstCtrlWrap);
     scanEndSpin_->setRange(-360.0, 500.0);
     scanEndSpin_->setDecimals(3);
     scanEndSpin_->setValue(2.500);
-    scanStepsSpin_ = new QSpinBox(cstGroup);
+    scanStepsSpin_ = new QSpinBox(cstCtrlWrap);
     scanStepsSpin_->setRange(1, 360);
     scanStepsSpin_->setValue(12);
-    addConstraintBtn_ = new QPushButton(trUi("添加当前 3D 选中原子约束"), cstGroup);
-    removeConstraintBtn_ = new QPushButton(trUi("移除选中行"), cstGroup);
+    addConstraintBtn_ = new QPushButton(trUi("添加当前 3D 选中原子约束"), cstCtrlWrap);
+    removeConstraintBtn_ = new QPushButton(trUi("移除选中行"), cstCtrlWrap);
 
     cstCtrl->addWidget(constraintIsScanCheck_);
-    cstCtrl->addWidget(new QLabel(trUi("终点值:"), cstGroup));
-    cstCtrl->addWidget(scanEndSpin_);
-    cstCtrl->addWidget(new QLabel(trUi("步数:"), cstGroup));
-    cstCtrl->addWidget(scanStepsSpin_);
+    auto* gEnd = cstCtrl->addGroup();
+    gEnd->addWidget(new QLabel(trUi("终点值:"), cstCtrlWrap));
+    gEnd->addWidget(scanEndSpin_);
+    auto* gStp = cstCtrl->addGroup();
+    gStp->addWidget(new QLabel(trUi("步数:"), cstCtrlWrap));
+    gStp->addWidget(scanStepsSpin_);
     cstCtrl->addWidget(addConstraintBtn_);
     cstCtrl->addWidget(removeConstraintBtn_);
-    cstLay->addLayout(cstCtrl);
+    cstCtrlWrap->setLayout(cstCtrl);
+    cstLay->addWidget(cstCtrlWrap);
 
     if (selectedAtoms_.size() < 2 || selectedAtoms_.size() > 4) {
         addConstraintBtn_->setEnabled(false);
@@ -227,21 +256,25 @@ QmInputDialog::QmInputDialog(const mol3d::Mol3DDocument& doc,
         }
     }
     leftLayout->addWidget(cstGroup);
+    leftLayout->addStretch(1);
+    leftScroll->setWidget(leftWidget);
 
     // Right panel: Live Full-Text Editable Input Script Editor
     auto* rightWidget = new QWidget(splitter);
     auto* rightLayout = new QVBoxLayout(rightWidget);
     rightLayout->setContentsMargins(8, 4, 4, 4);
 
-    auto* previewHdr = new QHBoxLayout();
-    previewModeBadge_ = new QLabel(rightWidget);
-    resetPreviewBtn_ = new QPushButton(trUi("从左侧表单重新生成"), rightWidget);
+    auto* previewHdrWrap = new QWidget(rightWidget);
+    auto* previewHdr = new FlowLayout();
+    previewHdr->setSpacing(6);
+    previewModeBadge_ = new QLabel(previewHdrWrap);
+    resetPreviewBtn_ = new QPushButton(trUi("从左侧表单重新生成"), previewHdrWrap);
     resetPreviewBtn_->setEnabled(false);
-    previewHdr->addWidget(new QLabel(trUi("完整输入文件脚本（可直接在此自由编辑修改所有关键词与脚本）："), rightWidget));
-    previewHdr->addStretch(1);
+    previewHdr->addWidget(new QLabel(trUi("完整输入文件脚本（可直接在此自由编辑修改所有关键词与脚本）："), previewHdrWrap));
     previewHdr->addWidget(previewModeBadge_);
     previewHdr->addWidget(resetPreviewBtn_);
-    rightLayout->addLayout(previewHdr);
+    previewHdrWrap->setLayout(previewHdr);
+    rightLayout->addWidget(previewHdrWrap);
 
     previewEditor_ = new QPlainTextEdit(rightWidget);
     QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
@@ -250,7 +283,7 @@ QmInputDialog::QmInputDialog(const mol3d::Mol3DDocument& doc,
     previewEditor_->setLineWrapMode(QPlainTextEdit::NoWrap);
     rightLayout->addWidget(previewEditor_, 1);
 
-    splitter->addWidget(leftWidget);
+    splitter->addWidget(leftScroll);
     splitter->addWidget(rightWidget);
     splitter->setStretchFactor(0, 5);
     splitter->setStretchFactor(1, 6);

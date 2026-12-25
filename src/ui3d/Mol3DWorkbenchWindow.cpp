@@ -15,6 +15,7 @@
 #include "../mol3d/SpectroscopyAndHessian.hpp"
 #include "../mol3d/WavefunctionPlugins.hpp"
 #include "../ui/I18n.hpp"
+#include "../ui/ModernWidgets.hpp"
 
 #include <QActionGroup>
 #include <QApplication>
@@ -26,6 +27,7 @@
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QGroupBox>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
@@ -37,13 +39,17 @@
 #include <QPainterPath>
 #include <QPixmap>
 #include <QProgressDialog>
+#include <QScreen>
+#include <QScrollArea>
 #include <QSignalBlocker>
+#include <QSplitter>
 #include <QStatusBar>
 #include <QTabWidget>
 #include <QToolBar>
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QWindow>
 #include <algorithm>
 #include <cmath>
 #include <thread>
@@ -320,6 +326,210 @@ QIcon makeBuilderGridTileIcon(int tileId) {
     return QIcon(pm);
 }
 
+QIcon makePinIcon(bool pinned) {
+    QPixmap pm(32, 32);
+    pm.setDevicePixelRatio(2.0);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const QColor fg = pinned ? QColor(2, 132, 199) : QColor(100, 116, 139);
+    const QColor fill = pinned ? QColor(224, 242, 254) : QColor(241, 245, 249);
+    p.translate(8.0, 8.0);
+    if (!pinned) p.rotate(38.0);
+    p.setPen(QPen(fg, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.setBrush(fill);
+    // Thumbtack head & collar
+    p.drawRoundedRect(QRectF(-3.4, -6.2, 6.8, 2.2), 0.9, 0.9);
+    p.drawRect(QRectF(-1.7, -4.0, 3.4, 3.8));
+    p.drawRoundedRect(QRectF(-4.3, -0.3, 8.6, 2.0), 0.9, 0.9);
+    // Needle
+    p.drawLine(QPointF(0.0, 1.8), QPointF(0.0, 6.4));
+    p.end();
+    return QIcon(pm);
+}
+
+// 2x HiDPI chemical schematic icons for the Element Coordination Fragment Strip
+QIcon makeCoordGeometryIcon(const QString& elemSymbol, mol3d::ElementCoordGeometry geom) {
+    QPixmap pm(124, 68);
+    pm.setDevicePixelRatio(2.0);
+    pm.fill(Qt::transparent);
+
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::TextAntialiasing, true);
+
+    const QColor ink(15, 23, 42);
+    const QColor subtle(71, 85, 105);
+    const QPointF c(31.0, 17.0);
+    const QPen bondPen(ink, 1.55, Qt::SolidLine, Qt::RoundCap);
+    const QPen thinPen(subtle, 1.25, Qt::SolidLine, Qt::RoundCap);
+
+    auto drawSolidWedge = [&](QPointF from, QPointF to, double halfW) {
+        QPointF d = to - from;
+        double len = std::hypot(d.x(), d.y());
+        if (len < 1e-4) return;
+        QPointF n(-d.y() / len, d.x() / len);
+        QPolygonF tri;
+        tri << from << (to + n * halfW) << (to - n * halfW);
+        p.setPen(Qt::NoPen);
+        p.setBrush(ink);
+        p.drawPolygon(tri);
+    };
+
+    auto drawHashedWedge = [&](QPointF from, QPointF to, double halfW, int steps = 4) {
+        QPointF d = to - from;
+        double len = std::hypot(d.x(), d.y());
+        if (len < 1e-4) return;
+        QPointF n(-d.y() / len, d.x() / len);
+        p.setPen(QPen(ink, 1.15, Qt::SolidLine, Qt::RoundCap));
+        for (int i = 1; i <= steps; ++i) {
+            double t = double(i) / double(steps);
+            QPointF pt = from + d * t;
+            double w = halfW * t;
+            p.drawLine(pt - n * w, pt + n * w);
+        }
+    };
+
+    p.setPen(bondPen);
+    switch (geom) {
+        case mol3d::ElementCoordGeometry::BareAtom: {
+            // Language-independent dashed valence ring representing an unbonded bare atom / ion
+            QPen ringPen(subtle, 1.2, Qt::DashLine, Qt::RoundCap);
+            ringPen.setDashPattern({2.2, 2.2});
+            p.setPen(ringPen);
+            p.setBrush(Qt::NoBrush);
+            p.drawEllipse(c, 12.0, 12.0);
+            break;
+        }
+        case mol3d::ElementCoordGeometry::Monovalent:
+            p.drawLine(QPointF(11.0, c.y()), QPointF(23.5, c.y()));
+            break;
+        case mol3d::ElementCoordGeometry::Linear:
+            // Draw single valence spokes matching actual single-bond connectivity created by makeElementFragment()
+            p.drawLine(QPointF(10.0, c.y()), QPointF(23.0, c.y()));
+            p.drawLine(QPointF(39.0, c.y()), QPointF(52.0, c.y()));
+            break;
+        case mol3d::ElementCoordGeometry::Bent:
+            p.drawLine(QPointF(25.0, 20.0), QPointF(14.0, 28.0));
+            p.drawLine(QPointF(37.0, 20.0), QPointF(48.0, 28.0));
+            break;
+        case mol3d::ElementCoordGeometry::TrigonalPlanar:
+            p.drawLine(QPointF(11.0, c.y()), QPointF(23.0, c.y()));
+            p.drawLine(QPointF(37.5, 13.5), QPointF(47.0, 6.0));
+            p.drawLine(QPointF(37.5, 20.5), QPointF(47.0, 28.0));
+            break;
+        case mol3d::ElementCoordGeometry::TrigonalPyramidal:
+            p.drawLine(QPointF(24.0, 19.5), QPointF(13.0, 24.5));
+            drawSolidWedge(QPointF(36.0, 20.5), QPointF(46.0, 28.5), 2.5);
+            drawHashedWedge(QPointF(35.0, 12.5), QPointF(46.5, 7.5), 2.2, 4);
+            break;
+        case mol3d::ElementCoordGeometry::TShaped:
+            p.drawLine(QPointF(11.0, 13.0), QPointF(23.0, 13.0));
+            p.drawLine(QPointF(39.0, 13.0), QPointF(51.0, 13.0));
+            p.drawLine(QPointF(c.x(), 22.0), QPointF(c.x(), 31.0));
+            break;
+        case mol3d::ElementCoordGeometry::Tetrahedral:
+            p.drawLine(QPointF(c.x(), 4.0), QPointF(c.x(), 10.5));
+            p.drawLine(QPointF(24.5, 20.0), QPointF(14.5, 27.5));
+            drawSolidWedge(QPointF(35.5, 20.5), QPointF(43.5, 29.5), 2.6);
+            drawHashedWedge(QPointF(38.0, 18.0), QPointF(49.5, 22.5), 2.1, 4);
+            break;
+        case mol3d::ElementCoordGeometry::SquarePlanar:
+            p.setPen(thinPen);
+            p.drawLine(QPointF(24.0, 13.0), QPointF(14.5, 7.5));
+            p.drawLine(QPointF(38.0, 13.0), QPointF(47.5, 7.5));
+            drawSolidWedge(QPointF(24.5, 20.5), QPointF(14.0, 27.0), 2.1);
+            drawSolidWedge(QPointF(37.5, 20.5), QPointF(48.0, 27.0), 2.1);
+            break;
+        case mol3d::ElementCoordGeometry::Seesaw:
+            p.drawLine(QPointF(c.x(), 3.5), QPointF(c.x(), 10.5));
+            p.drawLine(QPointF(c.x(), 23.5), QPointF(c.x(), 30.5));
+            drawSolidWedge(QPointF(37.5, 19.0), QPointF(49.5, 25.5), 2.3);
+            drawHashedWedge(QPointF(37.5, 14.5), QPointF(49.5, 8.5), 2.1, 4);
+            break;
+        case mol3d::ElementCoordGeometry::TrigonalBipyramidal:
+            p.drawLine(QPointF(c.x(), 3.5), QPointF(c.x(), 10.5));
+            p.drawLine(QPointF(c.x(), 23.5), QPointF(c.x(), 30.5));
+            p.drawLine(QPointF(11.5, c.y()), QPointF(23.5, c.y()));
+            drawSolidWedge(QPointF(37.5, 19.0), QPointF(49.5, 25.0), 2.3);
+            drawHashedWedge(QPointF(37.5, 14.5), QPointF(49.5, 9.0), 2.0, 4);
+            break;
+        case mol3d::ElementCoordGeometry::SquarePyramidal:
+            p.drawLine(QPointF(c.x(), 3.5), QPointF(c.x(), 10.5));
+            drawHashedWedge(QPointF(24.5, 15.0), QPointF(13.5, 11.0), 1.9, 3);
+            drawHashedWedge(QPointF(37.5, 15.0), QPointF(48.5, 11.0), 1.9, 3);
+            drawSolidWedge(QPointF(24.5, 20.5), QPointF(13.5, 27.5), 2.2);
+            drawSolidWedge(QPointF(37.5, 20.5), QPointF(48.5, 27.5), 2.2);
+            break;
+        case mol3d::ElementCoordGeometry::Octahedral:
+            p.drawLine(QPointF(c.x(), 3.0), QPointF(c.x(), 10.5));
+            p.drawLine(QPointF(c.x(), 23.5), QPointF(c.x(), 31.0));
+            drawHashedWedge(QPointF(24.5, 14.5), QPointF(13.0, 9.5), 1.9, 3);
+            drawHashedWedge(QPointF(37.5, 14.5), QPointF(49.0, 9.5), 1.9, 3);
+            drawSolidWedge(QPointF(24.5, 20.0), QPointF(13.0, 26.5), 2.2);
+            drawSolidWedge(QPointF(37.5, 20.0), QPointF(49.0, 26.5), 2.2);
+            break;
+    }
+
+    QFont symF = p.font();
+    symF.setPixelSize(elemSymbol.size() > 2 ? 10 : 12);
+    symF.setBold(true);
+    p.setFont(symF);
+    p.setPen(ink);
+    p.drawText(QRectF(19.0, 9.0, 24.0, 16.0), Qt::AlignCenter, elemSymbol);
+    p.end();
+    return QIcon(pm);
+}
+
+void populateRepresentationCombo(QComboBox* cb) {
+    if (!cb) return;
+    cb->clear();
+    cb->addItem(trUi("球棍 (Ball & Stick)"), int(gpu3d::Mol3DRepresentation::BallAndStick));
+    cb->addItem(trUi("CPK (VMD 经典)"), int(gpu3d::Mol3DRepresentation::Cpk));
+    cb->addItem(trUi("甘草棒 (Licorice)"), int(gpu3d::Mol3DRepresentation::Licorice));
+    cb->addItem(trUi("空间填充 (VDW)"), int(gpu3d::Mol3DRepresentation::VdwSpacefill));
+    cb->addItem(trUi("线框 (Wireframe)"), int(gpu3d::Mol3DRepresentation::Wireframe));
+    cb->addItem(trUi("细线 (Lines · VMD)"), int(gpu3d::Mol3DRepresentation::Lines));
+    cb->addItem(trUi("管状 (Tube)"), int(gpu3d::Mol3DRepresentation::BackboneTube));
+}
+
+void populateSurfaceMaterialCombo(QComboBox* cb) {
+    if (!cb) return;
+    cb->clear();
+    cb->addItem(trUi("材质: 场景默认"), int(gpu3d::Mol3DSurfaceMaterial::ThemeDefault));
+    cb->addItem(trUi("AOChalky (哑光环境光遮蔽)"), int(gpu3d::Mol3DSurfaceMaterial::AOChalky));
+    cb->addItem(trUi("AOShiny (陶瓷光泽 AO)"), int(gpu3d::Mol3DSurfaceMaterial::AOShiny));
+    cb->addItem(trUi("AOEdgy (边缘轮廓 AO)"), int(gpu3d::Mol3DSurfaceMaterial::AOEdgy));
+    cb->addItem(trUi("Opaque (VMD 标准实体)"), int(gpu3d::Mol3DSurfaceMaterial::Opaque));
+    cb->addItem(trUi("Glossy (高光漆面)"), int(gpu3d::Mol3DSurfaceMaterial::Glossy));
+    cb->addItem(trUi("HardPlastic (硬质塑料)"), int(gpu3d::Mol3DSurfaceMaterial::HardPlastic));
+    cb->addItem(trUi("BrushedMetal (拉丝金属)"), int(gpu3d::Mol3DSurfaceMaterial::BrushedMetal));
+    cb->addItem(trUi("MetallicPastel (金属粉彩)"), int(gpu3d::Mol3DSurfaceMaterial::MetallicPastel));
+    cb->addItem(trUi("Edgy (菲涅耳边缘光)"), int(gpu3d::Mol3DSurfaceMaterial::Edgy));
+    cb->addItem(trUi("EdgyShiny (光泽边缘光)"), int(gpu3d::Mol3DSurfaceMaterial::EdgyShiny));
+    cb->addItem(trUi("Goodsell (分子插画描边)"), int(gpu3d::Mol3DSurfaceMaterial::Goodsell));
+    cb->addItem(trUi("Glass (菲涅耳透明玻璃)"), int(gpu3d::Mol3DSurfaceMaterial::Glass));
+    cb->addItem(trUi("自定义材质 (Custom)"), int(gpu3d::Mol3DSurfaceMaterial::Custom));
+}
+
+void populateColoringMethodCombo(QComboBox* cb) {
+    if (!cb) return;
+    cb->clear();
+    cb->addItem(trUi("配色: 元素默认 (CPK)"), int(gpu3d::Mol3DColoringMethod::ElementCpk));
+    cb->addItem(trUi("配色: VMD 经典 (青碳)"), int(gpu3d::Mol3DColoringMethod::ElementVmd));
+    cb->addItem(trUi("配色: 原子部分电荷"), int(gpu3d::Mol3DColoringMethod::PartialCharge));
+    cb->addItem(trUi("配色: 原子序号渐变"), int(gpu3d::Mol3DColoringMethod::AtomIndex));
+    cb->addItem(trUi("配色: 分子片段/簇"), int(gpu3d::Mol3DColoringMethod::Fragment));
+}
+
+void populateThemeCombo(QComboBox* cb) {
+    if (!cb) return;
+    cb->clear();
+    cb->addItem(trUi("白底哑光"), int(gpu3d::Mol3DMaterialPreset::StudioMatte));
+    cb->addItem(trUi("深邃暗色"), int(gpu3d::Mol3DMaterialPreset::GlossyDark));
+    cb->addItem(trUi("石板蓝灰"), int(gpu3d::Mol3DMaterialPreset::ClassicSlate));
+}
+
 } // namespace
 
 Mol3DWorkbenchWindow::Mol3DWorkbenchWindow(QVulkanInstance* sharedVkInst,
@@ -331,7 +541,14 @@ Mol3DWorkbenchWindow::Mol3DWorkbenchWindow(QVulkanInstance* sharedVkInst,
       forceSoftware_(forceSoftwareViewport || sharedVkInst == nullptr),
       powerPref_(powerPref) {
     setWindowTitle(trUi("JChemDraft 2.0 — 3D 分子建模、Vulkan 轨道渲染与量子化学工作台"));
-    resize(1380, 860);
+    if (QScreen* scr = QGuiApplication::primaryScreen()) {
+        const QSize avail = scr->availableGeometry().size();
+        setMinimumSize(QSize(560, 420).boundedTo(avail));
+        resize(QSize(1380, 860).boundedTo(QSize(int(avail.width() * 0.94), int(avail.height() * 0.92))));
+    } else {
+        setMinimumSize(560, 420);
+        resize(1380, 860);
+    }
     setAcceptDrops(true);
 
     fragmentLibrary_ = mol3d::Builder3DOps::builtinFragmentLibrary();
@@ -356,7 +573,10 @@ Mol3DWorkbenchWindow::Mol3DWorkbenchWindow(QVulkanInstance* sharedVkInst,
 
     buildMenusAndToolbars();
     buildFloatingPalettesAndPlayerBar();
-    if (topHeaderBar_) {
+    buildRenderMaterialStudioDialog();
+    if (topHeaderScrollWrap_) {
+        centralLay->insertWidget(0, topHeaderScrollWrap_, 0);
+    } else if (topHeaderBar_) {
         centralLay->insertWidget(0, topHeaderBar_, 0);
     }
     centralLay->addWidget(trajPlayerBar_, 0);
@@ -369,6 +589,7 @@ Mol3DWorkbenchWindow::Mol3DWorkbenchWindow(QVulkanInstance* sharedVkInst,
 
     // Initialize default tetrahedral Carbon builder fragment
     onSelectElementForBuilder(6, false);
+    syncRenderMaterialControlsFromOptions();
 
     // Seed with a clean Methane molecule when opened standalone
     mol3d::BuilderFragment3D initFrag = mol3d::Builder3DOps::makeElementFragment(6, mol3d::ElementCoordGeometry::Tetrahedral);
@@ -383,15 +604,57 @@ Mol3DWorkbenchWindow::~Mol3DWorkbenchWindow() {
     if (bgWorkerThread_.joinable()) {
         bgWorkerThread_.join();
     }
+    // Floating tool windows are top-level peers (`parent == nullptr`) so they naturally sink behind the main window;
+    // explicitly destroy any surviving ones here to guarantee zero leaks.
+    delete builderFloatingDialog_.data();
+    delete renderMaterialDialog_.data();
+    delete coordEditorDialog_.data();
+    delete orbitalFloatingDialog_.data();
+    delete analysisDialog_.data();
 }
 
 void Mol3DWorkbenchWindow::closeEvent(QCloseEvent* event) {
     stopAllPlaybackAndAnimation(false);
+    hiddenOnMinimizePeers_.clear();
     if (builderFloatingDialog_) builderFloatingDialog_->close();
+    if (renderMaterialDialog_) renderMaterialDialog_->close();
     if (coordEditorDialog_) coordEditorDialog_->close();
     if (orbitalFloatingDialog_) orbitalFloatingDialog_->close();
     if (analysisDialog_) analysisDialog_->close();
     QMainWindow::closeEvent(event);
+}
+
+void Mol3DWorkbenchWindow::changeEvent(QEvent* event) {
+    QMainWindow::changeEvent(event);
+    if (event && event->type() == QEvent::WindowStateChange) {
+        if (isMinimized()) {
+            hiddenOnMinimizePeers_.clear();
+            for (QDialog* peer : floatingToolWindows()) {
+                if (peer && peer->isVisible()) {
+                    hiddenOnMinimizePeers_.push_back(peer);
+                    peer->hide();
+                }
+            }
+        } else if (!hiddenOnMinimizePeers_.empty()) {
+            auto toRestore = std::move(hiddenOnMinimizePeers_);
+            hiddenOnMinimizePeers_.clear();
+            for (const QPointer<QDialog>& peer : toRestore) {
+                if (peer && !peer->isVisible()) {
+                    peer->show();
+                }
+            }
+        }
+    }
+}
+
+std::vector<QDialog*> Mol3DWorkbenchWindow::floatingToolWindows() const {
+    std::vector<QDialog*> out;
+    if (builderFloatingDialog_) out.push_back(builderFloatingDialog_.data());
+    if (renderMaterialDialog_) out.push_back(renderMaterialDialog_.data());
+    if (coordEditorDialog_) out.push_back(coordEditorDialog_.data());
+    if (orbitalFloatingDialog_) out.push_back(orbitalFloatingDialog_.data());
+    if (analysisDialog_) out.push_back(analysisDialog_.data());
+    return out;
 }
 
 QWidget* Mol3DWorkbenchWindow::createViewportContainer(bool isMainViewport, QWidget* hostParent) {
@@ -420,6 +683,10 @@ QWidget* Mol3DWorkbenchWindow::createViewportContainer(bool isMainViewport, QWid
             gpu3d::Mol3DBuildOptions fragOpts;
             fragOpts.representation = gpu3d::Mol3DRepresentation::BallAndStick;
             fragOpts.material = viewOpts_.material;
+            fragOpts.surfaceMaterial = gpu3d::Mol3DSurfaceMaterial::AOShiny;
+            fragOpts.coloringMethod = (viewOpts_.coloringMethod == gpu3d::Mol3DColoringMethod::ElementVmd)
+                ? gpu3d::Mol3DColoringMethod::ElementVmd
+                : gpu3d::Mol3DColoringMethod::ElementCpk;
             fragOpts.hotLinkAtomIndex = activeFragment_.linkAtomIndex;
             fragOpts.dpr = std::max(0.5f, dpr);
             gpu3d::Mol3DSceneBatchBuilder::buildSceneBatch(
@@ -436,9 +703,10 @@ QWidget* Mol3DWorkbenchWindow::createViewportContainer(bool isMainViewport, QWid
 #endif
         QWidget* container = QWidget::createWindowContainer(vkWin, actualParent);
         container->setFocusPolicy(Qt::StrongFocus);
+        container->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         if (isMainViewport) {
             mainVkWin_ = vkWin;
-            container->setMinimumSize(600, 460);
+            container->setMinimumSize(260, 180);
             connect(vkWin, &gpu3d::VulkanMol3DWindow::viewportMousePressed, this, &Mol3DWorkbenchWindow::onMainMousePressed);
             connect(vkWin, &gpu3d::VulkanMol3DWindow::viewportMouseMoved, this, &Mol3DWorkbenchWindow::onMainMouseMoved);
             connect(vkWin, &gpu3d::VulkanMol3DWindow::viewportMouseReleased, this, &Mol3DWorkbenchWindow::onMainMouseReleased);
@@ -453,7 +721,7 @@ QWidget* Mol3DWorkbenchWindow::createViewportContainer(bool isMainViewport, QWid
             connect(vkWin, &gpu3d::VulkanMol3DWindow::viewportUrlsDropped, this, &Mol3DWorkbenchWindow::onMainUrlsDropped);
         } else {
             fragVkWin_ = vkWin;
-            container->setFixedHeight(185);
+            container->setMinimumSize(180, 96);
             connect(vkWin, &gpu3d::VulkanMol3DWindow::viewportMousePressed, this, &Mol3DWorkbenchWindow::onFragMousePressed);
             connect(vkWin, &gpu3d::VulkanMol3DWindow::viewportMouseMoved, this, &Mol3DWorkbenchWindow::onFragMouseMoved);
             connect(vkWin, &gpu3d::VulkanMol3DWindow::viewportMouseReleased, this, &Mol3DWorkbenchWindow::onFragMouseReleased);
@@ -463,9 +731,10 @@ QWidget* Mol3DWorkbenchWindow::createViewportContainer(bool isMainViewport, QWid
     }
 
     auto* sw = new gpu3d::SoftwareMol3DWidget(buildCb, actualParent);
+    sw->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     if (isMainViewport) {
         mainSwWidget_ = sw;
-        sw->setMinimumSize(600, 460);
+        sw->setMinimumSize(260, 180);
         connect(sw, &gpu3d::SoftwareMol3DWidget::viewportMousePressed, this, &Mol3DWorkbenchWindow::onMainMousePressed);
         connect(sw, &gpu3d::SoftwareMol3DWidget::viewportMouseMoved, this, &Mol3DWorkbenchWindow::onMainMouseMoved);
         connect(sw, &gpu3d::SoftwareMol3DWidget::viewportMouseReleased, this, &Mol3DWorkbenchWindow::onMainMouseReleased);
@@ -477,7 +746,7 @@ QWidget* Mol3DWorkbenchWindow::createViewportContainer(bool isMainViewport, QWid
         connect(sw, &gpu3d::SoftwareMol3DWidget::viewportUrlsDropped, this, &Mol3DWorkbenchWindow::onMainUrlsDropped);
     } else {
         fragSwWidget_ = sw;
-        sw->setFixedHeight(185);
+        sw->setMinimumSize(180, 96);
         connect(sw, &gpu3d::SoftwareMol3DWidget::viewportMousePressed, this, &Mol3DWorkbenchWindow::onFragMousePressed);
         connect(sw, &gpu3d::SoftwareMol3DWidget::viewportMouseMoved, this, &Mol3DWorkbenchWindow::onFragMouseMoved);
         connect(sw, &gpu3d::SoftwareMol3DWidget::viewportMouseReleased, this, &Mol3DWorkbenchWindow::onFragMouseReleased);
@@ -587,6 +856,9 @@ void Mol3DWorkbenchWindow::buildMenusAndToolbars() {
     viewMenu->addAction(trUi("3D 建模与内坐标统一工具箱 (4×4 图标浮窗)…"),
                         QKeySequence(Qt::Key_B),
                         this, &Mol3DWorkbenchWindow::onShowBuilderPalette);
+    viewMenu->addAction(trUi("显示方式、CPK 与 GPU 材质工作室 (VMD 风格)…"),
+                        QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R),
+                        this, &Mol3DWorkbenchWindow::onToggleRenderMaterialDialog);
     viewMenu->addAction(trUi("内坐标微调滑块与任意键级面板…"), this, &Mol3DWorkbenchWindow::onToggleSmartSlidePalette);
     viewMenu->addAction(trUi("笛卡尔 XYZ / 内坐标 Z-Matrix 实时编辑器…"), this, &Mol3DWorkbenchWindow::onToggleCoordinateEditor);
     viewMenu->addAction(trUi("波函数、分子轨道与电子云密度浮窗…"), this, &Mol3DWorkbenchWindow::onToggleOrbitalPalette);
@@ -619,14 +891,23 @@ void Mol3DWorkbenchWindow::buildMenusAndToolbars() {
     auto* hbondAct = viewMenu->addAction(trUi("自动感知并显示分子内/簇间氢键"));
     hbondAct->setCheckable(true);
     hbondAct->setChecked(true);
+    actShowHydrogenBonds_ = hbondAct;
     connect(hbondAct, &QAction::toggled, this, [this](bool on) {
         viewOpts_.showHydrogenBonds = on;
+        syncRenderMaterialControlsFromOptions();
         requestMainViewportUpdate();
     });
     auto* chgColAct = viewMenu->addAction(trUi("按原子部分电荷着色球棍模型"));
     chgColAct->setCheckable(true);
+    actColorByPartialCharge_ = chgColAct;
     connect(chgColAct, &QAction::toggled, this, [this](bool on) {
         viewOpts_.colorByPartialCharge = on;
+        if (on) {
+            viewOpts_.coloringMethod = gpu3d::Mol3DColoringMethod::PartialCharge;
+        } else if (viewOpts_.coloringMethod == gpu3d::Mol3DColoringMethod::PartialCharge) {
+            viewOpts_.coloringMethod = gpu3d::Mol3DColoringMethod::ElementCpk;
+        }
+        syncRenderMaterialControlsFromOptions();
         requestMainViewportUpdate();
     });
     viewMenu->addSeparator();
@@ -651,69 +932,129 @@ void Mol3DWorkbenchWindow::buildMenusAndToolbars() {
         requestMainViewportUpdate();
     });
 
-    // --- Overflow-Free Native-Safe Top Header Bar (Zero QToolBarExtension `»` Popups over QVulkanWindow!) ---
+    // --- Adaptive Wrapping Top Header Bar (FlowLayout + StudioBarScrollArea; Zero QToolBar!) ---
     topHeaderBar_ = new QWidget(this);
     topHeaderBar_->setObjectName(QStringLiteral("mol3dTopHeaderBar"));
     topHeaderBar_->setStyleSheet(QStringLiteral(
         "#mol3dTopHeaderBar { background: #1E293B; border-bottom: 1px solid #334155; }"
+        "#mol3dTopHeaderBar QWidget#studioGroup { background: transparent; }"
         "#mol3dTopHeaderBar QComboBox { background: #334155; color: #F8FAFC; border: 1px solid #475569; "
-        "border-radius: 6px; padding: 3px 8px; min-height: 22px; }"
+        "border-radius: 6px; padding: 3px 7px; min-height: 22px; }"
+        "#mol3dTopHeaderBar QComboBox QAbstractItemView { background: #1E293B; color: #F8FAFC; "
+        "selection-background-color: #0284C7; }"
         "#mol3dTopHeaderBar QPushButton { background: #334155; color: #F8FAFC; border: 1px solid #475569; "
-        "border-radius: 6px; padding: 4px 10px; font-weight: 600; }"
+        "border-radius: 6px; padding: 4px 9px; font-weight: 600; }"
         "#mol3dTopHeaderBar QPushButton:hover { background: #475569; border-color: #38BDF8; }"
         "#mol3dTopHeaderBar QPushButton:checked { background: #0284C7; color: #FFFFFF; border-color: #38BDF8; }"));
-    auto* hbLay = new QHBoxLayout(topHeaderBar_);
-    hbLay->setContentsMargins(10, 5, 10, 5);
-    hbLay->setSpacing(6);
 
+    auto* hbVBox = new QVBoxLayout(topHeaderBar_);
+    hbVBox->setContentsMargins(8, 5, 8, 5);
+    hbVBox->setSpacing(4);
+    auto* hbFlow = new FlowLayout();
+    hbFlow->setSpacing(5);
+    hbVBox->addLayout(hbFlow);
+
+    // Every item wraps individually in FlowLayout (no oversized unbreakable groups that clip on narrow screens!)
     elemToolbarBtn_ = new QPushButton(trUi("3D 建模工具箱: C · sp³"), topHeaderBar_);
     elemToolbarBtn_->setIcon(makeBuilderGridTileIcon(4));
-    elemToolbarBtn_->setToolTip(trUi("打开 4×4 圆角图标 3D 建模与内坐标统一工具箱（元素周期表、基团库、SmartSlide 滑块、套索框选/减选、加氢与鬼原子 Bq）"));
+    elemToolbarBtn_->setToolTip(trUi("打开 4×4 圆角图标 3D 建模与内坐标统一工具箱（元素周期表、可视化构型条、基团库、SmartSlide 滑块、套索框选/减选、加氢与鬼原子 Bq）"));
     elemToolbarBtn_->setStyleSheet(QStringLiteral(
-        "QPushButton { background: #0284C7; color: #FFFFFF; font-weight: 700; padding: 4px 12px; "
+        "QPushButton { background: #0284C7; color: #FFFFFF; font-weight: 700; padding: 4px 11px; "
         "border-radius: 7px; border: 1px solid #38BDF8; }"
         "QPushButton:hover { background: #0369A1; }"));
     connect(elemToolbarBtn_, &QPushButton::clicked, this, &Mol3DWorkbenchWindow::onShowBuilderPalette);
-    hbLay->addWidget(elemToolbarBtn_);
+    hbFlow->addWidget(elemToolbarBtn_);
+
+    auto makeQuickModeBtn = [&](const QString& text, const QString& tip, bool checkable, auto slotFn) {
+        auto* btn = new QPushButton(text, topHeaderBar_);
+        btn->setCheckable(checkable);
+        btn->setToolTip(tip);
+        connect(btn, &QPushButton::clicked, this, slotFn);
+        hbFlow->addWidget(btn);
+        return btn;
+    };
+    headerInquireBtn_ = makeQuickModeBtn(trUi("查看"), trUi("查看/测量模式 (快捷键 I)：旋转视角并点击 1~4 个原子测量几何参数"), true, [this]() {
+        setActiveToolMode(Mol3DToolMode::ViewAndInquire);
+    });
+    headerBuildBtn_ = makeQuickModeBtn(trUi("构建"), trUi("3D 片段拼接构建模式 (快捷键 B)：点击目标原子拼接当前选定的元素或基团"), true, [this]() {
+        setActiveToolMode(Mol3DToolMode::BuildSplice);
+    });
+    headerLassoBtn_ = makeQuickModeBtn(trUi("套索"), trUi("套索大范围框选原子 (快捷键 L)"), true, [this]() {
+        setActiveToolMode(Mol3DToolMode::LassoSelect);
+    });
+    headerDeleteBtn_ = makeQuickModeBtn(trUi("删除"), trUi("删除原子或化学键模式 (快捷键 D)"), true, [this]() {
+        setActiveToolMode(Mol3DToolMode::DeleteAtomBond);
+    });
+    makeQuickModeBtn(trUi("力场优化"), trUi("UFF-Conj3D 快速三维力场几何优化 (快捷键 ⌘U)"), false, &Mol3DWorkbenchWindow::onClean3DUff);
+
+    // VMD-Inspired Representation, GPU Material, Coloring & Backdrop Quick Controls (each individually wrappable!)
+    auto configureCompactCombo = [](QComboBox* cb, int minChars, const QString& tip) {
+        cb->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        cb->setMinimumContentsLength(minChars);
+        cb->setToolTip(tip);
+    };
 
     repCombo_ = new QComboBox(topHeaderBar_);
-    repCombo_->addItem(trUi("球棍 (Ball & Stick)"), int(gpu3d::Mol3DRepresentation::BallAndStick));
-    repCombo_->addItem(trUi("甘草棒 (Licorice)"), int(gpu3d::Mol3DRepresentation::Licorice));
-    repCombo_->addItem(trUi("空间填充 (VDW)"), int(gpu3d::Mol3DRepresentation::VdwSpacefill));
-    repCombo_->addItem(trUi("线框 (Wireframe)"), int(gpu3d::Mol3DRepresentation::Wireframe));
-    repCombo_->addItem(trUi("管状 (Tube)"), int(gpu3d::Mol3DRepresentation::BackboneTube));
-    hbLay->addWidget(repCombo_);
+    populateRepresentationCombo(repCombo_);
+    configureCompactCombo(repCombo_, 8, trUi("3D 分子显示方式（球棍 / VMD CPK / 甘草棒 / VDW / 线框 / VMD 细线 / 管状）"));
+    hbFlow->addWidget(repCombo_);
+
+    surfaceMatCombo_ = new QComboBox(topHeaderBar_);
+    populateSurfaceMaterialCombo(surfaceMatCombo_);
+    configureCompactCombo(surfaceMatCombo_, 8, trUi("Vulkan GPU 表面材质预设（含 VMD 经典 AOChalky、AOShiny、Goodsell 描边、BrushedMetal、Glass 菲涅耳玻璃等）"));
+    hbFlow->addWidget(surfaceMatCombo_);
+
+    coloringMethodCombo_ = new QComboBox(topHeaderBar_);
+    populateColoringMethodCombo(coloringMethodCombo_);
+    configureCompactCombo(coloringMethodCombo_, 8, trUi("原子着色方案（CPK 元素默认 / VMD 经典青碳 / 部分电荷 / 原子序号渐变 / 分子片段）"));
+    hbFlow->addWidget(coloringMethodCombo_);
 
     themeCombo_ = new QComboBox(topHeaderBar_);
-    themeCombo_->addItem(trUi("白底哑光"), int(gpu3d::Mol3DMaterialPreset::StudioMatte));
-    themeCombo_->addItem(trUi("深邃暗色"), int(gpu3d::Mol3DMaterialPreset::GlossyDark));
-    themeCombo_->addItem(trUi("石板蓝灰"), int(gpu3d::Mol3DMaterialPreset::ClassicSlate));
-    hbLay->addWidget(themeCombo_);
+    populateThemeCombo(themeCombo_);
+    configureCompactCombo(themeCombo_, 5, trUi("3D 视口背景与光照氛围"));
+    hbFlow->addWidget(themeCombo_);
+
+    auto* renderStudioBtn = new QPushButton(trUi("材质与 CPK…"), topHeaderBar_);
+    renderStudioBtn->setToolTip(trUi("打开 VMD 风格渲染与 GPU 材质工作室：实时调节 CPK 球体/键半径、AO 环境光遮蔽、光泽度、菲涅耳玻璃与深度雾化"));
+    connect(renderStudioBtn, &QPushButton::clicked, this, &Mol3DWorkbenchWindow::onToggleRenderMaterialDialog);
+    hbFlow->addWidget(renderStudioBtn);
 
     connect(repCombo_, &QComboBox::currentIndexChanged, this, [this]() {
-        viewOpts_.representation = static_cast<gpu3d::Mol3DRepresentation>(repCombo_->currentData().toInt());
-        requestMainViewportUpdate();
+        if (updatingRenderUi_) return;
+        setRepresentation(static_cast<gpu3d::Mol3DRepresentation>(repCombo_->currentData().toInt()));
+    });
+    connect(surfaceMatCombo_, &QComboBox::currentIndexChanged, this, [this]() {
+        if (updatingRenderUi_) return;
+        setSurfaceMaterial(static_cast<gpu3d::Mol3DSurfaceMaterial>(surfaceMatCombo_->currentData().toInt()));
+    });
+    connect(coloringMethodCombo_, &QComboBox::currentIndexChanged, this, [this]() {
+        if (updatingRenderUi_) return;
+        setColoringMethod(static_cast<gpu3d::Mol3DColoringMethod>(coloringMethodCombo_->currentData().toInt()));
     });
     connect(themeCombo_, &QComboBox::currentIndexChanged, this, [this]() {
+        if (updatingRenderUi_) return;
         viewOpts_.material = static_cast<gpu3d::Mol3DMaterialPreset>(themeCombo_->currentData().toInt());
+        if (viewOpts_.surfaceMaterial != gpu3d::Mol3DSurfaceMaterial::Custom) {
+            viewOpts_.customMaterial = gpu3d::Mol3DCustomMaterialParams::forPreset(viewOpts_.surfaceMaterial, viewOpts_.material);
+        }
+        syncRenderMaterialControlsFromOptions();
         refreshPeriodicTableTileColors();
         requestMainViewportUpdate();
         requestFragViewportUpdate();
     });
 
+    // Dipole, Orbitals/ESP, Analysis/Spectra, QM Inputs, Colors (individually wrappable!)
     dipoleHeaderBtn_ = new QPushButton(trUi("偶极矩 μ"), topHeaderBar_);
     dipoleHeaderBtn_->setCheckable(true);
     dipoleHeaderBtn_->setToolTip(dipShowAct->toolTip());
     connect(dipoleHeaderBtn_, &QPushButton::toggled, dipShowAct, &QAction::setChecked);
-    hbLay->addWidget(dipoleHeaderBtn_);
-
-    hbLay->addStretch(1);
+    hbFlow->addWidget(dipoleHeaderBtn_);
 
     auto addHeaderBtn = [&](const QString& text, const QString& tip, auto slotFn) {
         auto* btn = new QPushButton(text, topHeaderBar_);
         if (!tip.isEmpty()) btn->setToolTip(tip);
         connect(btn, &QPushButton::clicked, this, slotFn);
-        hbLay->addWidget(btn);
+        hbFlow->addWidget(btn);
         return btn;
     };
     addHeaderBtn(trUi("轨道/电子云"), trUi("打开 Vulkan GPU 波函数、分子轨道与静电势渲染浮窗"),
@@ -726,18 +1067,238 @@ void Mol3DWorkbenchWindow::buildMenusAndToolbars() {
                  &Mol3DWorkbenchWindow::onOpenOrcaInputGenerator);
     addHeaderBtn(trUi("颜色…"), trUi("自定义 3D 原子标签文字颜色与各元素渲染配色"),
                  &Mol3DWorkbenchWindow::onOpenColorPreferencesDialog);
+
+    auto* barScroll = new StudioBarScrollArea(topHeaderBar_);
+    barScroll->setMaximumHeight(118);
+    barScroll->setStyleSheet(QStringLiteral("QScrollArea { background: #1E293B; border: none; }"));
+    barScroll->verticalScrollBar()->setStyleSheet(QStringLiteral(
+        "QScrollBar:vertical { width: 7px; margin: 0; background: #1E293B; }"
+        "QScrollBar::handle:vertical { background: #475569; border-radius: 3px; min-height: 16px; }"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"));
+    topHeaderScrollWrap_ = barScroll;
+}
+
+QWidget* Mol3DWorkbenchWindow::makeFloatingWindowPinHeader(QDialog* dlg,
+                                                           const QString& subtitle,
+                                                           QToolButton** outPinBtn) {
+    auto* bar = new QWidget(dlg);
+    bar->setObjectName(QStringLiteral("mol3dFloatingPinBar"));
+    bar->setStyleSheet(QStringLiteral(
+        "#mol3dFloatingPinBar { background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 7px; }"
+        "#mol3dFloatingPinBar QLabel { color: #475569; font-size: 11px; border: none; background: transparent; }"
+        "#mol3dFloatingPinBar QToolButton { background: #FFFFFF; color: #334155; border: 1px solid #CBD5E1; "
+        "border-radius: 6px; padding: 2px 8px; font-size: 11px; font-weight: 600; }"
+        "#mol3dFloatingPinBar QToolButton:hover { border-color: #0284C7; color: #0284C7; }"
+        "#mol3dFloatingPinBar QToolButton:checked { background: #E0F2FE; color: #0369A1; border-color: #0284C7; }"));
+    auto* lay = new QHBoxLayout(bar);
+    lay->setContentsMargins(6, 3, 6, 3);
+    lay->setSpacing(6);
+
+    auto* pinBtn = new QToolButton(bar);
+    pinBtn->setCheckable(true);
+    pinBtn->setChecked(false);
+    pinBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    pinBtn->setIcon(makePinIcon(false));
+    pinBtn->setIconSize(QSize(15, 15));
+    pinBtn->setText(trUi("置顶窗口"));
+    pinBtn->setToolTip(trUi("切换浮窗是否始终置顶：默认关闭，点击 3D 主窗口时本浮窗将自动智能下沉，不遮挡画布"));
+    connect(pinBtn, &QToolButton::toggled, this, [this, dlg, pinBtn](bool pinned) {
+        pinBtn->setIcon(makePinIcon(pinned));
+        pinBtn->setText(pinned ? trUi("已置顶") : trUi("置顶窗口"));
+        setFloatingWindowPinned(dlg, pinned);
+    });
+    lay->addWidget(pinBtn);
+
+    auto* subLbl = new ElidedLabel(subtitle, bar);
+    lay->addWidget(subLbl, 1);
+
+    if (outPinBtn) *outPinBtn = pinBtn;
+    return bar;
+}
+
+void Mol3DWorkbenchWindow::setFloatingWindowPinned(QDialog* dlg, bool pinned) {
+    if (!dlg) return;
+    const bool currentlyPinned = dlg->windowFlags().testFlag(Qt::WindowStaysOnTopHint);
+    const QRect savedGeo = dlg->geometry();
+    const bool wasVisible = dlg->isVisible();
+    if (currentlyPinned != pinned) {
+        dlg->setWindowFlag(Qt::WindowStaysOnTopHint, pinned);
+    }
+    // Setting transientParent when pinned makes Pin work on Qt 6.2 Wayland xdg-shell (where WindowStaysOnTopHint alone
+    // is ignored by the compositor), while clearing it on unpin ensures true auto-sinking peer stacking everywhere!
+    dlg->winId();
+    if (QWindow* wh = dlg->windowHandle()) {
+        if (pinned) {
+            winId();
+            wh->setTransientParent(windowHandle());
+        } else {
+            wh->setTransientParent(nullptr);
+        }
+    }
+    if (wasVisible && currentlyPinned != pinned) {
+        dlg->show();
+        if (savedGeo.isValid() && savedGeo.width() > 60 && savedGeo.height() > 60) {
+            dlg->setGeometry(savedGeo);
+        }
+        dlg->raise();
+    }
+}
+
+uint64_t Mol3DWorkbenchWindow::pushPeerModalLock(QWidget* exceptWindow) {
+    const uint64_t id = nextPeerModalLockId_++;
+    activePeerModalLocks_.push_back({id, QPointer<QWidget>(exceptWindow)});
+    syncPeerModalLockStates();
+    return id;
+}
+
+void Mol3DWorkbenchWindow::popPeerModalLock(uint64_t lockId) {
+    activePeerModalLocks_.erase(
+        std::remove_if(activePeerModalLocks_.begin(), activePeerModalLocks_.end(),
+                       [lockId](const PeerModalLockEntry& e) { return e.id == lockId; }),
+        activePeerModalLocks_.end());
+    syncPeerModalLockStates();
+}
+
+void Mol3DWorkbenchWindow::syncPeerModalLockStates() {
+    savedPeerPreLockStates_.erase(
+        std::remove_if(savedPeerPreLockStates_.begin(), savedPeerPreLockStates_.end(),
+                       [](const auto& kv) { return kv.first.isNull(); }),
+        savedPeerPreLockStates_.end());
+
+    for (QDialog* peer : floatingToolWindows()) {
+        if (!peer) continue;
+        bool shouldLock = false;
+        for (const auto& entry : activePeerModalLocks_) {
+            if (entry.exceptWindow.data() != peer) {
+                shouldLock = true;
+                break;
+            }
+        }
+        auto it = std::find_if(savedPeerPreLockStates_.begin(), savedPeerPreLockStates_.end(),
+                               [peer](const auto& kv) { return kv.first.data() == peer; });
+        if (shouldLock) {
+            if (it == savedPeerPreLockStates_.end()) {
+                savedPeerPreLockStates_.push_back(
+                    {QPointer<QDialog>(peer),
+                     PeerSavedVisualState{peer->isEnabled(), peer->windowFlags().testFlag(Qt::WindowStaysOnTopHint)}});
+            }
+            peer->setEnabled(false);
+            if (peer->windowFlags().testFlag(Qt::WindowStaysOnTopHint)) {
+                setFloatingWindowPinned(peer, false);
+            }
+        } else if (it != savedPeerPreLockStates_.end()) {
+            const PeerSavedVisualState saved = it->second;
+            savedPeerPreLockStates_.erase(it);
+            peer->setEnabled(saved.wasEnabled);
+            if (saved.wasPinned) {
+                setFloatingWindowPinned(peer, true);
+            }
+        }
+    }
+}
+
+mol3d::Mol3DDocument Mol3DWorkbenchWindow::displayedDocumentForInteraction() const {
+    mol3d::Mol3DDocument shown = doc_;
+    if (previewOverridePositions_.has_value() && previewOverridePositions_->size() == shown.atoms.size()) {
+        shown.applyPositions(*previewOverridePositions_);
+    }
+    if (viewOpts_.activeNormalModeIndex >= 0 &&
+        size_t(viewOpts_.activeNormalModeIndex) < shown.normalModes.size() &&
+        shown.normalModes[size_t(viewOpts_.activeNormalModeIndex)].displacements.size() == shown.atoms.size()) {
+        const auto& mode = shown.normalModes[size_t(viewOpts_.activeNormalModeIndex)];
+        const double dispFactor = viewOpts_.normalModeAmplitudeAng * std::sin(viewOpts_.normalModePhaseRad);
+        if (std::abs(dispFactor) > 1e-12) {
+            for (size_t i = 0; i < shown.atoms.size(); ++i) {
+                shown.atoms[i].pos += mode.displacements[i] * dispFactor;
+            }
+        }
+    }
+    return shown;
+}
+
+void Mol3DWorkbenchWindow::advanceMetadataMutationEpoch() {
+    ++docMutationEpoch_;
+    if (activeWfn_ && activeWfn_->attachment.attached && !activeWfn_->attachment.staleDueToGeometryEdit) {
+        activeWfn_->attachment.attachedAtMutationEpoch = docMutationEpoch_;
+    }
+    if (analysisDialog_) {
+        analysisDialog_->notifyDocumentEpochChanged(docMutationEpoch_);
+    }
+}
+
+void Mol3DWorkbenchWindow::openColorPreferencesForOwner(QWidget* owner) {
+    QWidget* actualOwner = owner ? owner : static_cast<QWidget*>(this);
+    const uint64_t lockId = pushPeerModalLock(actualOwner);
+    Mol3DColorPrefsWidget::execDialog(actualOwner, viewOpts_.material);
+    popPeerModalLock(lockId);
+    refreshPeriodicTableTileColors();
+    requestMainViewportUpdate();
+    requestFragViewportUpdate();
+}
+
+void Mol3DWorkbenchWindow::positionFloatingWindowSmart(QDialog* dlg, const QPoint& preferredOffset) {
+    if (!dlg) return;
+    QPoint pos = mapToGlobal(preferredOffset);
+    QScreen* scr = screen() ? screen() : QGuiApplication::primaryScreen();
+    if (scr) {
+        const QRect avail = scr->availableGeometry();
+        const QSize sz = dlg->size().boundedTo(QSize(int(avail.width() * 0.94), int(avail.height() * 0.92)));
+        if (sz != dlg->size()) dlg->resize(sz);
+        const int maxX = std::max(avail.left(), avail.right() - dlg->width() + 1);
+        const int maxY = std::max(avail.top(), avail.bottom() - dlg->height() + 1);
+        pos.setX(std::clamp(pos.x(), avail.left(), maxX));
+        pos.setY(std::clamp(pos.y(), avail.top(), maxY));
+    }
+    dlg->move(pos);
+}
+
+bool Mol3DWorkbenchWindow::isToolboxPinned() const {
+    return builderFloatingDialog_ && builderFloatingDialog_->windowFlags().testFlag(Qt::WindowStaysOnTopHint);
+}
+
+void Mol3DWorkbenchWindow::setToolboxPinned(bool pinned) {
+    if (builderPinBtn_) {
+        builderPinBtn_->setChecked(pinned);
+    } else if (builderFloatingDialog_) {
+        setFloatingWindowPinned(builderFloatingDialog_.data(), pinned);
+    }
 }
 
 void Mol3DWorkbenchWindow::buildFloatingPalettesAndPlayerBar() {
     // ========================================================================
-    // 1. Unified Floating Toolbox: 4x4 Rounded-Square Icon Grid + Periodic Table + Fragments + SmartSlide + H/Bq
+    // 1. Unified Floating Toolbox: Adaptive Resizable Peer Window (Auto-Sinks unless Pinned!)
+    //    4x4 Rounded-Square Icon Grid + Adaptive Periodic Table + GV6 Visual Fragment Strip + Fragments + SmartSlide + H/Bq
     // ========================================================================
-    builderFloatingDialog_ = new QDialog(this, Qt::Window);
+    builderFloatingDialog_ = new QDialog(nullptr, Qt::Window);
     builderFloatingDialog_->setWindowTitle(trUi("3D 建模与内坐标统一工具箱 — JChemDraft 2.0"));
-    builderFloatingDialog_->resize(660, 740);
+    builderFloatingDialog_->setMinimumSize(360, 420);
+    if (QScreen* scr = QGuiApplication::primaryScreen()) {
+        const QSize avail = scr->availableGeometry().size();
+        builderFloatingDialog_->resize(QSize(640, 740).boundedTo(QSize(int(avail.width() * 0.90), int(avail.height() * 0.90))));
+    } else {
+        builderFloatingDialog_->resize(640, 740);
+    }
     auto* bRoot = new QVBoxLayout(builderFloatingDialog_);
-    bRoot->setContentsMargins(9, 9, 9, 9);
-    bRoot->setSpacing(7);
+    bRoot->setContentsMargins(8, 8, 8, 8);
+    bRoot->setSpacing(6);
+
+    bRoot->addWidget(makeFloatingWindowPinHeader(
+        builderFloatingDialog_.data(),
+        trUi("点击主 3D 视口时自动智能下沉；可自由拖拽四边自适应缩放"),
+        &builderPinBtn_));
+
+    auto* bSplitter = new QSplitter(Qt::Vertical, builderFloatingDialog_);
+    bSplitter->setChildrenCollapsible(false);
+
+    auto* bScroll = new QScrollArea(bSplitter);
+    bScroll->setFrameShape(QFrame::NoFrame);
+    bScroll->setWidgetResizable(true);
+    bScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+
+    auto* bUpper = new QWidget(bScroll);
+    auto* bUpperLay = new QVBoxLayout(bUpper);
+    bUpperLay->setContentsMargins(0, 0, 2, 0);
+    bUpperLay->setSpacing(6);
 
     // Top 4x4 Rounded-Square Vector-Icon Tool Grid
     struct TileDef {
@@ -764,36 +1325,41 @@ void Mol3DWorkbenchWindow::buildFloatingPalettesAndPlayerBar() {
         {15, "三维坐标表","打开笛卡尔 XYZ 与内坐标 Z-Matrix 实时识别与双向编辑器…"}
     };
 
-    auto* iconGridWrap = new QWidget(builderFloatingDialog_);
+    auto* iconGridWrap = new QWidget(bUpper);
     auto* iconGrid = new QGridLayout(iconGridWrap);
     iconGrid->setContentsMargins(0, 0, 0, 0);
-    iconGrid->setSpacing(6);
+    iconGrid->setSpacing(5);
     builderGridButtons_.clear();
     builderGridButtons_.reserve(16);
+    for (int c = 0; c < 4; ++c) iconGrid->setColumnStretch(c, 1);
     for (int i = 0; i < 16; ++i) {
         auto* btn = new QToolButton(iconGridWrap);
         btn->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
         btn->setIcon(makeBuilderGridTileIcon(kTileDefs[i].iconId));
-        btn->setIconSize(QSize(26, 26));
+        btn->setIconSize(QSize(24, 24));
         btn->setText(trUi(kTileDefs[i].titleZh));
         btn->setToolTip(trUi(kTileDefs[i].tipZh));
-        btn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        btn->setFixedHeight(60);
+        btn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        btn->setMinimumSize(62, 50);
+        btn->setMaximumHeight(64);
         iconGrid->addWidget(btn, i / 4, i % 4);
         builderGridButtons_.push_back(btn);
     }
-    bRoot->addWidget(iconGridWrap);
+    bUpperLay->addWidget(iconGridWrap);
 
-    // Compact Quick Selection Strip directly beneath the 4x4 grid
-    auto* selBar = new QWidget(builderFloatingDialog_);
+    // Adaptive Wrapping Quick Selection Strip directly beneath the 4x4 grid
+    auto* selBar = new QWidget(bUpper);
+    selBar->setObjectName(QStringLiteral("mol3dSelBar"));
     selBar->setStyleSheet(QStringLiteral(
-        "QWidget { background: #F1F5F9; border: 1px solid #CBD5E1; border-radius: 7px; }"
-        "QLabel { border: none; color: #0F172A; font-weight: 700; padding: 0 4px; }"
-        "QPushButton { background: #FFFFFF; color: #0F172A; border: 1px solid #94A3B8; "
+        "#mol3dSelBar { background: #F1F5F9; border: 1px solid #CBD5E1; border-radius: 7px; }"
+        "#mol3dSelBar QLabel { border: none; color: #0F172A; font-weight: 700; padding: 2px 4px; background: transparent; }"
+        "#mol3dSelBar QPushButton { background: #FFFFFF; color: #0F172A; border: 1px solid #94A3B8; "
         "border-radius: 5px; padding: 2px 8px; font-weight: 600; }"
-        "QPushButton:hover { background: #E0F2FE; border-color: #0284C7; }"));
-    auto* selLay = new QHBoxLayout(selBar);
-    selLay->setContentsMargins(8, 4, 8, 4);
+        "#mol3dSelBar QPushButton:hover { background: #E0F2FE; border-color: #0284C7; }"));
+    auto* selOuter = new QVBoxLayout(selBar);
+    selOuter->setContentsMargins(8, 4, 8, 4);
+    selOuter->setSpacing(0);
+    auto* selLay = new FlowLayout();
     selLay->setSpacing(5);
     selectionCountBadge_ = new QLabel(trUi("已选 0 个原子"), selBar);
     auto* selAllQuickBtn = new QPushButton(trUi("全选 (⌘A)"), selBar);
@@ -802,12 +1368,12 @@ void Mol3DWorkbenchWindow::buildFloatingPalettesAndPlayerBar() {
     deleteSelectedBtn_ = new QPushButton(trUi("删除所选"), selBar);
     deleteSelectedBtn_->setEnabled(false);
     selLay->addWidget(selectionCountBadge_);
-    selLay->addStretch(1);
     selLay->addWidget(selAllQuickBtn);
     selLay->addWidget(selInvQuickBtn);
     selLay->addWidget(selClrQuickBtn);
     selLay->addWidget(deleteSelectedBtn_);
-    bRoot->addWidget(selBar);
+    selOuter->addLayout(selLay);
+    bUpperLay->addWidget(selBar);
 
     connect(selAllQuickBtn, &QPushButton::clicked, this, &Mol3DWorkbenchWindow::onSelectAllAtoms);
     connect(selInvQuickBtn, &QPushButton::clicked, this, &Mol3DWorkbenchWindow::onInvertAtomSelection);
@@ -815,9 +1381,9 @@ void Mol3DWorkbenchWindow::buildFloatingPalettesAndPlayerBar() {
     connect(deleteSelectedBtn_, &QPushButton::clicked, this, &Mol3DWorkbenchWindow::onDeleteSelection);
 
     // Contextual Lower Deck (`builderDeckStack_`: 0=Periodic Table, 1=Rings/R-Groups, 2=SmartSlide, 3=H & Ghost Bq)
-    builderDeckStack_ = new QStackedWidget(builderFloatingDialog_);
+    builderDeckStack_ = new QStackedWidget(bUpper);
 
-    // --- Deck 0: Compact 18-Column Periodic Table (Z = 1..118 + Bq + X) & Valence Hints ---
+    // --- Deck 0: Adaptive 18-Column Periodic Table (Z = 1..118 + Bq + X) + Visual Coordination Fragment Strip ---
     auto* elemTab = new QWidget(builderDeckStack_);
     auto* elemLay = new QVBoxLayout(elemTab);
     elemLay->setContentsMargins(2, 2, 2, 2);
@@ -825,13 +1391,15 @@ void Mol3DWorkbenchWindow::buildFloatingPalettesAndPlayerBar() {
 
     auto* ptGrid = new QGridLayout();
     ptGrid->setSpacing(2);
+    for (int c = 0; c < 18; ++c) ptGrid->setColumnStretch(c, 1);
     periodicTableElemButtons_.clear();
     periodicTableElemButtons_.reserve(118);
     for (int z = 1; z <= 118; ++z) {
         const auto& el = mol3d::elementInfo3D(z);
         auto [r, c] = periodicTableCellForZ(z);
         auto* btn = new QPushButton(QString::fromLatin1(el.symbol), elemTab);
-        btn->setFixedSize(31, 24);
+        btn->setMinimumSize(18, 21);
+        btn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
         btn->setToolTip(QStringLiteral("Z=%1 %2 (%3 u)").arg(z).arg(QLatin1String(el.symbol)).arg(el.atomicMass, 0, 'f', 3));
         connect(btn, &QPushButton::clicked, this, [this, z]() {
             const bool asBasisGhost = builderBasisGhostCheck_ && builderBasisGhostCheck_->isChecked();
@@ -843,7 +1411,8 @@ void Mol3DWorkbenchWindow::buildFloatingPalettesAndPlayerBar() {
     }
 
     periodicBqBtn_ = new QPushButton(trUi("Bq 鬼原子"), elemTab);
-    periodicBqBtn_->setFixedHeight(24);
+    periodicBqBtn_->setMinimumHeight(21);
+    periodicBqBtn_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     periodicBqBtn_->setToolTip(trUi("纯鬼原子探针 Bq (Z=0，无核电荷/无基组)：用于 NICS(0)/NICS(1) 芳香性磁屏蔽计算"));
     connect(periodicBqBtn_, &QPushButton::clicked, this, [this]() {
         if (builderBasisGhostCheck_) {
@@ -856,7 +1425,8 @@ void Mol3DWorkbenchWindow::buildFloatingPalettesAndPlayerBar() {
     ptGrid->addWidget(periodicBqBtn_, 0, 4, 1, 3);
 
     periodicDummyXBtn_ = new QPushButton(trUi("X 虚原子"), elemTab);
-    periodicDummyXBtn_->setFixedHeight(24);
+    periodicDummyXBtn_->setMinimumHeight(21);
+    periodicDummyXBtn_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     periodicDummyXBtn_->setToolTip(trUi("几何虚原子 X (Z=0)：用于茂金属 η⁵ 环心定位或 Z-Matrix 共线辅助参考点"));
     connect(periodicDummyXBtn_, &QPushButton::clicked, this, [this]() {
         if (builderBasisGhostCheck_) {
@@ -871,29 +1441,50 @@ void Mol3DWorkbenchWindow::buildFloatingPalettesAndPlayerBar() {
 
     elemLay->addLayout(ptGrid);
 
-    auto* selHdrRow = new QHBoxLayout();
-    elemSelectedTitleLabel_ = new QLabel(elemTab);
+    // Visual Coordination Geometry Fragment Strip directly under the Periodic Table
+    elemGeomStripTitleLabel_ = new QLabel(trUi("快捷选择元素配位构型:"), elemTab);
+    elemGeomStripTitleLabel_->setStyleSheet(QStringLiteral("font-weight: 700; color: #0F172A; font-size: 11px;"));
+    elemLay->addWidget(elemGeomStripTitleLabel_);
+
+    elemGeomStripContainer_ = new QWidget(elemTab);
+    auto* stripFlow = new FlowLayout();
+    stripFlow->setSpacing(4);
+    elemGeomStripContainer_->setLayout(stripFlow);
+    elemLay->addWidget(elemGeomStripContainer_);
+
+    auto* selHdrWrap = new QWidget(elemTab);
+    auto* selHdrFlow = new FlowLayout();
+    selHdrFlow->setSpacing(8);
+    elemSelectedTitleLabel_ = new QLabel(selHdrWrap);
     elemSelectedTitleLabel_->setStyleSheet(QStringLiteral("font-weight: 700; color: #0284C7;"));
-    builderBasisGhostCheck_ = new QCheckBox(trUi("作为带基组鬼原子 (-Bq / ORCA :，用于 BSSE)"), elemTab);
+    elemSelectedTitleLabel_->setWordWrap(true);
+    builderBasisGhostCheck_ = new QCheckBox(trUi("作为带基组鬼原子 (-Bq / ORCA :，用于 BSSE)"), selHdrWrap);
     connect(builderBasisGhostCheck_, &QCheckBox::toggled, this, [this](bool on) {
         if (builderAtomicNumber_ > 0) {
             onSelectElementForBuilder(builderAtomicNumber_, on);
             setActiveToolMode(Mol3DToolMode::BuildSplice);
         }
     });
-    selHdrRow->addWidget(elemSelectedTitleLabel_, 1);
-    selHdrRow->addWidget(builderBasisGhostCheck_);
-    elemLay->addLayout(selHdrRow);
+    selHdrFlow->addWidget(elemSelectedTitleLabel_);
+    selHdrFlow->addWidget(builderBasisGhostCheck_);
+    selHdrWrap->setLayout(selHdrFlow);
+    elemLay->addWidget(selHdrWrap);
 
     elemValenceHintLabel_ = new QLabel(elemTab);
     elemValenceHintLabel_->setWordWrap(true);
     elemValenceHintLabel_->setStyleSheet(QStringLiteral(
-        "background: #EFF6FF; color: #0F172A; border: 1px solid #BFDBFE; padding: 6px; border-radius: 5px;"));
+        "background: #EFF6FF; color: #0F172A; border: 1px solid #BFDBFE; padding: 5px 6px; border-radius: 5px;"));
     elemLay->addWidget(elemValenceHintLabel_);
 
     auto* geomForm = new QFormLayout();
+    geomForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    geomForm->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
     coordGeomCombo_ = new QComboBox(elemTab);
+    coordGeomCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    coordGeomCombo_->setMinimumContentsLength(10);
     builderBondOrderCombo_ = new QComboBox(elemTab);
+    builderBondOrderCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    builderBondOrderCombo_->setMinimumContentsLength(10);
     builderBondOrderCombo_->addItem(trUi("单键 (1.0)"), 1.0);
     builderBondOrderCombo_->addItem(trUi("双键 (2.0)"), 2.0);
     builderBondOrderCombo_->addItem(trUi("三键 (3.0)"), 3.0);
@@ -902,6 +1493,8 @@ void Mol3DWorkbenchWindow::buildFloatingPalettesAndPlayerBar() {
     builderBondOrderCombo_->addItem(trUi("无键独立放置 (0.0)"), 0.0);
 
     builderSplicePolicyCombo_ = new QComboBox(elemTab);
+    builderSplicePolicyCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    builderSplicePolicyCombo_->setMinimumContentsLength(10);
     builderSplicePolicyCombo_->addItem(trUi("智能拼接：优先替换端基 H，无 H 自动低位阻追加 (不限价态)"), 0);
     builderSplicePolicyCombo_->addItem(trUi("直接追加新配体：保留现有全部 H (高配位 / 过渡态建模)"), 1);
     builderSplicePolicyCombo_->addItem(trUi("原位替换元素：仅更改所点击原子的元素或鬼原子类型"), 2);
@@ -947,9 +1540,13 @@ void Mol3DWorkbenchWindow::buildFloatingPalettesAndPlayerBar() {
     smLay->addLayout(smRow1);
 
     auto* smForm = new QFormLayout();
+    smForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    smForm->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
     policyACombo_ = new QComboBox(smDeck);
     policyBCombo_ = new QComboBox(smDeck);
     for (QComboBox* cb : {policyACombo_, policyBCombo_}) {
+        cb->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        cb->setMinimumContentsLength(10);
         cb->addItem(trUi("随基团整体移动 (Move Group)"), int(mol3d::InternalMovePolicy::MoveGroup));
         cb->addItem(trUi("仅移动该原子 (Move Atom)"), int(mol3d::InternalMovePolicy::MoveSingleAtom));
         cb->addItem(trUi("固定不动 (Fixed)"), int(mol3d::InternalMovePolicy::Fixed));
@@ -958,6 +1555,8 @@ void Mol3DWorkbenchWindow::buildFloatingPalettesAndPlayerBar() {
     policyBCombo_->setCurrentIndex(0);
 
     smartBondOrderCombo_ = new QComboBox(smDeck);
+    smartBondOrderCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    smartBondOrderCombo_->setMinimumContentsLength(10);
     smartBondOrderCombo_->addItem(trUi("保持当前成键状态"), -1.0);
     smartBondOrderCombo_->addItem(trUi("0.0 断开 / 删除化学键"), 0.0);
     smartBondOrderCombo_->addItem(trUi("0.5 配位键 / 过渡态半键"), 0.5);
@@ -978,9 +1577,12 @@ void Mol3DWorkbenchWindow::buildFloatingPalettesAndPlayerBar() {
     auto* auxGrid = new QGridLayout(auxDeck);
     auxGrid->setContentsMargins(8, 8, 8, 8);
     auxGrid->setSpacing(6);
+    auxGrid->setColumnStretch(0, 1);
+    auxGrid->setColumnStretch(1, 1);
     auto addAuxBtn = [&](int r, int c, const QString& text, auto slotFn) {
         auto* btn = new QPushButton(text, auxDeck);
-        btn->setMinimumHeight(32);
+        btn->setMinimumHeight(30);
+        btn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
         connect(btn, &QPushButton::clicked, this, slotFn);
         auxGrid->addWidget(btn, r, c);
     };
@@ -995,25 +1597,34 @@ void Mol3DWorkbenchWindow::buildFloatingPalettesAndPlayerBar() {
     addAuxBtn(4, 0, trUi("自定义环法向距离放置 Bq — NICS(d)…"), &Mol3DWorkbenchWindow::onPlaceGhostBqCustomNormal);
     addAuxBtn(4, 1, trUi("在几何中心放置几何虚原子 X (环心)"), &Mol3DWorkbenchWindow::onPlaceDummyXAtCentroid);
     auto* bsseToggleBtn = new QPushButton(trUi("将选中实原子 ⇄ 切换为带基组鬼原子 (-Bq / ORCA :，用于 BSSE)"), auxDeck);
-    bsseToggleBtn->setMinimumHeight(32);
+    bsseToggleBtn->setMinimumHeight(30);
     connect(bsseToggleBtn, &QPushButton::clicked, this, &Mol3DWorkbenchWindow::onToggleBasisGhostOnSelection);
     auxGrid->addWidget(bsseToggleBtn, 5, 0, 1, 2);
     auxGrid->setRowStretch(6, 1);
     builderDeckStack_->addWidget(auxDeck); // Deck 3
 
-    bRoot->addWidget(builderDeckStack_, 1);
+    bUpperLay->addWidget(builderDeckStack_, 1);
+    bScroll->setWidget(bUpper);
 
     // Fragment 3D Link-Point Preview Small Viewport (kept at a fixed layout parent for macOS Metal/Vulkan safety!)
-    auto* previewGroup = new QGroupBox(trUi("片段 3D 连接点预览小窗 (点击任意原子指定金色连接点 Link Point)"), builderFloatingDialog_);
+    auto* previewGroup = new QGroupBox(trUi("片段 3D 连接点预览小窗 (点击任意原子指定金色连接点 Link Point)"), bSplitter);
     previewGroupWidget_ = previewGroup;
     auto* prevLay = new QVBoxLayout(previewGroup);
     prevLay->setContentsMargins(4, 4, 4, 4);
+    prevLay->setSpacing(4);
     fragViewportContainer_ = createViewportContainer(false, previewGroup);
-    prevLay->addWidget(fragViewportContainer_);
+    prevLay->addWidget(fragViewportContainer_, 1);
     linkPointBadgeLabel_ = new QLabel(previewGroup);
+    linkPointBadgeLabel_->setWordWrap(true);
     linkPointBadgeLabel_->setStyleSheet(QStringLiteral("color: #D97706; font-weight: 600;"));
     prevLay->addWidget(linkPointBadgeLabel_);
-    bRoot->addWidget(previewGroup);
+
+    bSplitter->addWidget(bScroll);
+    bSplitter->addWidget(previewGroup);
+    bSplitter->setStretchFactor(0, 7);
+    bSplitter->setStretchFactor(1, 3);
+    bSplitter->setSizes({490, 195});
+    bRoot->addWidget(bSplitter, 1);
 
     // Wire 4x4 Grid Tile Actions
     connect(builderGridButtons_[0], &QToolButton::clicked, this, [this]() {
@@ -1029,11 +1640,12 @@ void Mol3DWorkbenchWindow::buildFloatingPalettesAndPlayerBar() {
         statusBar()->showMessage(trUi("套索减选模式：在 3D 视口按住左键画圈即可大范围取消选中圈内原子"), 4000);
     });
     connect(builderGridButtons_[3], &QToolButton::clicked, this, [this]() {
+        std::unordered_set<int> selSet(viewOpts_.selectedAtoms.begin(), viewOpts_.selectedAtoms.end());
         size_t visCount = 0;
-        for (const auto& a : doc_.atoms) {
-            if (a.atomicNumber < 0) continue;
-            if (!viewOpts_.showHydrogens && a.atomicNumber == 1) continue;
-            ++visCount;
+        for (size_t i = 0; i < doc_.atoms.size(); ++i) {
+            if (gpu3d::Mol3DSceneBatchBuilder::isAtomVisible(doc_.atoms[i], int(i), viewOpts_.showHydrogens, &selSet)) {
+                ++visCount;
+            }
         }
         if (visCount > 0 && viewOpts_.selectedAtoms.size() >= visCount) {
             onClearAtomSelection();
@@ -1118,12 +1730,17 @@ void Mol3DWorkbenchWindow::buildFloatingPalettesAndPlayerBar() {
     // ========================================================================
     // 3. Floating Window: Live Cartesian (XYZ) & Internal (Z-Matrix) Coordinate Editor
     // ========================================================================
-    coordEditorDialog_ = new QDialog(this, Qt::Window);
+    coordEditorDialog_ = new QDialog(nullptr, Qt::Window);
     coordEditorDialog_->setWindowTitle(trUi("三维坐标实时识别与编辑器 (笛卡尔 XYZ / 内坐标 Z-Matrix) — JChemDraft 2.0"));
+    coordEditorDialog_->setMinimumSize(420, 320);
     coordEditorDialog_->resize(720, 500);
     auto* ceLay = new QVBoxLayout(coordEditorDialog_);
     ceLay->setContentsMargins(8, 8, 8, 8);
     ceLay->setSpacing(6);
+
+    ceLay->addWidget(makeFloatingWindowPinHeader(
+        coordEditorDialog_.data(),
+        trUi("独立窗口：点击 3D 主视口时自动下沉；表格支持自适应拉伸")));
 
     auto* ceHint = new QLabel(
         trUi("• 视角 vs 真实坐标：普通鼠标拖拽仅改变相机观察视角（下方坐标不变）；按住 Option/Alt 拖拽或直接编辑下表单元格将真实修改分子三维坐标（支持 ⌘Z 撤销）。"),
@@ -1133,17 +1750,19 @@ void Mol3DWorkbenchWindow::buildFloatingPalettesAndPlayerBar() {
         "background: #F0FDF4; color: #14532D; border: 1px solid #BBF7D0; padding: 6px; border-radius: 4px;"));
     ceLay->addWidget(ceHint);
 
-    auto* ceBtns = new QHBoxLayout();
-    auto* centerBtn = new QPushButton(trUi("质心移至原点 (0,0,0)"), coordEditorDialog_);
-    auto* axesBtn = new QPushButton(trUi("对齐主惯性轴"), coordEditorDialog_);
-    auto* bakeViewBtn = new QPushButton(trUi("将当前屏幕视角烘焙为真实 XYZ 坐标"), coordEditorDialog_);
-    auto* copyCoordsBtn = new QPushButton(trUi("复制当前页坐标文本"), coordEditorDialog_);
+    auto* ceBtnsWrap = new QWidget(coordEditorDialog_);
+    auto* ceBtns = new FlowLayout();
+    ceBtns->setSpacing(5);
+    auto* centerBtn = new QPushButton(trUi("质心移至原点 (0,0,0)"), ceBtnsWrap);
+    auto* axesBtn = new QPushButton(trUi("对齐主惯性轴"), ceBtnsWrap);
+    auto* bakeViewBtn = new QPushButton(trUi("将当前屏幕视角烘焙为真实 XYZ 坐标"), ceBtnsWrap);
+    auto* copyCoordsBtn = new QPushButton(trUi("复制当前页坐标文本"), ceBtnsWrap);
     ceBtns->addWidget(centerBtn);
     ceBtns->addWidget(axesBtn);
     ceBtns->addWidget(bakeViewBtn);
-    ceBtns->addStretch(1);
     ceBtns->addWidget(copyCoordsBtn);
-    ceLay->addLayout(ceBtns);
+    ceBtnsWrap->setLayout(ceBtns);
+    ceLay->addWidget(ceBtnsWrap);
 
     auto* coordTabs = new QTabWidget(coordEditorDialog_);
     cartesianTable_ = new QTableWidget(0, 7, coordTabs);
@@ -1176,21 +1795,29 @@ void Mol3DWorkbenchWindow::buildFloatingPalettesAndPlayerBar() {
     // ========================================================================
     // 4. Floating Window: Wavefunction, Vulkan GPU Orbitals, Electron Cloud & ESP
     // ========================================================================
-    orbitalFloatingDialog_ = new QDialog(this, Qt::Window);
+    orbitalFloatingDialog_ = new QDialog(nullptr, Qt::Window);
     orbitalFloatingDialog_->setWindowTitle(trUi("波函数、分子轨道与电子云密度 (Vulkan GPU) — JChemDraft 2.0"));
-    orbitalFloatingDialog_->resize(450, 560);
+    orbitalFloatingDialog_->setMinimumSize(340, 380);
+    orbitalFloatingDialog_->resize(450, 580);
     auto* rightLay = new QVBoxLayout(orbitalFloatingDialog_);
     rightLay->setContentsMargins(8, 8, 8, 8);
     rightLay->setSpacing(6);
 
-    auto* qmQuickRow = new QHBoxLayout();
-    auto* ehtBtn = new QPushButton(trUi("⚡ 即时 EHT 轨道预览"), orbitalFloatingDialog_);
-    auto* xtbBtn = new QPushButton(trUi("xTB 优化/轨道…"), orbitalFloatingDialog_);
-    auto* attachBtn = new QPushButton(trUi("挂载 .fchk/.chk/.gbw…"), orbitalFloatingDialog_);
+    rightLay->addWidget(makeFloatingWindowPinHeader(
+        orbitalFloatingDialog_.data(),
+        trUi("独立窗口：点击 3D 主视口时自动下沉；支持任意拉伸")));
+
+    auto* qmQuickWrap = new QWidget(orbitalFloatingDialog_);
+    auto* qmQuickRow = new FlowLayout();
+    qmQuickRow->setSpacing(5);
+    auto* ehtBtn = new QPushButton(trUi("⚡ 即时 EHT 轨道预览"), qmQuickWrap);
+    auto* xtbBtn = new QPushButton(trUi("xTB 优化/轨道…"), qmQuickWrap);
+    auto* attachBtn = new QPushButton(trUi("挂载 .fchk/.chk/.gbw…"), qmQuickWrap);
     qmQuickRow->addWidget(ehtBtn);
     qmQuickRow->addWidget(xtbBtn);
     qmQuickRow->addWidget(attachBtn);
-    rightLay->addLayout(qmQuickRow);
+    qmQuickWrap->setLayout(qmQuickRow);
+    rightLay->addWidget(qmQuickWrap);
 
     wfnSummaryLabel_ = new QLabel(trUi("当前未加载波函数。可点击“即时 EHT 轨道预览”或挂载 Gaussian/ORCA 波函数检查点文件。"),
                                   orbitalFloatingDialog_);
@@ -1209,8 +1836,12 @@ void Mol3DWorkbenchWindow::buildFloatingPalettesAndPlayerBar() {
 
     auto* surfGroup = new QGroupBox(trUi("等值面、多层电子云与静电势 (ESP) 渲染控制"), orbitalFloatingDialog_);
     auto* surfForm = new QFormLayout(surfGroup);
+    surfForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    surfForm->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
 
     surfaceModeCombo_ = new QComboBox(surfGroup);
+    surfaceModeCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    surfaceModeCombo_->setMinimumContentsLength(12);
     surfaceModeCombo_->addItem(trUi("隐藏体数据等值面 (None)"), int(VolumetricDisplayMode::None));
     surfaceModeCombo_->addItem(trUi("分子轨道双相位面 (MO ±Phase)"), int(VolumetricDisplayMode::MolecularOrbital));
     surfaceModeCombo_->addItem(trUi("总电子云密度等值面 ρ(r)"), int(VolumetricDisplayMode::TotalElectronDensity));
@@ -1247,6 +1878,7 @@ void Mol3DWorkbenchWindow::buildFloatingPalettesAndPlayerBar() {
     rightLay->addWidget(surfGroup);
 
     homoLumoLabel_ = new QLabel(trUi("前线轨道能隙 (HOMO-LUMO Gap): —"), orbitalFloatingDialog_);
+    homoLumoLabel_->setWordWrap(true);
     homoLumoLabel_->setStyleSheet(QStringLiteral(
         "background: #EFF6FF; color: #1E3A8A; border: 1px solid #BFDBFE; padding: 4px 6px; border-radius: 4px; font-weight: 600;"));
     rightLay->addWidget(homoLumoLabel_);
@@ -1274,22 +1906,30 @@ void Mol3DWorkbenchWindow::buildFloatingPalettesAndPlayerBar() {
     });
 
     // ========================================================================
-    // 5. Collapsible Bottom Trajectory & Vibration Playback Bar
+    // 5. Adaptive Wrapping Bottom Trajectory & Vibration Playback Bar
     // ========================================================================
     trajPlayerBar_ = new QWidget(this);
-    auto* tpLay = new QHBoxLayout(trajPlayerBar_);
-    tpLay->setContentsMargins(8, 4, 8, 4);
-    tpLay->setSpacing(6);
+    auto* tpOuter = new QVBoxLayout(trajPlayerBar_);
+    tpOuter->setContentsMargins(8, 4, 8, 4);
+    tpOuter->setSpacing(0);
+    auto* tpFlow = new FlowLayout();
+    tpFlow->setSpacing(6);
+    tpOuter->addLayout(tpFlow);
 
+    auto* tpTrackGrp = tpFlow->addGroup();
     trajTrackCombo_ = new QComboBox(trajPlayerBar_);
     trajTrackCombo_->addItem(trUi("优化轨迹 Opt"), int(TrajectoryTrackKind::OptimizationSteps));
     trajTrackCombo_->addItem(trUi("反应路径 IRC/扫描"), int(TrajectoryTrackKind::ReactionPath));
     trajTrackCombo_->addItem(trUi("简正振动 Freq"), int(TrajectoryTrackKind::VibrationalMode));
 
     trajModeCombo_ = new QComboBox(trajPlayerBar_);
-    trajModeCombo_->setMinimumWidth(135);
+    trajModeCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    trajModeCombo_->setMinimumContentsLength(10);
     trajModeCombo_->setVisible(false);
+    tpTrackGrp->addWidget(trajTrackCombo_);
+    tpTrackGrp->addWidget(trajModeCombo_);
 
+    auto* tpTransportGrp = tpFlow->addGroup();
     auto* tFirstBtn = new QPushButton(QStringLiteral("⏮"), trajPlayerBar_);
     tFirstBtn->setFixedWidth(28);
     auto* tPrevBtn = new QPushButton(QStringLiteral("⏪"), trajPlayerBar_);
@@ -1300,7 +1940,13 @@ void Mol3DWorkbenchWindow::buildFloatingPalettesAndPlayerBar() {
     tNextBtn->setFixedWidth(30);
     auto* tLastBtn = new QPushButton(QStringLiteral("⏭"), trajPlayerBar_);
     tLastBtn->setFixedWidth(28);
+    tpTransportGrp->addWidget(tFirstBtn);
+    tpTransportGrp->addWidget(tPrevBtn);
+    tpTransportGrp->addWidget(trajPlayBtn_);
+    tpTransportGrp->addWidget(tNextBtn);
+    tpTransportGrp->addWidget(tLastBtn);
 
+    auto* tpSpeedGrp = tpFlow->addGroup();
     trajDirCombo_ = new QComboBox(trajPlayerBar_);
     trajDirCombo_->addItem(trUi("正放 1→N"), 0);
     trajDirCombo_->addItem(trUi("倒放 N→1"), 1);
@@ -1319,16 +1965,23 @@ void Mol3DWorkbenchWindow::buildFloatingPalettesAndPlayerBar() {
     trajStrideSpin_->setValue(1);
     trajStrideSpin_->setPrefix(trUi("隔 "));
     trajStrideSpin_->setSuffix(trUi(" 帧"));
+    tpSpeedGrp->addWidget(trajDirCombo_);
+    tpSpeedGrp->addWidget(trajLoopCheck_);
+    tpSpeedGrp->addWidget(trajFpsSpin_);
+    tpSpeedGrp->addWidget(trajStrideSpin_);
 
     trajScrubber_ = new QSlider(Qt::Horizontal, trajPlayerBar_);
     trajScrubber_->setRange(0, 0);
+    trajScrubber_->setMinimumWidth(110);
+    trajScrubber_->setMaximumWidth(240);
 
     trajFrameSpin_ = new QSpinBox(trajPlayerBar_);
     trajFrameSpin_->setRange(1, 1);
     trajFrameSpin_->setPrefix(trUi("帧 "));
 
-    trajInfoLabel_ = new QLabel(trUi("无多帧轨迹"), trajPlayerBar_);
-    trajInfoLabel_->setMinimumWidth(150);
+    trajInfoLabel_ = new ElidedLabel(trUi("无多帧轨迹"), trajPlayerBar_);
+    trajInfoLabel_->setMinimumWidth(72);
+    trajInfoLabel_->setMaximumWidth(200);
 
     trajAdoptBtn_ = new QPushButton(trUi("采纳此帧"), trajPlayerBar_);
     trajAdoptBtn_->setToolTip(trUi("将当前轨迹帧采纳为可编辑的当前工作分子结构（支持 ⌘Z 撤销）"));
@@ -1337,22 +1990,11 @@ void Mol3DWorkbenchWindow::buildFloatingPalettesAndPlayerBar() {
     tHideBtn->setFixedWidth(26);
     tHideBtn->setToolTip(trUi("收起底部播放栏"));
 
-    tpLay->addWidget(trajTrackCombo_);
-    tpLay->addWidget(trajModeCombo_);
-    tpLay->addWidget(tFirstBtn);
-    tpLay->addWidget(tPrevBtn);
-    tpLay->addWidget(trajPlayBtn_);
-    tpLay->addWidget(tNextBtn);
-    tpLay->addWidget(tLastBtn);
-    tpLay->addWidget(trajDirCombo_);
-    tpLay->addWidget(trajLoopCheck_);
-    tpLay->addWidget(trajFpsSpin_);
-    tpLay->addWidget(trajStrideSpin_);
-    tpLay->addWidget(trajScrubber_, 1);
-    tpLay->addWidget(trajFrameSpin_);
-    tpLay->addWidget(trajInfoLabel_);
-    tpLay->addWidget(trajAdoptBtn_);
-    tpLay->addWidget(tHideBtn);
+    tpFlow->addWidget(trajScrubber_);
+    tpFlow->addWidget(trajFrameSpin_);
+    tpFlow->addWidget(trajInfoLabel_);
+    tpFlow->addWidget(trajAdoptBtn_);
+    tpFlow->addWidget(tHideBtn);
     trajPlayerBar_->setVisible(false);
 
     connect(trajTrackCombo_, &QComboBox::currentIndexChanged, this, &Mol3DWorkbenchWindow::onTrajectoryTrackChanged);
@@ -1393,6 +2035,488 @@ void Mol3DWorkbenchWindow::buildFloatingPalettesAndPlayerBar() {
     });
 
     updateSelectionAndSmartSlidePanel();
+}
+
+void Mol3DWorkbenchWindow::buildRenderMaterialStudioDialog() {
+    renderMaterialDialog_ = new QDialog(nullptr, Qt::Window);
+    renderMaterialDialog_->setWindowTitle(trUi("显示方式、CPK 与 Vulkan GPU 材质工作室 (VMD 风格) — JChemDraft 2.0"));
+    renderMaterialDialog_->setMinimumSize(340, 380);
+    if (QScreen* scr = QGuiApplication::primaryScreen()) {
+        const QSize avail = scr->availableGeometry().size();
+        renderMaterialDialog_->resize(QSize(430, 660).boundedTo(QSize(int(avail.width() * 0.88), int(avail.height() * 0.90))));
+    } else {
+        renderMaterialDialog_->resize(430, 660);
+    }
+
+    auto* rootLay = new QVBoxLayout(renderMaterialDialog_);
+    rootLay->setContentsMargins(8, 8, 8, 8);
+    rootLay->setSpacing(6);
+
+    rootLay->addWidget(makeFloatingWindowPinHeader(
+        renderMaterialDialog_.data(),
+        trUi("全部实时跑在 Vulkan 1.2 GPU 着色器管线中，拖动滑块即时生效")));
+
+    auto* scroll = new QScrollArea(renderMaterialDialog_);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    auto* body = new QWidget(scroll);
+    auto* bodyLay = new QVBoxLayout(body);
+    bodyLay->setContentsMargins(0, 0, 4, 0);
+    bodyLay->setSpacing(8);
+
+    // --- Section 1: VMD Representation, CPK Scale & Coloring ---
+    auto* repGroup = new QGroupBox(trUi("显示方式、CPK 几何比例与着色方案"), body);
+    auto* repForm = new QFormLayout(repGroup);
+    repForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    repForm->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
+
+    rmRepCombo_ = new QComboBox(repGroup);
+    populateRepresentationCombo(rmRepCombo_);
+    rmRepCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    rmRepCombo_->setMinimumContentsLength(10);
+    repForm->addRow(trUi("绘制方式:"), rmRepCombo_);
+
+    auto* spRow = new QWidget(repGroup);
+    auto* spLay = new QHBoxLayout(spRow);
+    spLay->setContentsMargins(0, 0, 0, 0);
+    rmSphereScaleSlider_ = new QSlider(Qt::Horizontal, spRow);
+    rmSphereScaleSlider_->setRange(15, 180);
+    rmSphereScaleSlider_->setValue(100);
+    rmSphereScaleSpin_ = new QDoubleSpinBox(spRow);
+    rmSphereScaleSpin_->setRange(0.15, 1.80);
+    rmSphereScaleSpin_->setDecimals(2);
+    rmSphereScaleSpin_->setSingleStep(0.05);
+    rmSphereScaleSpin_->setValue(1.00);
+    spLay->addWidget(rmSphereScaleSlider_, 1);
+    spLay->addWidget(rmSphereScaleSpin_);
+    repForm->addRow(trUi("原子球比例 (Sphere Scale):"), spRow);
+
+    auto* brRow = new QWidget(repGroup);
+    auto* brLay = new QHBoxLayout(brRow);
+    brLay->setContentsMargins(0, 0, 0, 0);
+    rmBondRadiusSlider_ = new QSlider(Qt::Horizontal, brRow);
+    rmBondRadiusSlider_->setRange(25, 220);
+    rmBondRadiusSlider_->setValue(100);
+    rmBondRadiusSpin_ = new QDoubleSpinBox(brRow);
+    rmBondRadiusSpin_->setRange(0.25, 2.20);
+    rmBondRadiusSpin_->setDecimals(2);
+    rmBondRadiusSpin_->setSingleStep(0.05);
+    rmBondRadiusSpin_->setValue(1.00);
+    brLay->addWidget(rmBondRadiusSlider_, 1);
+    brLay->addWidget(rmBondRadiusSpin_);
+    repForm->addRow(trUi("化学键粗细 (Bond Radius):"), brRow);
+
+    auto* optFlowWrap = new QWidget(repGroup);
+    auto* optFlow = new FlowLayout();
+    optFlow->setSpacing(8);
+    rmMultiBondCheck_ = new QCheckBox(trUi("显示多重键"), optFlowWrap);
+    rmMultiBondCheck_->setChecked(true);
+    rmShowHCheck_ = new QCheckBox(trUi("显示氢原子"), optFlowWrap);
+    rmShowHCheck_->setChecked(true);
+    rmShowHBondCheck_ = new QCheckBox(trUi("显示氢键"), optFlowWrap);
+    rmShowHBondCheck_->setChecked(true);
+    optFlow->addWidget(rmMultiBondCheck_);
+    optFlow->addWidget(rmShowHCheck_);
+    optFlow->addWidget(rmShowHBondCheck_);
+    optFlowWrap->setLayout(optFlow);
+    repForm->addRow(optFlowWrap);
+
+    auto* colRow = new QWidget(repGroup);
+    auto* colLay = new QHBoxLayout(colRow);
+    colLay->setContentsMargins(0, 0, 0, 0);
+    rmColorCombo_ = new QComboBox(colRow);
+    populateColoringMethodCombo(rmColorCombo_);
+    rmColorCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    rmColorCombo_->setMinimumContentsLength(10);
+    auto* customColBtn = new QPushButton(trUi("调色…"), colRow);
+    connect(customColBtn, &QPushButton::clicked, this, [this]() {
+        openColorPreferencesForOwner(renderMaterialDialog_.data());
+    });
+    colLay->addWidget(rmColorCombo_, 1);
+    colLay->addWidget(customColBtn);
+    repForm->addRow(trUi("着色方式:"), colRow);
+    bodyLay->addWidget(repGroup);
+
+    // --- Section 2: VMD GPU Surface Material Presets & Real-Time Shader Properties ---
+    auto* matGroup = new QGroupBox(trUi("Vulkan GPU 材质预设与实时着色器参数 (VMD Material)"), body);
+    auto* matForm = new QFormLayout(matGroup);
+    matForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    matForm->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
+
+    rmMaterialCombo_ = new QComboBox(matGroup);
+    populateSurfaceMaterialCombo(rmMaterialCombo_);
+    rmMaterialCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    rmMaterialCombo_->setMinimumContentsLength(12);
+    matForm->addRow(trUi("材质预设:"), rmMaterialCombo_);
+
+    rmShadingModeCombo_ = new QComboBox(matGroup);
+    rmShadingModeCombo_->addItem(trUi("Blinn-Phong 物理光照"), 0);
+    rmShadingModeCombo_->addItem(trUi("Goodsell 扁平分子插画描边"), 1);
+    rmShadingModeCombo_->addItem(trUi("Edgy 菲涅耳边缘轮廓光"), 2);
+    matForm->addRow(trUi("着色模型:"), rmShadingModeCombo_);
+
+    auto addPercentSlider = [&](QFormLayout* fl, const QString& label, int minV, int maxV, int initV,
+                                QSlider*& outSlider, QLabel*& outVal) {
+        auto* w = new QWidget(matGroup);
+        auto* h = new QHBoxLayout(w);
+        h->setContentsMargins(0, 0, 0, 0);
+        outSlider = new QSlider(Qt::Horizontal, w);
+        outSlider->setRange(minV, maxV);
+        outSlider->setValue(initV);
+        outVal = new QLabel(w);
+        outVal->setMinimumWidth(42);
+        outVal->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        h->addWidget(outSlider, 1);
+        h->addWidget(outVal);
+        fl->addRow(label, w);
+    };
+
+    addPercentSlider(matForm, trUi("环境光 (Ambient):"), 0, 100, 36, rmAmbientSlider_, rmAmbientVal_);
+    addPercentSlider(matForm, trUi("漫反射 (Diffuse):"), 0, 120, 78, rmDiffuseSlider_, rmDiffuseVal_);
+    addPercentSlider(matForm, trUi("镜面高光 (Specular):"), 0, 120, 32, rmSpecularSlider_, rmSpecularVal_);
+    addPercentSlider(matForm, trUi("光泽度 (Shininess):"), 2, 160, 40, rmShininessSlider_, rmShininessVal_);
+    addPercentSlider(matForm, trUi("金属感 (Metallic):"), 0, 100, 0, rmMetallicSlider_, rmMetallicVal_);
+    addPercentSlider(matForm, trUi("GPU 环境光遮蔽 (AO):"), 0, 100, 0, rmAoSlider_, rmAoVal_);
+    addPercentSlider(matForm, trUi("轮廓/边缘光 (Outline):"), 0, 400, 0, rmOutlineSlider_, rmOutlineVal_);
+    addPercentSlider(matForm, trUi("轮廓宽度 (Outline Width):"), 5, 100, 90, rmOutlineWidthSlider_, rmOutlineWidthVal_);
+    addPercentSlider(matForm, trUi("不透明度 (Opacity):"), 10, 100, 100, rmOpacitySlider_, rmOpacityVal_);
+
+    rmFresnelGlassCheck_ = new QCheckBox(trUi("启用菲涅耳角度折射玻璃透明 (VMD Glass)"), matGroup);
+    matForm->addRow(rmFresnelGlassCheck_);
+    bodyLay->addWidget(matGroup);
+
+    // --- Section 3: Backdrop, Depth Cueing Fog & Key Light ---
+    auto* sceneGroup = new QGroupBox(trUi("背景氛围、深度雾化 (Depth Cueing) 与主光源方向"), body);
+    auto* sceneForm = new QFormLayout(sceneGroup);
+    sceneForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    sceneForm->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
+
+    rmThemeCombo_ = new QComboBox(sceneGroup);
+    populateThemeCombo(rmThemeCombo_);
+    sceneForm->addRow(trUi("视口背景主题:"), rmThemeCombo_);
+
+    addPercentSlider(sceneForm, trUi("深度雾化 (Depth Fog):"), 0, 100, 0, rmFogSlider_, rmFogVal_);
+    addPercentSlider(sceneForm, trUi("主光源方位角 (Azimuth):"), -180, 180, 30, rmLightAzimuthSlider_, rmLightAzimuthVal_);
+    addPercentSlider(sceneForm, trUi("主光源仰角 (Elevation):"), -60, 85, 34, rmLightElevSlider_, rmLightElevVal_);
+
+    auto* resetMatBtn = new QPushButton(trUi("恢复默认渲染与材质参数"), sceneGroup);
+    sceneForm->addRow(resetMatBtn);
+    bodyLay->addWidget(sceneGroup);
+    bodyLay->addStretch(1);
+
+    scroll->setWidget(body);
+    rootLay->addWidget(scroll, 1);
+
+    // --- Wire VMD Studio Controls ---
+    connect(rmRepCombo_, &QComboBox::currentIndexChanged, this, [this]() {
+        if (updatingRenderUi_) return;
+        setRepresentation(static_cast<gpu3d::Mol3DRepresentation>(rmRepCombo_->currentData().toInt()));
+    });
+    connect(rmColorCombo_, &QComboBox::currentIndexChanged, this, [this]() {
+        if (updatingRenderUi_) return;
+        setColoringMethod(static_cast<gpu3d::Mol3DColoringMethod>(rmColorCombo_->currentData().toInt()));
+    });
+    connect(rmMaterialCombo_, &QComboBox::currentIndexChanged, this, [this]() {
+        if (updatingRenderUi_) return;
+        setSurfaceMaterial(static_cast<gpu3d::Mol3DSurfaceMaterial>(rmMaterialCombo_->currentData().toInt()));
+    });
+    connect(rmThemeCombo_, &QComboBox::currentIndexChanged, this, [this]() {
+        if (updatingRenderUi_) return;
+        viewOpts_.material = static_cast<gpu3d::Mol3DMaterialPreset>(rmThemeCombo_->currentData().toInt());
+        if (viewOpts_.surfaceMaterial != gpu3d::Mol3DSurfaceMaterial::Custom) {
+            viewOpts_.customMaterial = gpu3d::Mol3DCustomMaterialParams::forPreset(viewOpts_.surfaceMaterial, viewOpts_.material);
+        }
+        syncRenderMaterialControlsFromOptions();
+        refreshPeriodicTableTileColors();
+        requestMainViewportUpdate();
+        requestFragViewportUpdate();
+    });
+
+    connect(rmSphereScaleSlider_, &QSlider::valueChanged, this, [this](int v) {
+        if (updatingRenderUi_) return;
+        setSphereAndBondScale(float(v) / 100.0f, viewOpts_.bondRadiusScale);
+    });
+    connect(rmSphereScaleSpin_, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        if (updatingRenderUi_) return;
+        setSphereAndBondScale(float(v), viewOpts_.bondRadiusScale);
+    });
+    connect(rmBondRadiusSlider_, &QSlider::valueChanged, this, [this](int v) {
+        if (updatingRenderUi_) return;
+        setSphereAndBondScale(viewOpts_.sphereScale, float(v) / 100.0f);
+    });
+    connect(rmBondRadiusSpin_, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        if (updatingRenderUi_) return;
+        setSphereAndBondScale(viewOpts_.sphereScale, float(v));
+    });
+    connect(rmMultiBondCheck_, &QCheckBox::toggled, this, [this](bool on) {
+        if (updatingRenderUi_) return;
+        viewOpts_.showMultipleBonds = on;
+        requestMainViewportUpdate();
+    });
+    connect(rmShowHCheck_, &QCheckBox::toggled, this, [this](bool on) {
+        if (updatingRenderUi_) return;
+        viewOpts_.showHydrogens = on;
+        requestMainViewportUpdate();
+    });
+    connect(rmShowHBondCheck_, &QCheckBox::toggled, this, [this](bool on) {
+        if (updatingRenderUi_) return;
+        viewOpts_.showHydrogenBonds = on;
+        if (actShowHydrogenBonds_) {
+            QSignalBlocker sb(actShowHydrogenBonds_);
+            actShowHydrogenBonds_->setChecked(on);
+        }
+        requestMainViewportUpdate();
+    });
+
+    auto connectCustomSlider = [&](QSlider* s) {
+        connect(s, &QSlider::valueChanged, this, [this]() {
+            if (updatingRenderUi_) return;
+            applyCustomMaterialFromSliders();
+        });
+    };
+    connectCustomSlider(rmAmbientSlider_);
+    connectCustomSlider(rmDiffuseSlider_);
+    connectCustomSlider(rmSpecularSlider_);
+    connectCustomSlider(rmShininessSlider_);
+    connectCustomSlider(rmMetallicSlider_);
+    connectCustomSlider(rmAoSlider_);
+    connectCustomSlider(rmOutlineSlider_);
+    connectCustomSlider(rmOutlineWidthSlider_);
+    connectCustomSlider(rmOpacitySlider_);
+    connect(rmFresnelGlassCheck_, &QCheckBox::toggled, this, [this]() {
+        if (updatingRenderUi_) return;
+        applyCustomMaterialFromSliders();
+    });
+    connect(rmShadingModeCombo_, &QComboBox::currentIndexChanged, this, [this]() {
+        if (updatingRenderUi_) return;
+        applyCustomMaterialFromSliders();
+    });
+
+    connect(rmFogSlider_, &QSlider::valueChanged, this, [this](int v) {
+        if (updatingRenderUi_) return;
+        viewOpts_.depthFogStrength = float(v) / 100.0f;
+        if (rmFogVal_) rmFogVal_->setText(QString::number(viewOpts_.depthFogStrength, 'f', 2));
+        requestMainViewportUpdate();
+    });
+    auto updateLight = [this]() {
+        if (updatingRenderUi_) return;
+        viewOpts_.useCustomLightDir = true;
+        viewOpts_.lightAzimuthDeg = float(rmLightAzimuthSlider_->value());
+        viewOpts_.lightElevationDeg = float(rmLightElevSlider_->value());
+        if (rmLightAzimuthVal_) rmLightAzimuthVal_->setText(QStringLiteral("%1°").arg(rmLightAzimuthSlider_->value()));
+        if (rmLightElevVal_) rmLightElevVal_->setText(QStringLiteral("%1°").arg(rmLightElevSlider_->value()));
+        requestMainViewportUpdate();
+    };
+    connect(rmLightAzimuthSlider_, &QSlider::valueChanged, this, updateLight);
+    connect(rmLightElevSlider_, &QSlider::valueChanged, this, updateLight);
+
+    connect(resetMatBtn, &QPushButton::clicked, this, [this]() {
+        viewOpts_.representation = gpu3d::Mol3DRepresentation::BallAndStick;
+        viewOpts_.surfaceMaterial = gpu3d::Mol3DSurfaceMaterial::ThemeDefault;
+        viewOpts_.customMaterial = gpu3d::Mol3DCustomMaterialParams::forPreset(
+            viewOpts_.surfaceMaterial, viewOpts_.material);
+        viewOpts_.coloringMethod = gpu3d::Mol3DColoringMethod::ElementCpk;
+        viewOpts_.colorByPartialCharge = false;
+        viewOpts_.sphereScale = 1.0f;
+        viewOpts_.bondRadiusScale = 1.0f;
+        viewOpts_.showMultipleBonds = true;
+        viewOpts_.showHydrogens = true;
+        viewOpts_.showHydrogenBonds = true;
+        viewOpts_.depthFogStrength = 0.0f;
+        viewOpts_.useCustomLightDir = false;
+        viewOpts_.lightAzimuthDeg = 30.0f;
+        viewOpts_.lightElevationDeg = 34.0f;
+        syncRenderMaterialControlsFromOptions();
+        requestMainViewportUpdate();
+        requestFragViewportUpdate();
+    });
+}
+
+void Mol3DWorkbenchWindow::setRepresentation(gpu3d::Mol3DRepresentation rep) {
+    viewOpts_.representation = rep;
+    // In VMD CPK / Licorice, default clean appearance while preserving user slider customization
+    syncRenderMaterialControlsFromOptions();
+    requestMainViewportUpdate();
+}
+
+void Mol3DWorkbenchWindow::setSurfaceMaterial(gpu3d::Mol3DSurfaceMaterial mat) {
+    viewOpts_.surfaceMaterial = mat;
+    if (mat != gpu3d::Mol3DSurfaceMaterial::Custom) {
+        viewOpts_.customMaterial = gpu3d::Mol3DCustomMaterialParams::forPreset(mat, viewOpts_.material);
+    }
+    syncRenderMaterialControlsFromOptions();
+    requestMainViewportUpdate();
+}
+
+void Mol3DWorkbenchWindow::setColoringMethod(gpu3d::Mol3DColoringMethod method) {
+    viewOpts_.coloringMethod = method;
+    viewOpts_.colorByPartialCharge = (method == gpu3d::Mol3DColoringMethod::PartialCharge);
+    syncRenderMaterialControlsFromOptions();
+    requestMainViewportUpdate();
+    requestFragViewportUpdate();
+}
+
+void Mol3DWorkbenchWindow::setSphereAndBondScale(float sphereScale, float bondRadiusScale) {
+    viewOpts_.sphereScale = std::clamp(sphereScale, 0.15f, 1.80f);
+    viewOpts_.bondRadiusScale = std::clamp(bondRadiusScale, 0.25f, 2.20f);
+    syncRenderMaterialControlsFromOptions();
+    requestMainViewportUpdate();
+}
+
+void Mol3DWorkbenchWindow::applyCustomMaterialFromSliders() {
+    // Copy the active preset's non-slider parameters (e.g. silhouetteStrength, rimStrength) before entering Custom mode
+    // so moving a single slider never abruptly changes unrelated shading channels!
+    if (viewOpts_.surfaceMaterial != gpu3d::Mol3DSurfaceMaterial::Custom) {
+        viewOpts_.customMaterial = gpu3d::Mol3DCustomMaterialParams::forPreset(
+            viewOpts_.surfaceMaterial, viewOpts_.material);
+        viewOpts_.surfaceMaterial = gpu3d::Mol3DSurfaceMaterial::Custom;
+    }
+    auto& cm = viewOpts_.customMaterial;
+    cm.ambient = float(rmAmbientSlider_->value()) / 100.0f;
+    cm.diffuse = float(rmDiffuseSlider_->value()) / 100.0f;
+    cm.specular = float(rmSpecularSlider_->value()) / 100.0f;
+    cm.shininess = float(rmShininessSlider_->value());
+    cm.metallic = float(rmMetallicSlider_->value()) / 100.0f;
+    cm.aoStrength = float(rmAoSlider_->value()) / 100.0f;
+    cm.outlineStrength = float(rmOutlineSlider_->value()) / 100.0f;
+    cm.outlineWidth = float(rmOutlineWidthSlider_->value()) / 100.0f;
+    cm.opacity = float(rmOpacitySlider_->value()) / 100.0f;
+    cm.fresnelGlass = rmFresnelGlassCheck_->isChecked();
+    cm.shadingMode = rmShadingModeCombo_->currentData().toInt();
+    syncRenderMaterialControlsFromOptions();
+    requestMainViewportUpdate();
+}
+
+void Mol3DWorkbenchWindow::syncRenderMaterialControlsFromOptions() {
+    updatingRenderUi_ = true;
+    auto selectComboByData = [](QComboBox* cb, int val) {
+        if (!cb) return;
+        int idx = cb->findData(val);
+        if (idx >= 0) cb->setCurrentIndex(idx);
+    };
+    selectComboByData(repCombo_, int(viewOpts_.representation));
+    selectComboByData(rmRepCombo_, int(viewOpts_.representation));
+    selectComboByData(surfaceMatCombo_, int(viewOpts_.surfaceMaterial));
+    selectComboByData(rmMaterialCombo_, int(viewOpts_.surfaceMaterial));
+    selectComboByData(coloringMethodCombo_, int(viewOpts_.coloringMethod));
+    selectComboByData(rmColorCombo_, int(viewOpts_.coloringMethod));
+    selectComboByData(themeCombo_, int(viewOpts_.material));
+    selectComboByData(rmThemeCombo_, int(viewOpts_.material));
+
+    if (actColorByPartialCharge_) {
+        QSignalBlocker sb(actColorByPartialCharge_);
+        actColorByPartialCharge_->setChecked(viewOpts_.colorByPartialCharge);
+    }
+    if (actShowHydrogenBonds_) {
+        QSignalBlocker sb(actShowHydrogenBonds_);
+        actShowHydrogenBonds_->setChecked(viewOpts_.showHydrogenBonds);
+    }
+
+    if (rmSphereScaleSlider_) rmSphereScaleSlider_->setValue(int(std::lround(viewOpts_.sphereScale * 100.0f)));
+    if (rmSphereScaleSpin_) rmSphereScaleSpin_->setValue(double(viewOpts_.sphereScale));
+    if (rmBondRadiusSlider_) rmBondRadiusSlider_->setValue(int(std::lround(viewOpts_.bondRadiusScale * 100.0f)));
+    if (rmBondRadiusSpin_) rmBondRadiusSpin_->setValue(double(viewOpts_.bondRadiusScale));
+    if (rmMultiBondCheck_) rmMultiBondCheck_->setChecked(viewOpts_.showMultipleBonds);
+    if (rmShowHCheck_) rmShowHCheck_->setChecked(viewOpts_.showHydrogens);
+    if (rmShowHBondCheck_) rmShowHBondCheck_->setChecked(viewOpts_.showHydrogenBonds);
+
+    const gpu3d::Mol3DCustomMaterialParams p = (viewOpts_.surfaceMaterial == gpu3d::Mol3DSurfaceMaterial::Custom)
+        ? viewOpts_.customMaterial
+        : gpu3d::Mol3DCustomMaterialParams::forPreset(viewOpts_.surfaceMaterial, viewOpts_.material);
+
+    auto setSliderAndLabel = [](QSlider* sl, QLabel* lb, int val, const QString& txt) {
+        if (sl) sl->setValue(val);
+        if (lb) lb->setText(txt);
+    };
+    setSliderAndLabel(rmAmbientSlider_, rmAmbientVal_, int(std::lround(p.ambient * 100.0f)), QString::number(p.ambient, 'f', 2));
+    setSliderAndLabel(rmDiffuseSlider_, rmDiffuseVal_, int(std::lround(p.diffuse * 100.0f)), QString::number(p.diffuse, 'f', 2));
+    setSliderAndLabel(rmSpecularSlider_, rmSpecularVal_, int(std::lround(p.specular * 100.0f)), QString::number(p.specular, 'f', 2));
+    setSliderAndLabel(rmShininessSlider_, rmShininessVal_, int(std::lround(p.shininess)), QString::number(int(std::lround(p.shininess))));
+    setSliderAndLabel(rmMetallicSlider_, rmMetallicVal_, int(std::lround(p.metallic * 100.0f)), QString::number(p.metallic, 'f', 2));
+    setSliderAndLabel(rmAoSlider_, rmAoVal_, int(std::lround(p.aoStrength * 100.0f)), QString::number(p.aoStrength, 'f', 2));
+    setSliderAndLabel(rmOutlineSlider_, rmOutlineVal_, int(std::lround(p.outlineStrength * 100.0f)), QString::number(p.outlineStrength, 'f', 2));
+    setSliderAndLabel(rmOutlineWidthSlider_, rmOutlineWidthVal_, int(std::lround(p.outlineWidth * 100.0f)), QString::number(p.outlineWidth, 'f', 2));
+    setSliderAndLabel(rmOpacitySlider_, rmOpacityVal_, int(std::lround(p.opacity * 100.0f)), QString::number(p.opacity, 'f', 2));
+    if (rmFresnelGlassCheck_) rmFresnelGlassCheck_->setChecked(p.fresnelGlass);
+    selectComboByData(rmShadingModeCombo_, p.shadingMode);
+
+    setSliderAndLabel(rmFogSlider_, rmFogVal_, int(std::lround(viewOpts_.depthFogStrength * 100.0f)), QString::number(viewOpts_.depthFogStrength, 'f', 2));
+    setSliderAndLabel(rmLightAzimuthSlider_, rmLightAzimuthVal_, int(std::lround(viewOpts_.lightAzimuthDeg)),
+                      QStringLiteral("%1°").arg(int(std::lround(viewOpts_.lightAzimuthDeg))));
+    setSliderAndLabel(rmLightElevSlider_, rmLightElevVal_, int(std::lround(viewOpts_.lightElevationDeg)),
+                      QStringLiteral("%1°").arg(int(std::lround(viewOpts_.lightElevationDeg))));
+    updatingRenderUi_ = false;
+}
+
+void Mol3DWorkbenchWindow::rebuildElementGeometryStrip() {
+    if (!elemGeomStripContainer_) return;
+    auto* lay = elemGeomStripContainer_->layout();
+    if (!lay) return;
+    while (QLayoutItem* item = lay->takeAt(0)) {
+        if (QWidget* w = item->widget()) {
+            w->hide();
+            w->deleteLater();
+        }
+        delete item;
+    }
+    elemGeomStripButtons_.clear();
+
+    QString sym;
+    if (builderAtomicNumber_ <= 0) {
+        sym = builderIsGhostCenter_ ? QStringLiteral("Bq") : QStringLiteral("X");
+    } else {
+        sym = QString::fromLatin1(mol3d::elementInfo3D(builderAtomicNumber_).symbol);
+    }
+    if (elemGeomStripTitleLabel_) {
+        elemGeomStripTitleLabel_->setText(trUi("选择 %1 配位片段:").arg(sym));
+    }
+
+    const bool isZh = (xdc::i18n::current() == xdc::i18n::Language::Chinese);
+    const auto& allPresets = mol3d::Builder3DOps::allCoordinationGeometries();
+    const auto common = mol3d::Builder3DOps::commonGeometriesForElement(builderAtomicNumber_);
+
+    for (const auto& g : common) {
+        QString lbl;
+        for (const auto& pr : allPresets) {
+            if (pr.geometry == g) {
+                lbl = isZh ? QString::fromStdString(pr.displayNameZh) : QString::fromStdString(pr.displayNameEn);
+                break;
+            }
+        }
+        auto* btn = new QToolButton(elemGeomStripContainer_);
+        btn->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        btn->setIcon(makeCoordGeometryIcon(sym, g));
+        btn->setIconSize(QSize(62, 34));
+        btn->setMinimumSize(68, 40);
+        btn->setToolTip(lbl);
+        connect(btn, &QToolButton::clicked, this, [this, g]() {
+            if (coordGeomCombo_) {
+                int idx = coordGeomCombo_->findData(int(g));
+                if (idx >= 0) {
+                    QSignalBlocker sb(coordGeomCombo_);
+                    coordGeomCombo_->setCurrentIndex(idx);
+                }
+            }
+            // Always apply the selected geometry and enter BuildSplice even if `g` was already selected (e.g. switching from Delete)!
+            onBuilderCoordGeomChanged(0);
+        });
+        lay->addWidget(btn);
+        elemGeomStripButtons_.push_back({g, btn});
+    }
+    syncElementGeometryStripHighlight();
+}
+
+void Mol3DWorkbenchWindow::syncElementGeometryStripHighlight() {
+    if (!coordGeomCombo_) return;
+    const auto activeGeom = static_cast<mol3d::ElementCoordGeometry>(coordGeomCombo_->currentData().toInt());
+    const QString kNormal = QStringLiteral(
+        "QToolButton { background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 6px; padding: 2px; }"
+        "QToolButton:hover { background: #F0F9FF; border: 1.5px solid #38BDF8; }");
+    const QString kActive = QStringLiteral(
+        "QToolButton { background: #E0F2FE; border: 2px solid #0284C7; border-radius: 6px; padding: 2px; }");
+    for (const auto& [g, btn] : elemGeomStripButtons_) {
+        if (btn) btn->setStyleSheet((!builderUsingLibraryFragment_ && g == activeGeom) ? kActive : kNormal);
+    }
 }
 
 void Mol3DWorkbenchWindow::clearTransientGeometryPreview(bool updateViewport) {
@@ -1455,28 +2579,42 @@ void Mol3DWorkbenchWindow::syncBuilderGridHighlights() {
 
         builderGridButtons_[size_t(i)]->setStyleSheet(active ? (redTone ? kActiveRedStyle : kActiveStyle) : kNormalStyle);
     }
+
+    auto syncHeaderToggle = [](QPushButton* btn, bool checked) {
+        if (!btn) return;
+        QSignalBlocker sb(btn);
+        btn->setChecked(checked);
+    };
+    syncHeaderToggle(headerInquireBtn_, toolMode_ == Mol3DToolMode::ViewAndInquire);
+    syncHeaderToggle(headerBuildBtn_, toolMode_ == Mol3DToolMode::BuildSplice);
+    syncHeaderToggle(headerLassoBtn_, toolMode_ == Mol3DToolMode::LassoSelect || toolMode_ == Mol3DToolMode::LassoDeselect);
+    syncHeaderToggle(headerDeleteBtn_, toolMode_ == Mol3DToolMode::DeleteAtomBond);
 }
 
 void Mol3DWorkbenchWindow::refreshPeriodicTableTileColors() {
     const auto& prefs = gpu3d::Mol3DColorPreferences::instance();
-    auto applyTileColor = [&](QPushButton* btn, const ColorRGBA& col) {
+    auto applyTileColor = [&](QPushButton* btn, const ColorRGBA& col, bool isActiveSelection) {
         if (!btn) return;
         const int cr = std::clamp(int(std::lround(col.r * 255.0f)), 0, 255);
         const int cg = std::clamp(int(std::lround(col.g * 255.0f)), 0, 255);
         const int cb = std::clamp(int(std::lround(col.b * 255.0f)), 0, 255);
         const int luma = (cr * 299 + cg * 587 + cb * 114) / 1000;
         const QString fg = (luma < 128) ? QStringLiteral("#FFFFFF") : QStringLiteral("#0F172A");
+        const QString border = isActiveSelection ? QStringLiteral("2.5px solid #0284C7") : QStringLiteral("1px solid #94A3B8");
         btn->setStyleSheet(QStringLiteral(
-            "QPushButton { background-color: rgb(%1,%2,%3); color: %4; border: 1px solid #94A3B8; "
-            "font-size: 11px; font-weight: 700; border-radius: 4px; padding: 0px; }"
+            "QPushButton { background-color: rgb(%1,%2,%3); color: %4; border: %5; "
+            "font-size: 10.5px; font-weight: 700; border-radius: 4px; padding: 0px; }"
             "QPushButton:hover { border: 2px solid #0284C7; }")
-                               .arg(cr).arg(cg).arg(cb).arg(fg));
+                               .arg(cr).arg(cg).arg(cb).arg(fg).arg(border));
     };
     for (const auto& [z, btn] : periodicTableElemButtons_) {
-        applyTileColor(btn, prefs.effectiveElementColor(z, false, viewOpts_.material));
+        const bool isActive = (!builderUsingLibraryFragment_ && builderAtomicNumber_ == z);
+        applyTileColor(btn, prefs.effectiveElementColor(z, false, viewOpts_.material), isActive);
     }
-    applyTileColor(periodicBqBtn_, prefs.effectiveElementColor(0, true, viewOpts_.material));
-    applyTileColor(periodicDummyXBtn_, prefs.effectiveElementColor(0, false, viewOpts_.material));
+    applyTileColor(periodicBqBtn_, prefs.effectiveElementColor(0, true, viewOpts_.material),
+                   !builderUsingLibraryFragment_ && builderAtomicNumber_ == 0 && builderIsGhostCenter_);
+    applyTileColor(periodicDummyXBtn_, prefs.effectiveElementColor(0, false, viewOpts_.material),
+                   !builderUsingLibraryFragment_ && builderAtomicNumber_ == 0 && !builderIsGhostCenter_);
 }
 
 void Mol3DWorkbenchWindow::setAtomElementLabelsVisible(bool on) {
@@ -1503,21 +2641,18 @@ void Mol3DWorkbenchWindow::syncAtomLabelActionChecks() {
 }
 
 void Mol3DWorkbenchWindow::onOpenColorPreferencesDialog() {
-    Mol3DColorPrefsWidget::execDialog(this, viewOpts_.material);
-    refreshPeriodicTableTileColors();
-    requestMainViewportUpdate();
-    requestFragViewportUpdate();
+    openColorPreferencesForOwner(this);
 }
 
 void Mol3DWorkbenchWindow::onSelectAllAtoms() {
-    viewOpts_.selectedAtoms.clear();
-    viewOpts_.selectedAtoms.reserve(doc_.atoms.size());
+    std::unordered_set<int> selSet(viewOpts_.selectedAtoms.begin(), viewOpts_.selectedAtoms.end());
+    std::vector<int> allVis;
+    allVis.reserve(doc_.atoms.size());
     for (size_t i = 0; i < doc_.atoms.size(); ++i) {
-        const auto& a = doc_.atoms[i];
-        if (a.atomicNumber < 0) continue;
-        if (!viewOpts_.showHydrogens && a.atomicNumber == 1) continue;
-        viewOpts_.selectedAtoms.push_back(int(i));
+        if (!gpu3d::Mol3DSceneBatchBuilder::isAtomVisible(doc_.atoms[i], int(i), viewOpts_.showHydrogens, &selSet)) continue;
+        allVis.push_back(int(i));
     }
+    viewOpts_.selectedAtoms = std::move(allVis);
     updateSelectionAndSmartSlidePanel();
     updateInquireAndStatusReadout();
     requestMainViewportUpdate();
@@ -1528,9 +2663,7 @@ void Mol3DWorkbenchWindow::onInvertAtomSelection() {
     std::vector<int> inv;
     inv.reserve(doc_.atoms.size());
     for (size_t i = 0; i < doc_.atoms.size(); ++i) {
-        const auto& a = doc_.atoms[i];
-        if (a.atomicNumber < 0) continue;
-        if (!viewOpts_.showHydrogens && a.atomicNumber == 1) continue;
+        if (!gpu3d::Mol3DSceneBatchBuilder::isAtomVisible(doc_.atoms[i], int(i), viewOpts_.showHydrogens, &cur)) continue;
         if (!cur.count(int(i))) inv.push_back(int(i));
     }
     viewOpts_.selectedAtoms = std::move(inv);
@@ -1553,18 +2686,16 @@ int Mol3DWorkbenchWindow::applyLassoSelectionPolygon(const QPolygonF& logicalPol
     if (logicalPoly.size() < 3 || logicalViewport.width() <= 0 || logicalViewport.height() <= 0 || doc_.atoms.empty()) {
         return 0;
     }
-    const bool usePreview =
-        previewOverridePositions_.has_value() && previewOverridePositions_->size() == doc_.atoms.size();
+    const mol3d::Mol3DDocument shownDoc = displayedDocumentForInteraction();
+    const std::unordered_set<int> curSel(viewOpts_.selectedAtoms.begin(), viewOpts_.selectedAtoms.end());
 
     std::unordered_set<int> hitSet;
     std::vector<int> hitOrdered;
-    for (size_t i = 0; i < doc_.atoms.size(); ++i) {
-        const auto& a = doc_.atoms[i];
-        if (a.atomicNumber < 0) continue;
-        if (!viewOpts_.showHydrogens && a.atomicNumber == 1) continue;
-        const mol3d::Vec3d& wPos = usePreview ? (*previewOverridePositions_)[i] : a.pos;
+    for (size_t i = 0; i < shownDoc.atoms.size(); ++i) {
+        const auto& a = shownDoc.atoms[i];
+        if (!gpu3d::Mol3DSceneBatchBuilder::isAtomVisible(a, int(i), viewOpts_.showHydrogens, &curSel)) continue;
         QPointF screenPt;
-        if (mainCamera_.worldToLogicalScreen(wPos, logicalViewport, screenPt) &&
+        if (mainCamera_.worldToLogicalScreen(a.pos, logicalViewport, screenPt) &&
             logicalPoly.containsPoint(screenPt, Qt::OddEvenFill)) {
             hitSet.insert(int(i));
             hitOrdered.push_back(int(i));
@@ -1639,13 +2770,39 @@ void Mol3DWorkbenchWindow::onShowBuilderPalette() {
         syncBuilderGridHighlights();
     }
     if (!builderFloatingDialog_->isVisible()) {
-        QPoint pos = mapToGlobal(QPoint(18, 48));
-        builderFloatingDialog_->move(pos);
+        positionFloatingWindowSmart(builderFloatingDialog_.data(), QPoint(18, 52));
+    }
+    if (!isToolboxPinned()) {
+        if (QWindow* wh = builderFloatingDialog_->windowHandle()) wh->setTransientParent(nullptr);
     }
     builderFloatingDialog_->show();
     builderFloatingDialog_->raise();
     builderFloatingDialog_->activateWindow();
     requestFragViewportUpdate();
+}
+
+void Mol3DWorkbenchWindow::onToggleRenderMaterialDialog() {
+    if (!renderMaterialDialog_) return;
+    if (renderMaterialDialog_->isVisible()) {
+        if (renderMaterialDialog_->isActiveWindow()) {
+            renderMaterialDialog_->hide();
+        } else {
+            // Already open but sunk behind main window -> bring it back to front at its current position!
+            syncRenderMaterialControlsFromOptions();
+            renderMaterialDialog_->raise();
+            renderMaterialDialog_->activateWindow();
+        }
+    } else {
+        syncRenderMaterialControlsFromOptions();
+        positionFloatingWindowSmart(renderMaterialDialog_.data(),
+                                    QPoint(std::max(24, width() - renderMaterialDialog_->width() - 24), 52));
+        if (!renderMaterialDialog_->windowFlags().testFlag(Qt::WindowStaysOnTopHint)) {
+            if (QWindow* wh = renderMaterialDialog_->windowHandle()) wh->setTransientParent(nullptr);
+        }
+        renderMaterialDialog_->show();
+        renderMaterialDialog_->raise();
+        renderMaterialDialog_->activateWindow();
+    }
 }
 
 void Mol3DWorkbenchWindow::onToggleSmartSlidePalette() {
@@ -1654,8 +2811,10 @@ void Mol3DWorkbenchWindow::onToggleSmartSlidePalette() {
     setActiveToolMode(Mol3DToolMode::ViewAndInquire);
     switchBuilderDeck(2);
     if (!builderFloatingDialog_->isVisible()) {
-        QPoint pos = mapToGlobal(QPoint(18, 48));
-        builderFloatingDialog_->move(pos);
+        positionFloatingWindowSmart(builderFloatingDialog_.data(), QPoint(18, 52));
+    }
+    if (!isToolboxPinned()) {
+        if (QWindow* wh = builderFloatingDialog_->windowHandle()) wh->setTransientParent(nullptr);
     }
     builderFloatingDialog_->show();
     builderFloatingDialog_->raise();
@@ -1665,11 +2824,20 @@ void Mol3DWorkbenchWindow::onToggleSmartSlidePalette() {
 void Mol3DWorkbenchWindow::onToggleCoordinateEditor() {
     if (!coordEditorDialog_) return;
     if (coordEditorDialog_->isVisible()) {
-        coordEditorDialog_->hide();
+        if (coordEditorDialog_->isActiveWindow()) {
+            coordEditorDialog_->hide();
+        } else {
+            refreshCoordinateEditorTables();
+            coordEditorDialog_->raise();
+            coordEditorDialog_->activateWindow();
+        }
     } else {
         refreshCoordinateEditorTables();
-        QPoint pos = mapToGlobal(QPoint(std::max(30, width() - coordEditorDialog_->width() - 36), 56));
-        coordEditorDialog_->move(pos);
+        positionFloatingWindowSmart(coordEditorDialog_.data(),
+                                    QPoint(std::max(30, width() - coordEditorDialog_->width() - 36), 56));
+        if (!coordEditorDialog_->windowFlags().testFlag(Qt::WindowStaysOnTopHint)) {
+            if (QWindow* wh = coordEditorDialog_->windowHandle()) wh->setTransientParent(nullptr);
+        }
         coordEditorDialog_->show();
         coordEditorDialog_->raise();
         coordEditorDialog_->activateWindow();
@@ -1679,10 +2847,18 @@ void Mol3DWorkbenchWindow::onToggleCoordinateEditor() {
 void Mol3DWorkbenchWindow::onToggleOrbitalPalette() {
     if (!orbitalFloatingDialog_) return;
     if (orbitalFloatingDialog_->isVisible()) {
-        orbitalFloatingDialog_->hide();
+        if (orbitalFloatingDialog_->isActiveWindow()) {
+            orbitalFloatingDialog_->hide();
+        } else {
+            orbitalFloatingDialog_->raise();
+            orbitalFloatingDialog_->activateWindow();
+        }
     } else {
-        QPoint pos = mapToGlobal(QPoint(std::max(30, width() - orbitalFloatingDialog_->width() - 24), 48));
-        orbitalFloatingDialog_->move(pos);
+        positionFloatingWindowSmart(orbitalFloatingDialog_.data(),
+                                    QPoint(std::max(30, width() - orbitalFloatingDialog_->width() - 24), 52));
+        if (!orbitalFloatingDialog_->windowFlags().testFlag(Qt::WindowStaysOnTopHint)) {
+            if (QWindow* wh = orbitalFloatingDialog_->windowHandle()) wh->setTransientParent(nullptr);
+        }
         orbitalFloatingDialog_->show();
         orbitalFloatingDialog_->raise();
         orbitalFloatingDialog_->activateWindow();
@@ -1738,6 +2914,7 @@ bool Mol3DWorkbenchWindow::startAsyncBinaryCheckpointLoad(const QString& filePat
         trUi("正在后台调用本机转换工具解析二进制检查点文件 (.chk / .gbw)…"), QString(), 0, 0, this);
     prog->setWindowModality(Qt::WindowModal);
     prog->setMinimumDuration(150);
+    const uint64_t jobLock = pushPeerModalLock();
     prog->show();
 
     clearTransientGeometryPreview(false);
@@ -1746,20 +2923,27 @@ bool Mol3DWorkbenchWindow::startAsyncBinaryCheckpointLoad(const QString& filePat
     QPointer<Mol3DWorkbenchWindow> self(this);
     QPointer<QProgressDialog> progPtr(prog);
     bgTaskRunning_.store(true);
-    bgWorkerThread_ = std::thread([this, self, progPtr, launchEpoch, stdPath, attachToCurrentDoc, closeWindowOnFailure]() {
+    bgWorkerThread_ = std::thread([this, self, progPtr, jobLock, launchEpoch, stdPath, attachToCurrentDoc, closeWindowOnFailure]() {
         mol3d::WavefunctionData loadedWfn;
         std::string loadErr;
         const bool ok = mol3d::WavefunctionPluginRegistry::instance().loadWavefunctionFile(stdPath, loadedWfn, &loadErr);
         bgTaskRunning_.store(false);
         QMetaObject::invokeMethod(
             qApp,
-            [self, progPtr, launchEpoch, ok, loadedWfn = std::move(loadedWfn), loadErr = std::move(loadErr),
+            [self, progPtr, jobLock, launchEpoch, ok, loadedWfn = std::move(loadedWfn), loadErr = std::move(loadErr),
              attachToCurrentDoc, closeWindowOnFailure]() mutable {
                 if (progPtr) {
                     progPtr->close();
                     progPtr->deleteLater();
                 }
                 if (!self) return;
+                struct ScopedPeerUnlock {
+                    QPointer<Mol3DWorkbenchWindow> owner;
+                    uint64_t lockId = 0;
+                    ~ScopedPeerUnlock() {
+                        if (owner && lockId != 0) owner->popPeerModalLock(lockId);
+                    }
+                } unlockOnExit{self, jobLock};
                 if (self->bgWorkerThread_.joinable()) {
                     self->bgWorkerThread_.join();
                 }
@@ -2723,6 +3907,8 @@ void Mol3DWorkbenchWindow::onSelectElementForBuilder(int atomicNumber, bool isGh
         }
     }
     coordGeomCombo_->setCurrentIndex(defIdx);
+    refreshPeriodicTableTileColors();
+    rebuildElementGeometryStrip();
     rebuildActiveElementBuilderFragment();
 }
 
@@ -2744,6 +3930,7 @@ void Mol3DWorkbenchWindow::rebuildActiveElementBuilderFragment() {
     fragCamera_.fitToDocument(activeFragment_.fragmentDoc);
     updateFragmentLinkPointLabel();
     updateElementToolbarButtonSummary();
+    syncElementGeometryStripHighlight();
     syncBuilderGridHighlights();
     requestFragViewportUpdate();
 }
@@ -2761,6 +3948,8 @@ void Mol3DWorkbenchWindow::onBuilderLibraryItemClicked(int row) {
     activeFragment_.transmuteTargetElementOnly = false;
     fragCamera_.fitToDocument(activeFragment_.fragmentDoc);
     setActiveToolMode(Mol3DToolMode::BuildSplice);
+    refreshPeriodicTableTileColors();
+    syncElementGeometryStripHighlight();
     updateFragmentLinkPointLabel();
     updateElementToolbarButtonSummary();
     requestFragViewportUpdate();
@@ -2836,6 +4025,14 @@ void Mol3DWorkbenchWindow::onFragWheelScrolled(QPointF, QPoint pixelDelta, QPoin
 // 3D 1:1 Main 3D Viewport Gestures & Picking
 // ============================================================================
 void Mol3DWorkbenchWindow::onMainMousePressed(QPointF logicalPos, Qt::MouseButton button, Qt::KeyboardModifiers mods) {
+    // Unconditionally request raise() on viewport click (covers X11 focus-follows-mouse where isActiveWindow() may already be true!),
+    // and activateWindow() when unfocused so unpinned floating tool windows cleanly sink behind the main 3D window!
+    if (isVisible()) {
+        raise();
+        if (!isActiveWindow()) {
+            activateWindow();
+        }
+    }
     dragStartPos_ = logicalPos;
     lastMousePos_ = logicalPos;
     activeDragButton_ = button;
@@ -2853,15 +4050,10 @@ void Mol3DWorkbenchWindow::onMainMousePressed(QPointF logicalPos, Qt::MouseButto
 
     if (mainViewportContainer_) {
         mainViewportContainer_->setFocus();
-        if (previewOverridePositions_.has_value() && previewOverridePositions_->size() == doc_.atoms.size()) {
-            mol3d::Mol3DDocument previewDoc = doc_;
-            previewDoc.applyPositions(*previewOverridePositions_);
-            pressedAtomIndex_ = gpu3d::Mol3DSceneBatchBuilder::pickAtom(
-                previewDoc, mainCamera_, logicalPos, mainViewportContainer_->size(), viewOpts_.representation, viewOpts_.showHydrogens);
-        } else {
-            pressedAtomIndex_ = gpu3d::Mol3DSceneBatchBuilder::pickAtom(
-                doc_, mainCamera_, logicalPos, mainViewportContainer_->size(), viewOpts_.representation, viewOpts_.showHydrogens);
-        }
+        const mol3d::Mol3DDocument shownDoc = displayedDocumentForInteraction();
+        pressedAtomIndex_ = gpu3d::Mol3DSceneBatchBuilder::pickAtom(
+            shownDoc, mainCamera_, logicalPos, mainViewportContainer_->size(),
+            viewOpts_.representation, viewOpts_.showHydrogens, viewOpts_.sphereScale, &viewOpts_.selectedAtoms);
     } else {
         pressedAtomIndex_ = -1;
     }
@@ -2996,107 +4188,105 @@ void Mol3DWorkbenchWindow::onMainMouseReleased(QPointF logicalPos, Qt::MouseButt
 
     if (!isDragging_ && button == Qt::LeftButton && mainViewportContainer_) {
         const QSize vpSize = mainViewportContainer_->size();
-        int hitAtom = -1;
-        if (previewOverridePositions_.has_value() && previewOverridePositions_->size() == doc_.atoms.size()) {
-            mol3d::Mol3DDocument previewDoc = doc_;
-            previewDoc.applyPositions(*previewOverridePositions_);
-            hitAtom = gpu3d::Mol3DSceneBatchBuilder::pickAtom(
-                previewDoc, mainCamera_, logicalPos, vpSize, viewOpts_.representation, viewOpts_.showHydrogens);
-        } else {
-            hitAtom = gpu3d::Mol3DSceneBatchBuilder::pickAtom(
-                doc_, mainCamera_, logicalPos, vpSize, viewOpts_.representation, viewOpts_.showHydrogens);
-        }
+        const mol3d::Mol3DDocument shownDoc = displayedDocumentForInteraction();
 
-        if (toolMode_ == Mol3DToolMode::ViewAndInquire ||
-            toolMode_ == Mol3DToolMode::LassoSelect ||
-            toolMode_ == Mol3DToolMode::LassoDeselect) {
-            if (hitAtom >= 0) {
-                auto it = std::find(viewOpts_.selectedAtoms.begin(), viewOpts_.selectedAtoms.end(), hitAtom);
-                if (toolMode_ == Mol3DToolMode::LassoDeselect) {
-                    if (it != viewOpts_.selectedAtoms.end()) viewOpts_.selectedAtoms.erase(it);
-                } else if (toolMode_ == Mol3DToolMode::LassoSelect) {
-                    if (it != viewOpts_.selectedAtoms.end()) viewOpts_.selectedAtoms.erase(it);
-                    else viewOpts_.selectedAtoms.push_back(hitAtom);
-                } else if (it != viewOpts_.selectedAtoms.end()) {
-                    viewOpts_.selectedAtoms.erase(it);
-                } else {
-                    if (!(mods & Qt::ShiftModifier) && viewOpts_.selectedAtoms.size() >= 4) {
-                        viewOpts_.selectedAtoms.clear();
-                    }
-                    viewOpts_.selectedAtoms.push_back(hitAtom);
-                }
-            } else {
+        if (toolMode_ == Mol3DToolMode::DeleteAtomBond) {
+            const gpu3d::Mol3DPickHit hit = gpu3d::Mol3DSceneBatchBuilder::pickAtomOrBond(
+                shownDoc, mainCamera_, logicalPos, vpSize,
+                viewOpts_.representation, viewOpts_.showHydrogens,
+                viewOpts_.sphereScale, viewOpts_.bondRadiusScale, viewOpts_.showMultipleBonds,
+                &viewOpts_.selectedAtoms);
+            if (hit.kind == gpu3d::Mol3DPickHit::Kind::Atom && hit.index >= 0 && size_t(hit.index) < doc_.atoms.size()) {
+                pushUndoState(trUi("删除原子"));
+                doc_.removeAtomAndRemap(hit.index);
                 viewOpts_.selectedAtoms.clear();
+                checkWavefunctionGeometryStaleness();
+                updateSelectionAndSmartSlidePanel();
+                updateInquireAndStatusReadout();
+                requestMainViewportUpdate();
+            } else if (hit.kind == gpu3d::Mol3DPickHit::Kind::Bond && hit.index >= 0 && size_t(hit.index) < doc_.bonds.size()) {
+                pushUndoState(trUi("删除化学键"));
+                doc_.bonds.erase(doc_.bonds.begin() + hit.index);
+                mol3d::Builder3DOps::assignFragmentIdsByConnectivity(doc_);
+                checkWavefunctionGeometryStaleness();
+                requestMainViewportUpdate();
             }
-            updateSelectionAndSmartSlidePanel();
-            updateInquireAndStatusReadout();
-            requestMainViewportUpdate();
-        } else if (toolMode_ == Mol3DToolMode::BuildSplice) {
-            if (hitAtom >= 0) {
-                const mol3d::Mol3DDocument beforeSplice = doc_;
-                double chosenDihedral = 0.0;
-                if (mol3d::Builder3DOps::spliceFragmentOntoDocument(doc_, hitAtom, activeFragment_, {0, 0, 0}, &chosenDihedral)) {
-                    if (undoStack_.size() >= 50) undoStack_.pop_front();
-                    undoStack_.push_back(beforeSplice);
-                    redoStack_.clear();
+        } else {
+            const int hitAtom = gpu3d::Mol3DSceneBatchBuilder::pickAtom(
+                shownDoc, mainCamera_, logicalPos, vpSize,
+                viewOpts_.representation, viewOpts_.showHydrogens, viewOpts_.sphereScale, &viewOpts_.selectedAtoms);
+
+            if (toolMode_ == Mol3DToolMode::ViewAndInquire ||
+                toolMode_ == Mol3DToolMode::LassoSelect ||
+                toolMode_ == Mol3DToolMode::LassoDeselect) {
+                if (hitAtom >= 0) {
+                    auto it = std::find(viewOpts_.selectedAtoms.begin(), viewOpts_.selectedAtoms.end(), hitAtom);
+                    if (toolMode_ == Mol3DToolMode::LassoDeselect) {
+                        if (it != viewOpts_.selectedAtoms.end()) viewOpts_.selectedAtoms.erase(it);
+                    } else if (toolMode_ == Mol3DToolMode::LassoSelect) {
+                        if (it != viewOpts_.selectedAtoms.end()) viewOpts_.selectedAtoms.erase(it);
+                        else viewOpts_.selectedAtoms.push_back(hitAtom);
+                    } else if (it != viewOpts_.selectedAtoms.end()) {
+                        viewOpts_.selectedAtoms.erase(it);
+                    } else {
+                        if (!(mods & Qt::ShiftModifier) && viewOpts_.selectedAtoms.size() >= 4) {
+                            viewOpts_.selectedAtoms.clear();
+                        }
+                        viewOpts_.selectedAtoms.push_back(hitAtom);
+                    }
+                } else {
+                    viewOpts_.selectedAtoms.clear();
+                }
+                updateSelectionAndSmartSlidePanel();
+                updateInquireAndStatusReadout();
+                requestMainViewportUpdate();
+            } else if (toolMode_ == Mol3DToolMode::BuildSplice) {
+                if (hitAtom >= 0) {
+                    const mol3d::Mol3DDocument beforeSplice = doc_;
+                    double chosenDihedral = 0.0;
+                    if (mol3d::Builder3DOps::spliceFragmentOntoDocument(doc_, hitAtom, activeFragment_, {0, 0, 0}, &chosenDihedral)) {
+                        if (undoStack_.size() >= 50) undoStack_.pop_front();
+                        undoStack_.push_back(beforeSplice);
+                        redoStack_.clear();
+                        mol3d::Builder3DOps::assignFragmentIdsByConnectivity(doc_);
+                        viewOpts_.selectedAtoms.clear();
+                        checkWavefunctionGeometryStaleness();
+                        updateSelectionAndSmartSlidePanel();
+                        updateInquireAndStatusReadout();
+                        if (activeFragment_.transmuteTargetElementOnly) {
+                            statusBar()->showMessage(trUi("已原位替换原子元素/鬼原子类型"), 3500);
+                        } else if (activeFragment_.attachmentBondOrder <= 0.05) {
+                            statusBar()->showMessage(trUi("已在目标原子旁无键放置探针/独立片段"), 3500);
+                        } else {
+                            statusBar()->showMessage(
+                                trUi("已完成低位阻无价态限制拼接 (最优二面角 = %1°)").arg(chosenDihedral, 0, 'f', 1), 4000);
+                        }
+                    }
+                    requestMainViewportUpdate();
+                } else if (doc_.atoms.empty() || (mods & Qt::ShiftModifier) ||
+                           (activeFragment_.fragmentDoc.atoms.size() == 1 &&
+                            activeFragment_.fragmentDoc.atoms[0].atomicNumber == 0)) {
+                    // Place detached fragment at focal plane intersection
+                    mol3d::Vec3d rayO, rayD;
+                    mainCamera_.logicalScreenToWorldRay(logicalPos, vpSize, rayO, rayD);
+                    const mol3d::Mat3d camRot = mainCamera_.orientation.toMatrix();
+                    mol3d::Vec3d planeN{camRot.m[2][0], camRot.m[2][1], camRot.m[2][2]};
+                    double denom = rayD.dot(planeN);
+                    mol3d::Vec3d placePos = mainCamera_.pivot;
+                    if (std::abs(denom) > 1e-6) {
+                        double t = (mainCamera_.pivot - rayO).dot(planeN) / denom;
+                        if (t > 0.1 && t < 500.0) placePos = rayO + rayD * t;
+                    }
+                    pushUndoState(trUi("放置新三维片段"));
+                    mol3d::Builder3DOps::spliceFragmentOntoDocument(doc_, -1, activeFragment_, placePos);
                     mol3d::Builder3DOps::assignFragmentIdsByConnectivity(doc_);
                     viewOpts_.selectedAtoms.clear();
+                    if (doc_.atoms.size() == activeFragment_.fragmentDoc.atoms.size()) {
+                        mainCamera_.fitToDocument(doc_);
+                    }
                     checkWavefunctionGeometryStaleness();
                     updateSelectionAndSmartSlidePanel();
                     updateInquireAndStatusReadout();
-                    if (activeFragment_.transmuteTargetElementOnly) {
-                        statusBar()->showMessage(trUi("已原位替换原子元素/鬼原子类型"), 3500);
-                    } else if (activeFragment_.attachmentBondOrder <= 0.05) {
-                        statusBar()->showMessage(trUi("已在目标原子旁无键放置探针/独立片段"), 3500);
-                    } else {
-                        statusBar()->showMessage(
-                            trUi("已完成低位阻无价态限制拼接 (最优二面角 = %1°)").arg(chosenDihedral, 0, 'f', 1), 4000);
-                    }
-                }
-                requestMainViewportUpdate();
-            } else if (doc_.atoms.empty() || (mods & Qt::ShiftModifier) ||
-                       (activeFragment_.fragmentDoc.atoms.size() == 1 &&
-                        activeFragment_.fragmentDoc.atoms[0].atomicNumber == 0)) {
-                // Place detached fragment at focal plane intersection
-                mol3d::Vec3d rayO, rayD;
-                mainCamera_.logicalScreenToWorldRay(logicalPos, vpSize, rayO, rayD);
-                const mol3d::Mat3d camRot = mainCamera_.orientation.toMatrix();
-                mol3d::Vec3d planeN{camRot.m[2][0], camRot.m[2][1], camRot.m[2][2]};
-                double denom = rayD.dot(planeN);
-                mol3d::Vec3d placePos = mainCamera_.pivot;
-                if (std::abs(denom) > 1e-6) {
-                    double t = (mainCamera_.pivot - rayO).dot(planeN) / denom;
-                    if (t > 0.1 && t < 500.0) placePos = rayO + rayD * t;
-                }
-                pushUndoState(trUi("放置新三维片段"));
-                mol3d::Builder3DOps::spliceFragmentOntoDocument(doc_, -1, activeFragment_, placePos);
-                mol3d::Builder3DOps::assignFragmentIdsByConnectivity(doc_);
-                viewOpts_.selectedAtoms.clear();
-                if (doc_.atoms.size() == activeFragment_.fragmentDoc.atoms.size()) {
-                    mainCamera_.fitToDocument(doc_);
-                }
-                checkWavefunctionGeometryStaleness();
-                updateSelectionAndSmartSlidePanel();
-                updateInquireAndStatusReadout();
-                requestMainViewportUpdate();
-            }
-        } else if (toolMode_ == Mol3DToolMode::DeleteAtomBond) {
-            if (hitAtom >= 0) {
-                pushUndoState(trUi("删除原子"));
-                doc_.removeAtomAndRemap(hitAtom);
-                viewOpts_.selectedAtoms.clear();
-                checkWavefunctionGeometryStaleness();
-                updateSelectionAndSmartSlidePanel();
-                updateInquireAndStatusReadout();
-                requestMainViewportUpdate();
-            } else {
-                int hitBond = gpu3d::Mol3DSceneBatchBuilder::pickBond(
-                    doc_, mainCamera_, logicalPos, vpSize, viewOpts_.representation, viewOpts_.showHydrogens);
-                if (hitBond >= 0 && size_t(hitBond) < doc_.bonds.size()) {
-                    pushUndoState(trUi("删除化学键"));
-                    doc_.bonds.erase(doc_.bonds.begin() + hitBond);
-                    mol3d::Builder3DOps::assignFragmentIdsByConnectivity(doc_);
-                    checkWavefunctionGeometryStaleness();
                     requestMainViewportUpdate();
                 }
             }
@@ -3108,10 +4298,12 @@ void Mol3DWorkbenchWindow::onMainMouseReleased(QPointF logicalPos, Qt::MouseButt
 
 void Mol3DWorkbenchWindow::onMainMouseDoubleClicked(QPointF logicalPos, Qt::MouseButton button, Qt::KeyboardModifiers) {
     if (button != Qt::LeftButton || !mainViewportContainer_) return;
+    const mol3d::Mol3DDocument shownDoc = displayedDocumentForInteraction();
     int hit = gpu3d::Mol3DSceneBatchBuilder::pickAtom(
-        doc_, mainCamera_, logicalPos, mainViewportContainer_->size(), viewOpts_.representation, viewOpts_.showHydrogens);
+        shownDoc, mainCamera_, logicalPos, mainViewportContainer_->size(),
+        viewOpts_.representation, viewOpts_.showHydrogens, viewOpts_.sphereScale, &viewOpts_.selectedAtoms);
     if (hit < 0) {
-        mainCamera_.fitToDocument(doc_);
+        mainCamera_.fitToDocument(shownDoc);
         requestMainViewportUpdate();
     }
 }
@@ -3157,8 +4349,10 @@ void Mol3DWorkbenchWindow::onMainTwoFingerRotated(QPointF, float angleDegDelta) 
 void Mol3DWorkbenchWindow::onMainContextMenu(QPointF logicalPos, QPoint globalPos) {
     int hitAtom = -1;
     if (mainViewportContainer_) {
+        const mol3d::Mol3DDocument shownDoc = displayedDocumentForInteraction();
         hitAtom = gpu3d::Mol3DSceneBatchBuilder::pickAtom(
-            doc_, mainCamera_, logicalPos, mainViewportContainer_->size(), viewOpts_.representation, viewOpts_.showHydrogens);
+            shownDoc, mainCamera_, logicalPos, mainViewportContainer_->size(),
+            viewOpts_.representation, viewOpts_.showHydrogens, viewOpts_.sphereScale, &viewOpts_.selectedAtoms);
     }
 
     QMenu menu(this);
@@ -3236,10 +4430,15 @@ void Mol3DWorkbenchWindow::onMainContextMenu(QPointF logicalPos, QPoint globalPo
             natAct->setCheckable(true);
             natAct->setChecked(a.isotope == 0 && a.customMassAmu <= 0.05);
             connect(natAct, &QAction::triggered, this, [this, hitAtom]() {
-                doc_.atoms[size_t(hitAtom)].isotope = 0;
-                doc_.atoms[size_t(hitAtom)].customMassAmu = 0.0;
+                if (size_t(hitAtom) >= doc_.atoms.size()) return;
+                auto& atom = doc_.atoms[size_t(hitAtom)];
+                if (atom.isotope == 0 && atom.customMassAmu <= 0.05) return;
+                pushUndoState(trUi("修改原子同位素/力常数"));
+                atom.isotope = 0;
+                atom.customMassAmu = 0.0;
                 if (doc_.cartesianHessian.valid) mol3d::SpectroscopyAndHessian::recomputeVibrationsFromHessian(doc_);
-                if (analysisDialog_) analysisDialog_->syncFromDocument();
+                advanceMetadataMutationEpoch();
+                if (analysisDialog_) analysisDialog_->syncFromDocument(-1, docMutationEpoch_);
                 refreshCoordinateEditorTables();
                 updateInquireAndStatusReadout();
             });
@@ -3248,10 +4447,15 @@ void Mol3DWorkbenchWindow::onMainContextMenu(QPointF logicalPos, QPoint globalPo
                 ia->setCheckable(true);
                 ia->setChecked(a.isotope == opt.massNumber);
                 connect(ia, &QAction::triggered, this, [this, hitAtom, massN = opt.massNumber]() {
-                    doc_.atoms[size_t(hitAtom)].isotope = massN;
-                    doc_.atoms[size_t(hitAtom)].customMassAmu = 0.0;
+                    if (size_t(hitAtom) >= doc_.atoms.size()) return;
+                    auto& atom = doc_.atoms[size_t(hitAtom)];
+                    if (atom.isotope == massN && atom.customMassAmu <= 0.05) return;
+                    pushUndoState(trUi("修改原子同位素/力常数"));
+                    atom.isotope = massN;
+                    atom.customMassAmu = 0.0;
                     if (doc_.cartesianHessian.valid) mol3d::SpectroscopyAndHessian::recomputeVibrationsFromHessian(doc_);
-                    if (analysisDialog_) analysisDialog_->syncFromDocument();
+                    advanceMetadataMutationEpoch();
+                    if (analysisDialog_) analysisDialog_->syncFromDocument(-1, docMutationEpoch_);
                     refreshCoordinateEditorTables();
                     updateInquireAndStatusReadout();
                 });
@@ -3262,7 +4466,10 @@ void Mol3DWorkbenchWindow::onMainContextMenu(QPointF logicalPos, QPoint globalPo
         freezeAct->setCheckable(true);
         freezeAct->setChecked(a.frozen);
         connect(freezeAct, &QAction::toggled, this, [this, hitAtom](bool on) {
+            if (size_t(hitAtom) >= doc_.atoms.size() || doc_.atoms[size_t(hitAtom)].frozen == on) return;
+            pushUndoState(trUi("修改原子冻结状态"));
             doc_.atoms[size_t(hitAtom)].frozen = on;
+            advanceMetadataMutationEpoch();
             refreshCoordinateEditorTables();
         });
 
@@ -3572,17 +4779,48 @@ void Mol3DWorkbenchWindow::updateInquireAndStatusReadout() {
 // ============================================================================
 // Edit, Force-Field, Symmetry, Cluster, EHT, xTB & File Export Slots
 // ============================================================================
+namespace {
+bool isElectronicStateUnchangedForUndo(const mol3d::Mol3DDocument& a,
+                                       const mol3d::Mol3DDocument& b) {
+    if (a.atoms.size() != b.atoms.size() ||
+        a.netCharge != b.netCharge ||
+        a.spinMultiplicity != b.spinMultiplicity) {
+        return false;
+    }
+    for (size_t i = 0; i < a.atoms.size(); ++i) {
+        const auto& aa = a.atoms[i];
+        const auto& bb = b.atoms[i];
+        if (aa.atomicNumber != bb.atomicNumber ||
+            aa.isGhost != bb.isGhost ||
+            aa.hasPartialCharge != bb.hasPartialCharge ||
+            std::abs(aa.partialCharge - bb.partialCharge) > 1e-9 ||
+            (aa.pos - bb.pos).norm() > 1e-9) {
+            return false;
+        }
+    }
+    return true;
+}
+} // namespace
+
 void Mol3DWorkbenchWindow::onUndo() {
     if (undoStack_.empty()) return;
     stopAllPlaybackAndAnimation(false);
     clearTransientGeometryPreview(false);
+    const bool metadataOnly = isElectronicStateUnchangedForUndo(doc_, undoStack_.back());
     redoStack_.push_back(doc_);
     doc_ = std::move(undoStack_.back());
     undoStack_.pop_back();
     viewOpts_.selectedAtoms.clear();
     if (!doc_.hasDipole) viewOpts_.showDipoleVector = false;
     syncDipoleActionChecks();
-    checkWavefunctionGeometryStaleness(false);
+    if (metadataOnly) {
+        // Metadata-only undo (isotopes, fragment IDs, freeze flags): preserve valid wavefunction, ESP cube, and surface meshes!
+        advanceMetadataMutationEpoch();
+        refreshCoordinateEditorTables();
+        refreshTrajectoryPlayerControls(false);
+    } else {
+        checkWavefunctionGeometryStaleness(false);
+    }
     updateSelectionAndSmartSlidePanel();
     updateInquireAndStatusReadout();
     requestMainViewportUpdate();
@@ -3593,13 +4831,20 @@ void Mol3DWorkbenchWindow::onRedo() {
     if (redoStack_.empty()) return;
     stopAllPlaybackAndAnimation(false);
     clearTransientGeometryPreview(false);
+    const bool metadataOnly = isElectronicStateUnchangedForUndo(doc_, redoStack_.back());
     undoStack_.push_back(doc_);
     doc_ = std::move(redoStack_.back());
     redoStack_.pop_back();
     viewOpts_.selectedAtoms.clear();
     if (!doc_.hasDipole) viewOpts_.showDipoleVector = false;
     syncDipoleActionChecks();
-    checkWavefunctionGeometryStaleness(false);
+    if (metadataOnly) {
+        advanceMetadataMutationEpoch();
+        refreshCoordinateEditorTables();
+        refreshTrajectoryPlayerControls(false);
+    } else {
+        checkWavefunctionGeometryStaleness(false);
+    }
     updateSelectionAndSmartSlidePanel();
     updateInquireAndStatusReadout();
     requestMainViewportUpdate();
@@ -3956,17 +5201,25 @@ void Mol3DWorkbenchWindow::onCartesianTableCellEdited(int row, int col) {
         bool ok = false;
         int fid = txt.toInt(&ok);
         if (!ok || fid < 1) { refreshCoordinateEditorTables(); return; }
+        if (doc_.atoms[size_t(row)].fragmentId == fid) { refreshCoordinateEditorTables(); return; }
         pushUndoState(trUi("修改簇编号"));
         doc_.atoms[size_t(row)].fragmentId = fid;
+        advanceMetadataMutationEpoch();
         refreshCoordinateEditorTables();
         updateInquireAndStatusReadout();
+        requestMainViewportUpdate();
         return;
     }
 
     if (col == 3) {
-        bool frz = (txt == QLatin1String("-1") || txt.compare(QLatin1String("true"), Qt::CaseInsensitive) == 0);
+        const bool frz = (txt == QLatin1String("-1") || txt.compare(QLatin1String("true"), Qt::CaseInsensitive) == 0);
+        if (doc_.atoms[size_t(row)].frozen == frz) { refreshCoordinateEditorTables(); return; }
+        pushUndoState(trUi("修改原子冻结状态"));
         doc_.atoms[size_t(row)].frozen = frz;
+        advanceMetadataMutationEpoch();
         refreshCoordinateEditorTables();
+        updateInquireAndStatusReadout();
+        requestMainViewportUpdate();
         return;
     }
 
@@ -4426,7 +5679,10 @@ void Mol3DWorkbenchWindow::onOpenClusterBuilderDialog() {
     connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     form->addRow(bb);
 
-    if (dlg.exec() != QDialog::Accepted) return;
+    const uint64_t lockId = pushPeerModalLock();
+    const int dlgRes = dlg.exec();
+    popPeerModalLock(lockId);
+    if (dlgRes != QDialog::Accepted) return;
 
     pushUndoState(trUi("构建分子簇"));
     mol3d::ClusterBuildOptions cOpts;
@@ -4477,12 +5733,14 @@ void Mol3DWorkbenchWindow::onRunExternalXtbDialog() {
     }
     std::string xtbBin = mol3d::XtbProcessRunner::locateXtbExecutable();
     if (xtbBin.empty()) {
+        const uint64_t infoLock = pushPeerModalLock();
         QMessageBox::information(
             this,
             trUi("未检测到本机外部 xtb 程序"),
             trUi("未在 PATH 或设置中检测到 `xtb` 可执行程序。\n"
                  "• 您可通过 `conda install -c conda-forge xtb` 安装 GFN2-xTB；\n"
                  "• 或直接使用内置的“UFF-Conj3D 力场优化”与“即时 EHT 轨道预览”。"));
+        popPeerModalLock(infoLock);
         return;
     }
 
@@ -4511,7 +5769,11 @@ void Mol3DWorkbenchWindow::onRunExternalXtbDialog() {
     connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     form->addRow(bb);
-    if (dlg.exec() != QDialog::Accepted) return;
+    const uint64_t jobLock = pushPeerModalLock();
+    if (dlg.exec() != QDialog::Accepted) {
+        popPeerModalLock(jobLock);
+        return;
+    }
 
     mol3d::XtbJobOptions opts;
     opts.level = static_cast<mol3d::XtbRunLevel>(lvlCombo->currentData().toInt());
@@ -4529,17 +5791,24 @@ void Mol3DWorkbenchWindow::onRunExternalXtbDialog() {
     QPointer<Mol3DWorkbenchWindow> self(this);
     QPointer<QProgressDialog> progPtr(prog);
     bgTaskRunning_.store(true);
-    bgWorkerThread_ = std::thread([this, self, progPtr, launchEpoch, inputSnap, opts]() {
+    bgWorkerThread_ = std::thread([this, self, progPtr, jobLock, launchEpoch, inputSnap, opts]() {
         auto res = mol3d::XtbProcessRunner::runXtb(inputSnap, opts);
         bgTaskRunning_.store(false);
         QMetaObject::invokeMethod(
             qApp,
-            [self, progPtr, launchEpoch, res = std::move(res)]() mutable {
+            [self, progPtr, jobLock, launchEpoch, res = std::move(res)]() mutable {
                 if (progPtr) {
                     progPtr->close();
                     progPtr->deleteLater();
                 }
                 if (!self) return;
+                struct ScopedPeerUnlock {
+                    QPointer<Mol3DWorkbenchWindow> owner;
+                    uint64_t lockId = 0;
+                    ~ScopedPeerUnlock() {
+                        if (owner && lockId != 0) owner->popPeerModalLock(lockId);
+                    }
+                } unlockOnExit{self, jobLock};
                 if (self->bgWorkerThread_.joinable()) {
                     self->bgWorkerThread_.join();
                 }
@@ -4699,18 +5968,24 @@ void Mol3DWorkbenchWindow::focusOutEvent(QFocusEvent* event) {
 }
 
 void Mol3DWorkbenchWindow::onOpenGaussianInputGenerator() {
+    const uint64_t lockId = pushPeerModalLock();
     QmInputDialog dlg(doc_, viewOpts_.selectedAtoms, mol3d::QmEngineTarget::Gaussian16, this);
     dlg.exec();
+    popPeerModalLock(lockId);
 }
 
 void Mol3DWorkbenchWindow::onOpenOrcaInputGenerator() {
+    const uint64_t lockId = pushPeerModalLock();
     QmInputDialog dlg(doc_, viewOpts_.selectedAtoms, mol3d::QmEngineTarget::Orca6, this);
     dlg.exec();
+    popPeerModalLock(lockId);
 }
 
 void Mol3DWorkbenchWindow::onOpenAnalysisAndSpectraWindow(int initialTab) {
     if (!analysisDialog_) {
-        analysisDialog_ = new AnalysisPlotsDialog(&doc_, this);
+        analysisDialog_ = new AnalysisPlotsDialog(&doc_, nullptr);
+        winId();
+        analysisDialog_->setOwnerWindow(windowHandle());
         connect(analysisDialog_, &AnalysisPlotsDialog::activeTrajectorySelectionSynced, this,
                 [this](bool isReactionPath, int sourceFrameIdx) {
                     if (!trajTrackCombo_ || sourceFrameIdx < 0) return;
@@ -4783,11 +6058,24 @@ void Mol3DWorkbenchWindow::onOpenAnalysisAndSpectraWindow(int initialTab) {
                     if (analysisDialog_) analysisDialog_->syncFromDocument(-1, docMutationEpoch_);
                     statusBar()->showMessage(undoDesc, 4500);
                 });
+        connect(analysisDialog_, &AnalysisPlotsDialog::aboutToModifyIsotopesInDocument, this, [this]() {
+            pushUndoState(trUi("修改原子同位素/力常数"));
+        });
         connect(analysisDialog_, &AnalysisPlotsDialog::isotopesModifiedInDocument, this, [this]() {
+            advanceMetadataMutationEpoch();
             updateInquireAndStatusReadout();
         });
+        syncPeerModalLockStates();
     }
+    winId();
+    analysisDialog_->setOwnerWindow(windowHandle());
     analysisDialog_->syncFromDocument(initialTab, docMutationEpoch_);
+    if (!analysisDialog_->isVisible()) {
+        positionFloatingWindowSmart(analysisDialog_.data(), QPoint(40, 44));
+    }
+    if (!analysisDialog_->windowFlags().testFlag(Qt::WindowStaysOnTopHint)) {
+        if (QWindow* wh = analysisDialog_->windowHandle()) wh->setTransientParent(nullptr);
+    }
     analysisDialog_->show();
     analysisDialog_->raise();
     analysisDialog_->activateWindow();

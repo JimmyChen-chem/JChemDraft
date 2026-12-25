@@ -23,6 +23,7 @@
 
 #include <QDirIterator>
 #include <QFile>
+#include <QScrollArea>
 #include <QTemporaryDir>
 #include <QToolBar>
 #include <QToolButton>
@@ -954,6 +955,10 @@ C   1   6   0.000000   0.000000   0.000000
 
         ui3d::Mol3DWorkbenchWindow wb(nullptr, true);
         int u1 = i18n::inspectUi(&wb, true);
+        int uFloating = 0;
+        for (QDialog* dlg : wb.floatingToolWindows()) {
+            uFloating += i18n::inspectUi(dlg, true);
+        }
         ui3d::QmInputDialog qm(wb.document(), {0, 1}, QmEngineTarget::Gaussian16);
         int u2 = i18n::inspectUi(&qm, true);
         Mol3DDocument doc = wb.document();
@@ -964,6 +969,7 @@ C   1   6   0.000000   0.000000   0.000000
 
         i18n::setPreference(savedPref);
         QCOMPARE(u1, 0);
+        QCOMPARE(uFloating, 0);
         QCOMPARE(u2, 0);
         QCOMPARE(u3, 0);
         QCOMPARE(u4, 0);
@@ -2574,18 +2580,88 @@ CARTESIAN COORDINATES (ANGSTROEM)
         auto& colorPrefs = Mol3DColorPreferences::instance();
         const auto savedColorSnap = colorPrefs.snapshot();
 
-        // 1. Verify unified 4x4 icon floating toolbox & zero overflow-prone QToolBar instances
+        // 1. Verify unified 4x4 icon floating toolbox, peer auto-sink windowing, adaptive resizing & zero QToolBar
         ui3d::Mol3DWorkbenchWindow wb(nullptr, true);
         QVERIFY2(wb.findChildren<QToolBar*>().isEmpty(),
                  "Mol3DWorkbenchWindow must not use QToolBar (prevents macOS `>>` QToolBarExtension overflow glitch over QVulkanWindow)");
+        QDialog* toolbox = wb.builderToolboxWindow();
+        QVERIFY(toolbox != nullptr);
+        // Must be an independent peer window (`parentWidget == nullptr`, unpinned by default) so clicking main 3D window sinks it!
+        QCOMPARE(toolbox->parentWidget(), nullptr);
+        QVERIFY(!wb.isToolboxPinned());
+        QVERIFY(!toolbox->windowFlags().testFlag(Qt::WindowStaysOnTopHint));
+        for (QDialog* peerDlg : wb.floatingToolWindows()) {
+            QCOMPARE(peerDlg->parentWidget(), nullptr);
+            QVERIFY(!peerDlg->windowFlags().testFlag(Qt::WindowStaysOnTopHint));
+        }
+
+        // Pin toggle must dynamically set & clear WindowStaysOnTopHint
+        wb.setToolboxPinned(true);
+        QVERIFY(wb.isToolboxPinned());
+        QVERIFY(toolbox->windowFlags().testFlag(Qt::WindowStaysOnTopHint));
+        wb.setToolboxPinned(false);
+        QVERIFY(!wb.isToolboxPinned());
+        QVERIFY(!toolbox->windowFlags().testFlag(Qt::WindowStaysOnTopHint));
+
+        // Adaptive resizing parity with 2D MainWindow (no giant rigid minimum size!)
+        QVERIFY2(wb.minimumWidth() <= 600 && wb.minimumHeight() <= 460,
+                 qPrintable(QStringLiteral("3D workbench minimumSize too rigid: %1x%2")
+                                .arg(wb.minimumWidth()).arg(wb.minimumHeight())));
+        wb.resize(620, 480);
+        QVERIFY(wb.width() <= 640 && wb.height() <= 500);
+        QVERIFY(toolbox->minimumWidth() <= 420 && toolbox->minimumHeight() <= 460);
+        toolbox->resize(420, 480);
+        QVERIFY(toolbox->width() <= 440 && toolbox->height() <= 500);
+        toolbox->resize(900, 820);
+        QVERIFY(toolbox->width() >= 880 && toolbox->height() >= 800);
+
         wb.onShowBuilderPalette();
         int iconTileCount = 0;
-        for (auto* tb : wb.findChildren<QToolButton*>()) {
+        int visualGeomBtnCount = 0;
+        QToolButton* activeVisualGeomBtn = nullptr;
+        for (auto* tb : toolbox->findChildren<QToolButton*>()) {
             if (tb->toolButtonStyle() == Qt::ToolButtonTextUnderIcon && !tb->icon().isNull()) {
                 ++iconTileCount;
+            } else if (tb->toolButtonStyle() == Qt::ToolButtonIconOnly && !tb->icon().isNull()) {
+                ++visualGeomBtnCount;
+                if (tb->styleSheet().contains(QStringLiteral("#E0F2FE"))) {
+                    activeVisualGeomBtn = tb;
+                }
             }
         }
         QCOMPARE(iconTileCount, 16); // Exact 4x4 rounded-square icon grid!
+        QVERIFY2(visualGeomBtnCount >= 4,
+                 qPrintable(QStringLiteral("Expected GV6-style visual coordination fragment buttons for Carbon, got %1")
+                                .arg(visualGeomBtnCount)));
+        // Regression test (Loop 1 P1-2): clicking the ALREADY-SELECTED coordination thumbnail from Delete mode MUST activate BuildSplice!
+        QVERIFY(activeVisualGeomBtn != nullptr);
+        wb.setToolMode(ui3d::Mol3DToolMode::DeleteAtomBond);
+        QCOMPARE(wb.activeToolMode(), ui3d::Mol3DToolMode::DeleteAtomBond);
+        activeVisualGeomBtn->click();
+        QCOMPARE(wb.activeToolMode(), ui3d::Mol3DToolMode::BuildSplice);
+
+        // Adaptive header geometry bounds check (Loop 1 P2-11 & Loop 2 #15): require scroll container, enforce <=582px viewport, zero horizontal clip in ZH+EN!
+        for (auto langPref : {i18n::LanguagePreference::Chinese, i18n::LanguagePreference::English}) {
+            const auto savedLang = i18n::preference();
+            i18n::setPreference(langPref);
+            ui3d::Mol3DWorkbenchWindow wbNarrow(nullptr, true);
+            wbNarrow.resize(580, 440);
+            wbNarrow.show();
+            QCoreApplication::processEvents();
+            auto* hdrScroll = qobject_cast<QScrollArea*>(wbNarrow.topHeaderScrollWidget());
+            QVERIFY2(hdrScroll != nullptr, "Top header scroll area container must exist");
+            const int vpW = hdrScroll->viewport()->width();
+            QVERIFY2(vpW > 400 && vpW <= 582,
+                     qPrintable(QStringLiteral("Expected narrow 580px header viewport width in (400, 582], got %1").arg(vpW)));
+            for (QWidget* child : hdrScroll->widget()->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly)) {
+                if (!child->isVisible()) continue;
+                QVERIFY2(child->geometry().right() <= vpW + 2,
+                         qPrintable(QStringLiteral("Top header control clipped horizontally: right=%1 > viewport=%2")
+                                        .arg(child->geometry().right()).arg(vpW)));
+            }
+            wbNarrow.hide();
+            i18n::setPreference(savedLang);
+        }
 
         // 2. Verify Atom Label formatting (`C` for element label, `(7,C)` when file atom serial index is active on 7th atom)
         Mol3DDocument doc;
@@ -2669,6 +2745,374 @@ CARTESIAN COORDINATES (ANGSTROEM)
         colorPrefs.resetAllElementColors(/*persist=*/false);
         QVERIFY(!colorPrefs.hasCustomElementColor(6, false));
         colorPrefs.restoreSnapshot(savedColorSnap, /*persist=*/false);
+    }
+
+    void testVmdGpuMaterialsCpkAndAdaptiveDialogs() {
+        // 1. Build a compact 3D ethanol/ethane test document with 2 fragments and partial charges
+        Mol3DDocument doc = Builder3DOps::makeElementFragment(6, ElementCoordGeometry::Tetrahedral).fragmentDoc;
+        BuilderFragment3D ohFrag = Builder3DOps::makeElementFragment(8, ElementCoordGeometry::Bent);
+        QVERIFY(Builder3DOps::spliceFragmentOntoDocument(doc, 1, ohFrag));
+        Builder3DOps::assignFragmentIdsByConnectivity(doc);
+        doc.atoms[0].partialCharge = +0.42;
+        doc.atoms[5].partialCharge = -0.58;
+
+        // 2. Verify VMD Classic cyan Carbon coloring, AtomIndex spectrum, Fragment categorical, and CPK / Lines radii
+        ColorRGBA vmdC = Mol3DSceneBatchBuilder::atomColor(
+            doc.atoms[0], Mol3DMaterialPreset::StudioMatte, false, Mol3DColoringMethod::ElementVmd, 0, int(doc.atoms.size()));
+        QVERIFY2(vmdC.r < 0.35f && vmdC.g > 0.65f && vmdC.b > 0.65f,
+                 "VMD Classic Carbon must be signature cyan");
+
+        ColorRGBA idx0 = Mol3DSceneBatchBuilder::atomColor(
+            doc.atoms[0], Mol3DMaterialPreset::StudioMatte, false, Mol3DColoringMethod::AtomIndex, 0, 10);
+        ColorRGBA idx9 = Mol3DSceneBatchBuilder::atomColor(
+            doc.atoms[0], Mol3DMaterialPreset::StudioMatte, false, Mol3DColoringMethod::AtomIndex, 9, 10);
+        QVERIFY(std::abs(idx0.r - idx9.r) + std::abs(idx0.b - idx9.b) > 0.5f);
+
+        const double rCpkDefault = Mol3DSceneBatchBuilder::atomDisplayRadius(6, Mol3DRepresentation::Cpk, 1.0f);
+        const double rCpkBig = Mol3DSceneBatchBuilder::atomDisplayRadius(6, Mol3DRepresentation::Cpk, 1.5f);
+        const double rLines = Mol3DSceneBatchBuilder::atomDisplayRadius(6, Mol3DRepresentation::Lines, 1.0f);
+        QVERIFY(rCpkBig > rCpkDefault * 1.45);
+        QVERIFY(rLines < rCpkDefault * 0.35);
+
+        // 3. Verify exact-first Lines picking (Loop 1 P1-3) and selected-H visibility parity (Loop 1 P2-1)
+        {
+            Mol3DDocument pickDoc;
+            Atom3D fgAtom; fgAtom.atomicNumber = 6; fgAtom.pos = {0.12, 0.0, 2.0};  // Foreground offset by 0.12 A
+            Atom3D bgAtom; bgAtom.atomicNumber = 6; bgAtom.pos = {0.0,  0.0, -2.0}; // Background centered at click
+            Atom3D selH;   selH.atomicNumber = 1;   selH.pos = {-1.8, 0.0, 0.0};    // Selected H when showHydrogens=false
+            pickDoc.atoms = {fgAtom, bgAtom, selH};
+            Mol3DCameraState orthoCam;
+            orthoCam.orthographic = true;
+            orthoCam.pivot = {0.0, 0.0, 0.0};
+            orthoCam.distance = 8.0;
+            const QSize vp(640, 480);
+            QPointF bgPx;
+            QVERIFY(orthoCam.worldToLogicalScreen(bgAtom.pos, vp, bgPx));
+            // At Lines + min sphereScale (0.15 -> rendered radius 0.0054 A), clicking exact bgAtom center MUST pick bgAtom (1), NOT fgAtom (0)!
+            int hitBg = Mol3DSceneBatchBuilder::pickAtom(
+                pickDoc, orthoCam, bgPx, vp, Mol3DRepresentation::Lines, true, 0.15f);
+            QCOMPARE(hitBg, 1);
+
+            QPointF hPx;
+            QVERIFY(orthoCam.worldToLogicalScreen(selH.pos, vp, hPx));
+            std::vector<int> selList = {2};
+            // Hidden H (not selected) is unpickable, while SELECTED H (retained visible by renderer) IS pickable!
+            QCOMPARE(Mol3DSceneBatchBuilder::pickAtom(pickDoc, orthoCam, hPx, vp, Mol3DRepresentation::Cpk, false, 1.0f, nullptr), -1);
+            QCOMPARE(Mol3DSceneBatchBuilder::pickAtom(pickDoc, orthoCam, hPx, vp, Mol3DRepresentation::Cpk, false, 1.0f, &selList), 2);
+
+            // Loop 2 #1: In Lines Delete mode, direct bond midpoint hit MUST beat a 4px atom near-miss!
+            Mol3DDocument delDoc;
+            Atom3D bA; bA.atomicNumber = 6; bA.pos = {-1.5, 0.0, 0.0};
+            Atom3D bB; bB.atomicNumber = 6; bB.pos = {+1.5, 0.0, 0.0};
+            Atom3D nearAtom; nearAtom.atomicNumber = 6; nearAtom.pos = {0.0, 0.055, 0.0}; // ~4 px above bond midpoint (outside Lines atom radius, inside 7px slop)
+            delDoc.atoms = {bA, bB, nearAtom};
+            delDoc.bonds.push_back({1, 0, 1, 1.0, false, false});
+            QPointF midPx;
+            QVERIFY(orthoCam.worldToLogicalScreen({0.0, 0.0, 0.0}, vp, midPx));
+            const Mol3DPickHit delHit = Mol3DSceneBatchBuilder::pickAtomOrBond(
+                delDoc, orthoCam, midPx, vp, Mol3DRepresentation::Lines, true, 1.0f, 1.0f, true);
+            QCOMPARE(delHit.kind, Mol3DPickHit::Kind::Bond);
+            QCOMPARE(delHit.index, 0);
+            QVERIFY(delHit.exact);
+
+            // Loop 2 #4: At 0.25x bondRadiusScale, a BallAndStick double bond has two offset sticks with an empty central gap!
+            Mol3DDocument dblDoc;
+            Atom3D d0; d0.atomicNumber = 6; d0.pos = {-1.5, 0.0, 0.0};
+            Atom3D d1; d1.atomicNumber = 6; d1.pos = {+1.5, 0.0, 0.0};
+            Atom3D bgThruGap; bgThruGap.atomicNumber = 6; bgThruGap.pos = {0.0, 0.0, -2.5};
+            dblDoc.atoms = {d0, d1, bgThruGap};
+            dblDoc.bonds.push_back({1, 0, 1, 2.0, false, false});
+            Mol3DCameraState closeOrtho = orthoCam;
+            closeOrtho.distance = 3.0;
+            QPointF gapPx;
+            QVERIFY(closeOrtho.worldToLogicalScreen({0.0, 0.0, 0.0}, vp, gapPx));
+            // Clicking through the empty central gap between double-bond sticks hits background atom 2 (NOT a phantom center stick)!
+            const Mol3DPickHit gapHit = Mol3DSceneBatchBuilder::pickAtomOrBond(
+                dblDoc, closeOrtho, gapPx, vp, Mol3DRepresentation::BallAndStick, true, 1.0f, 0.25f, true);
+            QCOMPARE(gapHit.kind, Mol3DPickHit::Kind::Atom);
+            QCOMPARE(gapHit.index, 2);
+            QVERIFY(gapHit.exact);
+            // Clicking directly on an offset stick hits double bond 0 exactly!
+            Mol3DRenderBatch dblBatch;
+            Mol3DBuildOptions dblOpts;
+            dblOpts.representation = Mol3DRepresentation::BallAndStick;
+            dblOpts.bondRadiusScale = 0.25f;
+            dblOpts.showMultipleBonds = true;
+            Mol3DSceneBatchBuilder::buildSceneBatch(dblDoc, nullptr, closeOrtho, vp, dblOpts, false, dblBatch);
+            QCOMPARE(dblBatch.cylinders.size(), size_t(2)); // 2 offset sticks (each split-color cylinder)
+            const auto& firstHalf = dblBatch.cylinders.front();
+            Vec3d stickMid{double(firstHalf.p0x + firstHalf.p1x) * 0.5,
+                           double(firstHalf.p0y + firstHalf.p1y) * 0.5,
+                           double(firstHalf.p0z + firstHalf.p1z) * 0.5};
+            QPointF stickPx;
+            QVERIFY(closeOrtho.worldToLogicalScreen(stickMid, vp, stickPx));
+            const Mol3DPickHit stickHit = Mol3DSceneBatchBuilder::pickAtomOrBond(
+                dblDoc, closeOrtho, stickPx, vp, Mol3DRepresentation::BallAndStick, true, 1.0f, 0.25f, true);
+            QCOMPARE(stickHit.kind, Mol3DPickHit::Kind::Bond);
+            QCOMPARE(stickHit.index, 0);
+            QVERIFY(stickHit.exact);
+
+            // Loop 2 #6: Zooming inside a space-filling VDW sphere picks its visible interior exit hit, NOT a distant sphere behind it!
+            Mol3DDocument insideDoc;
+            Atom3D enclosing; enclosing.atomicNumber = 6; enclosing.pos = {0.0, 0.0, -0.5}; // VDW R=1.70 encloses eye at (0,0,0), exit at z=-2.2
+            Atom3D behind;    behind.atomicNumber = 6;    behind.pos = {0.0, 0.0, -5.0};    // Entry at z=-3.3 (behind exit of atom 0!)
+            insideDoc.atoms = {enclosing, behind};
+            Mol3DCameraState insideCam;
+            insideCam.orthographic = false;
+            insideCam.pivot = {0.0, 0.0, -3.0};
+            insideCam.distance = 3.0; // Camera eye at world (0,0,0) looking along -Z
+            const int hitInside = Mol3DSceneBatchBuilder::pickAtom(
+                insideDoc, insideCam, QPointF(vp.width() * 0.5, vp.height() * 0.5), vp,
+                Mol3DRepresentation::VdwSpacefill, true, 1.0f);
+            QCOMPARE(hitInside, 0);
+        }
+
+        // 4. Verify Vulkan 1.2 GPU shader UBO, analytical AO, single-pass translucent bond alpha, interleaved ordering, and fog on transparent PNG
+        Mol3DCameraState cam;
+        cam.fitToDocument(doc);
+        const QSize sz(320, 240);
+
+        auto renderGpuFixed = [&](Mol3DRepresentation rep, Mol3DSurfaceMaterial mat,
+                                  Mol3DColoringMethod col, float fog, bool transparentBg,
+                                  Mol3DRenderBatch& outBatch, OffscreenRender3DTelemetry& outTel) {
+            Mol3DBuildOptions opts;
+            opts.representation = rep;
+            opts.surfaceMaterial = mat;
+            opts.coloringMethod = col;
+            opts.depthFogStrength = fog;
+            opts.sphereScale = 1.15f;
+            opts.bondRadiusScale = 1.10f;
+            Mol3DSceneBatchBuilder::buildSceneBatch(doc, nullptr, cam, sz, opts, transparentBg, outBatch);
+            return VulkanOffscreen3D::renderBatchToImage(outBatch, sz, &outTel);
+        };
+
+        Mol3DRenderBatch bAoChalky, bGoodsell, bGlass, bFogTrans;
+        OffscreenRender3DTelemetry telChalky{}, telGoodsell{}, telGlass{}, telFog{};
+        // Hold representation (`Cpk`) and coloring (`ElementCpk`) strictly constant to prove pure material shader differences on Vulkan GPU!
+        QImage imgChalky = renderGpuFixed(Mol3DRepresentation::Cpk, Mol3DSurfaceMaterial::AOChalky,
+                                          Mol3DColoringMethod::ElementCpk, 0.0f, false, bAoChalky, telChalky);
+        QImage imgGoodsell = renderGpuFixed(Mol3DRepresentation::Cpk, Mol3DSurfaceMaterial::Goodsell,
+                                            Mol3DColoringMethod::ElementCpk, 0.0f, false, bGoodsell, telGoodsell);
+        QImage imgGlass = renderGpuFixed(Mol3DRepresentation::Cpk, Mol3DSurfaceMaterial::Glass,
+                                         Mol3DColoringMethod::ElementCpk, 0.0f, false, bGlass, telGlass);
+        QImage imgFogTrans = renderGpuFixed(Mol3DRepresentation::Cpk, Mol3DSurfaceMaterial::Opaque,
+                                            Mol3DColoringMethod::ElementCpk, 0.85f, true, bFogTrans, telFog);
+
+        QVERIFY(!imgChalky.isNull() && !imgGoodsell.isNull() && !imgGlass.isNull() && !imgFogTrans.isNull());
+        QVERIFY2(telChalky.renderedOnVulkanGpu && telGoodsell.renderedOnVulkanGpu && telGlass.renderedOnVulkanGpu && telFog.renderedOnVulkanGpu,
+                 "VMD material GPU test must execute on Vulkan 1.2 GPU renderer (not silently fall back to CPU)");
+
+        // Analytical GPU AO must be enabled on AOChalky (`vmdMatParams1[1] > 0.7`) and produce per-atom AO values in [0.18, 1.0]
+        QVERIFY(bAoChalky.ubo.vmdMatParams1[1] > 0.70f);
+        QVERIFY(!bAoChalky.spheres.empty());
+        for (const auto& sp : bAoChalky.spheres) {
+            QVERIFY(sp.outlineScale >= 0.17f && sp.outlineScale <= 1.01f);
+        }
+        // Goodsell sets shadingMode == 1 (`vmdMatParams1[3]`), Glass sets opacity < 0.5, Fresnel transMode == 1, AND unified interleaved runs!
+        QCOMPARE(int(std::lround(bGoodsell.ubo.vmdMatParams1[3])), 1);
+        QVERIFY(bGlass.ubo.vmdMatParams0[2] < 0.55f);
+        QVERIFY(bGlass.ubo.vmdMatParams1[2] > 0.5f);
+        QVERIFY(isMoleculeBatchTranslucent(bGlass.ubo));
+        QVERIFY2(!bGlass.translucentMoleculeRuns.empty(), "Translucent Glass batch must emit unified back-to-front draw runs");
+        // Transparent PNG export MUST keep theme fog RGB in `bgAndFogColor.rgb` while clearing background to alpha=0 (Loop 1 P2-3)
+        QVERIFY(bFogTrans.ubo.bgAndFogColor[0] > 0.8f && bFogTrans.ubo.bgAndFogColor[1] > 0.8f);
+        QCOMPARE(imgFogTrans.pixelColor(2, 2).alpha(), 0);
+
+        auto meanAbsDiff = [](const QImage& a, const QImage& b) {
+            double acc = 0.0;
+            const int n = a.width() * a.height();
+            for (int y = 0; y < a.height(); ++y) {
+                for (int x = 0; x < a.width(); ++x) {
+                    const QColor ca = a.pixelColor(x, y);
+                    const QColor cb = b.pixelColor(x, y);
+                    acc += std::abs(ca.red() - cb.red()) + std::abs(ca.green() - cb.green()) + std::abs(ca.blue() - cb.blue());
+                }
+            }
+            return acc / double(std::max(1, n * 3));
+        };
+        QVERIFY2(meanAbsDiff(imgChalky, imgGoodsell) > 0.8, "AOChalky and Goodsell GPU renders (fixed Cpk/ElementCpk) must visibly differ");
+        QVERIFY2(meanAbsDiff(imgChalky, imgGlass) > 0.8, "AOChalky and Glass GPU renders (fixed Cpk/ElementCpk) must visibly differ");
+
+        // 5. Isolated translucent bond alpha test (Loop 1 P1-5): exact single-pass 0.32 alpha (zero 2x double-blending -> 0.538 bug!)
+        {
+            Mol3DDocument bondDoc;
+            Atom3D a0; a0.atomicNumber = 6; a0.pos = {-1.5, 0.0, 0.0};
+            Atom3D a1; a1.atomicNumber = 6; a1.pos = {+1.5, 0.0, 0.0};
+            bondDoc.atoms = {a0, a1};
+            bondDoc.bonds.push_back({1, 0, 1, 1.0, false, false});
+            Mol3DCameraState bCam;
+            bCam.orthographic = true;
+            bCam.pivot = {0.0, 0.0, 0.0};
+            bCam.distance = 6.0;
+            Mol3DBuildOptions bOpts;
+            bOpts.representation = Mol3DRepresentation::Licorice;
+            bOpts.surfaceMaterial = Mol3DSurfaceMaterial::Custom;
+            bOpts.customMaterial = Mol3DCustomMaterialParams::forPreset(Mol3DSurfaceMaterial::Opaque, Mol3DMaterialPreset::StudioMatte);
+            bOpts.customMaterial.opacity = 0.32f;
+            bOpts.customMaterial.fresnelGlass = false;
+            bOpts.bondRadiusScale = 1.4f;
+            Mol3DRenderBatch bondBatch;
+            Mol3DSceneBatchBuilder::buildSceneBatch(bondDoc, nullptr, bCam, QSize(240, 180), bOpts, true, bondBatch);
+            // Keep ONLY the isolated cylinder so spheres don't overlap the center pixel
+            bondBatch.spheres.clear();
+            bondBatch.translucentMoleculeRuns = {{false, 0u, static_cast<uint32_t>(bondBatch.cylinders.size())}};
+            OffscreenRender3DTelemetry bondTel{};
+            QImage bondImg = VulkanOffscreen3D::renderBatchToImage(bondBatch, QSize(240, 180), &bondTel);
+            QVERIFY(bondTel.renderedOnVulkanGpu);
+            const int centerAlpha = bondImg.pixelColor(120, 90).alpha();
+            // Expected ~0.32 * 255 = 82 (double-composited bug produced ~137!)
+            QVERIFY2(centerAlpha >= 66 && centerAlpha <= 98,
+                     qPrintable(QStringLiteral("Expected single-pass translucent bond alpha ~82 (0.32), got %1").arg(centerAlpha)));
+
+            // Also verify software fallback produces clean single-stroke translucent midpoint alpha without bead overlap!
+            QImage swBondImg = VulkanOffscreen3D::renderBatchSoftwareFallback(bondBatch, QSize(240, 180));
+            const int swMidAlpha = swBondImg.pixelColor(120, 90).alpha();
+            QVERIFY2(swMidAlpha >= 66 && swMidAlpha <= 98,
+                     qPrintable(QStringLiteral("Expected single-stroke software bond alpha ~82 (0.32), got %1").arg(swMidAlpha)));
+
+            // Verify opaque mesh BEHIND a translucent Glass sphere blends properly against a single-layer reference (Loop 1 P1-4 & Loop 2 #15)!
+            Mol3DDocument emptyDoc;
+            Mol3DDocument glassDoc;
+            Atom3D frontN; frontN.atomicNumber = 7; frontN.pos = {0.0, 0.0, +1.5}; // Blue Nitrogen in front
+            glassDoc.atoms = {frontN};
+            IsosurfaceMesh3D backRedMesh;
+            backRedMesh.positiveVertices = {
+                {{-3.0f, -3.0f, -1.5f}, {0.0f, 0.0f, 1.0f}, {0.95f, 0.10f, 0.10f, 1.0f}},
+                {{ 3.0f, -3.0f, -1.5f}, {0.0f, 0.0f, 1.0f}, {0.95f, 0.10f, 0.10f, 1.0f}},
+                {{ 0.0f,  3.0f, -1.5f}, {0.0f, 0.0f, 1.0f}, {0.95f, 0.10f, 0.10f, 1.0f}},
+            };
+            backRedMesh.positiveIndices = {0, 1, 2};
+            Mol3DBuildOptions gOpts;
+            gOpts.representation = Mol3DRepresentation::VdwSpacefill;
+            gOpts.surfaceMaterial = Mol3DSurfaceMaterial::Custom;
+            gOpts.customMaterial = Mol3DCustomMaterialParams::forPreset(Mol3DSurfaceMaterial::Opaque, Mol3DMaterialPreset::StudioMatte);
+            gOpts.customMaterial.opacity = 0.50f;
+            gOpts.surfaceTranslucent = false; // Opaque mesh behind translucent Glass sphere!
+            gOpts.surfaceOpacity = 1.0f;
+
+            Mol3DRenderBatch refRedBatch;
+            Mol3DSceneBatchBuilder::buildSceneBatch(emptyDoc, &backRedMesh, bCam, QSize(240, 180), gOpts, false, refRedBatch);
+            OffscreenRender3DTelemetry refTel{};
+            QImage refRedImg = VulkanOffscreen3D::renderBatchToImage(refRedBatch, QSize(240, 180), &refTel);
+            QVERIFY(refTel.renderedOnVulkanGpu);
+            const QColor refPx = refRedImg.pixelColor(120, 90);
+            QVERIFY2(refPx.red() > 160 && refPx.blue() < 60 && refPx.green() < 60,
+                     qPrintable(QStringLiteral("Reference opaque red mesh pixel unexpected: rgb(%1,%2,%3)")
+                                    .arg(refPx.red()).arg(refPx.green()).arg(refPx.blue())));
+
+            Mol3DRenderBatch gBatch;
+            Mol3DSceneBatchBuilder::buildSceneBatch(glassDoc, &backRedMesh, bCam, QSize(240, 180), gOpts, false, gBatch);
+            OffscreenRender3DTelemetry gTel{};
+            QImage gImg = VulkanOffscreen3D::renderBatchToImage(gBatch, QSize(240, 180), &gTel);
+            QVERIFY(gTel.renderedOnVulkanGpu);
+            const QColor midPx = gImg.pixelColor(120, 90);
+            // Must show true blue-over-red blend (blue jumps far above refPx, red stays strong, green stays well below white clear color!)
+            QVERIFY2(midPx.blue() > refPx.blue() + 45 && midPx.red() > 65 && midPx.green() < 150,
+                     qPrintable(QStringLiteral("Expected translucent blue sphere blended OVER opaque red mesh, got rgb(%1,%2,%3) vs ref rgb(%4,%5,%6)")
+                                    .arg(midPx.red()).arg(midPx.green()).arg(midPx.blue())
+                                    .arg(refPx.red()).arg(refPx.green()).arg(refPx.blue())));
+
+            // Loop 2 #7: Rear translucent orbital mesh behind foreground Glass sphere MUST blend behind it, NOT over it!
+            Mol3DBuildOptions tOpts = gOpts;
+            tOpts.surfaceTranslucent = true;
+            tOpts.surfaceOpacity = 0.55f;
+            Mol3DRenderBatch rearMeshBatch;
+            Mol3DSceneBatchBuilder::buildSceneBatch(glassDoc, &backRedMesh, bCam, QSize(240, 180), tOpts, true, rearMeshBatch);
+            QVERIFY2(rearMeshBatch.translucentMeshBehindMolecule, "Rear translucent mesh behind Glass sphere must flag translucentMeshBehindMolecule");
+            OffscreenRender3DTelemetry rearTel{};
+            QImage rearImg = VulkanOffscreen3D::renderBatchToImage(rearMeshBatch, QSize(240, 180), &rearTel);
+            QVERIFY(rearTel.renderedOnVulkanGpu);
+
+            IsosurfaceMesh3D frontRedMesh = backRedMesh;
+            for (auto& v : frontRedMesh.positiveVertices) v.posAngstrom.z = +3.5f;
+            Mol3DRenderBatch frontMeshBatch;
+            Mol3DSceneBatchBuilder::buildSceneBatch(glassDoc, &frontRedMesh, bCam, QSize(240, 180), tOpts, true, frontMeshBatch);
+            QVERIFY(!frontMeshBatch.translucentMeshBehindMolecule);
+            OffscreenRender3DTelemetry frontTel{};
+            QImage frontImg = VulkanOffscreen3D::renderBatchToImage(frontMeshBatch, QSize(240, 180), &frontTel);
+            QVERIFY(frontTel.renderedOnVulkanGpu);
+            const QColor rearPx = rearImg.pixelColor(120, 90);
+            const QColor frontPx = frontImg.pixelColor(120, 90);
+            QVERIFY2(rearPx.blue() > frontPx.blue() + 18 && frontPx.red() > rearPx.red() + 18,
+                     qPrintable(QStringLiteral("Rear vs front translucent mesh ordering failed: rear=rgb(%1,%2,%3) front=rgb(%4,%5,%6)")
+                                    .arg(rearPx.red()).arg(rearPx.green()).arg(rearPx.blue())
+                                    .arg(frontPx.red()).arg(frontPx.green()).arg(frontPx.blue())));
+
+            // Loop 2 #10 & #11: Software fallback must honor ambient/diffuse/shininess AND render radially symmetric Fresnel Glass alpha!
+            Mol3DDocument swDoc;
+            Atom3D swC; swC.atomicNumber = 6; swC.pos = {0.0, 0.0, 0.0};
+            swDoc.atoms = {swC};
+            auto meanOpaqueLum = [](const QImage& img) {
+                double sum = 0.0; int cnt = 0;
+                for (int y = 0; y < img.height(); ++y) {
+                    for (int x = 0; x < img.width(); ++x) {
+                        const QColor c = img.pixelColor(x, y);
+                        if (c.alpha() > 20) { sum += 0.299 * c.red() + 0.587 * c.green() + 0.114 * c.blue(); ++cnt; }
+                    }
+                }
+                return cnt > 0 ? sum / double(cnt) : 0.0;
+            };
+            auto renderSwCustom = [&](const Mol3DCustomMaterialParams& mp, bool customLight, float azDeg) {
+                Mol3DBuildOptions o;
+                o.representation = Mol3DRepresentation::VdwSpacefill;
+                o.surfaceMaterial = Mol3DSurfaceMaterial::Custom;
+                o.customMaterial = mp;
+                o.useCustomLightDir = customLight;
+                o.lightAzimuthDeg = azDeg;
+                o.lightElevationDeg = 5.0f;
+                Mol3DRenderBatch b;
+                Mol3DSceneBatchBuilder::buildSceneBatch(swDoc, nullptr, bCam, QSize(200, 200), o, true, b);
+                return VulkanOffscreen3D::renderBatchSoftwareFallback(b, QSize(200, 200));
+            };
+            Mol3DCustomMaterialParams mpBase = Mol3DCustomMaterialParams::forPreset(Mol3DSurfaceMaterial::Opaque, Mol3DMaterialPreset::StudioMatte);
+            mpBase.specular = 0.0f;
+            Mol3DCustomMaterialParams mpLowAmb = mpBase;  mpLowAmb.ambient = 0.05f; mpLowAmb.diffuse = 0.40f;
+            Mol3DCustomMaterialParams mpHighAmb = mpBase; mpHighAmb.ambient = 0.85f; mpHighAmb.diffuse = 0.40f;
+            QVERIFY(meanOpaqueLum(renderSwCustom(mpHighAmb, false, 0.0f)) > meanOpaqueLum(renderSwCustom(mpLowAmb, false, 0.0f)) + 15.0);
+
+            Mol3DCustomMaterialParams mpLowDiff = mpBase;  mpLowDiff.ambient = 0.10f; mpLowDiff.diffuse = 0.10f;
+            Mol3DCustomMaterialParams mpHighDiff = mpBase; mpHighDiff.ambient = 0.10f; mpHighDiff.diffuse = 1.25f;
+            QVERIFY(meanOpaqueLum(renderSwCustom(mpHighDiff, false, 0.0f)) > meanOpaqueLum(renderSwCustom(mpLowDiff, false, 0.0f)) + 15.0);
+
+            Mol3DCustomMaterialParams mpWideSpec = mpBase;  mpWideSpec.specular = 1.0f; mpWideSpec.shininess = 8.0f;
+            Mol3DCustomMaterialParams mpTightSpec = mpBase; mpTightSpec.specular = 1.0f; mpTightSpec.shininess = 140.0f;
+            QVERIFY(meanAbsDiff(renderSwCustom(mpWideSpec, false, 0.0f), renderSwCustom(mpTightSpec, false, 0.0f)) > 0.5);
+
+            Mol3DCustomMaterialParams mpGlass = Mol3DCustomMaterialParams::forPreset(Mol3DSurfaceMaterial::Glass, Mol3DMaterialPreset::StudioMatte);
+            QImage swGlassPos = renderSwCustom(mpGlass, /*customLight=*/true, /*azDeg=*/+75.0f);
+            QImage swGlassNeg = renderSwCustom(mpGlass, /*customLight=*/true, /*azDeg=*/-75.0f);
+            // Sphere center is at (100.0, 100.0), radPx ~= 74 px: pixels x=33 (center 33.5) and x=166 (center 166.5) are equidistant (66.5 px)
+            const int alphaCtr = swGlassPos.pixelColor(100, 100).alpha();
+            const int alphaL = swGlassPos.pixelColor(33, 100).alpha();
+            const int alphaR = swGlassPos.pixelColor(166, 100).alpha();
+            const int alphaRNeg = swGlassNeg.pixelColor(166, 100).alpha();
+            QVERIFY2(std::abs(alphaL - alphaR) <= 2 && std::abs(alphaR - alphaRNeg) <= 2 && alphaL > alphaCtr + 35,
+                     qPrintable(QStringLiteral("Software Fresnel Glass alpha must be light-independent & rim-bright: center=%1 left=%2 right=%3 rightNeg=%4")
+                                    .arg(alphaCtr).arg(alphaL).arg(alphaR).arg(alphaRNeg)));
+        }
+
+        // 6. Verify Workbench VMD API & adaptive resizing on all secondary 3D dialogs
+        ui3d::Mol3DWorkbenchWindow wb(nullptr, true);
+        wb.setRepresentation(Mol3DRepresentation::Cpk);
+        wb.setSurfaceMaterial(Mol3DSurfaceMaterial::AOShiny);
+        wb.setColoringMethod(Mol3DColoringMethod::ElementVmd);
+        wb.setSphereAndBondScale(1.25f, 0.85f);
+        QCOMPARE(wb.viewOptions().representation, Mol3DRepresentation::Cpk);
+        QCOMPARE(wb.viewOptions().surfaceMaterial, Mol3DSurfaceMaterial::AOShiny);
+        QCOMPARE(wb.viewOptions().coloringMethod, Mol3DColoringMethod::ElementVmd);
+        QVERIFY(std::abs(wb.viewOptions().sphereScale - 1.25f) < 1e-4f);
+        QVERIFY(std::abs(wb.viewOptions().bondRadiusScale - 0.85f) < 1e-4f);
+
+        QDialog* rmDlg = wb.renderMaterialWindow();
+        QVERIFY(rmDlg != nullptr);
+        QCOMPARE(rmDlg->parentWidget(), nullptr);
+        QVERIFY(rmDlg->minimumWidth() <= 400 && rmDlg->minimumHeight() <= 440);
+
+        ui3d::AnalysisPlotsDialog plots(&doc, nullptr);
+        QCOMPARE(plots.parentWidget(), nullptr);
+        QVERIFY(plots.minimumWidth() <= 540 && plots.minimumHeight() <= 420);
+        ui3d::QmInputDialog qm(doc, {0, 1}, QmEngineTarget::Gaussian16);
+        QVERIFY(qm.minimumWidth() <= 580 && qm.minimumHeight() <= 460);
     }
 
     void cleanupTestCase() {

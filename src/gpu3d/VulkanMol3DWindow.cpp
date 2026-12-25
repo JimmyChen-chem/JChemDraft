@@ -4,6 +4,8 @@
 #include "VulkanMol3DWindow.hpp"
 #include "VulkanOffscreen3D.hpp"
 #include "generated_shaders.hpp"
+static_assert(JCHEMDRAFT_GENERATED_SHADERS_SCHEMA == 210,
+              "Stale generated_shaders.hpp ABI detected (expected schema 210 for 304-byte UBO & 6-vertex cylinder quad)");
 
 #include <QCoreApplication>
 #include <QDragEnterEvent>
@@ -190,7 +192,8 @@ public:
         if (!df_) return;
         df_->vkDeviceWaitIdle(dev);
 
-        for (VkPipeline* p : {&pipeSphere_, &pipeCylinder_, &pipeMeshOpaque_, &pipeMeshBack_, &pipeMeshFront_, &pipeHudQuad_}) {
+        for (VkPipeline* p : {&pipeSphere_, &pipeSphereTranslucent_, &pipeCylinder_, &pipeCylinderTranslucent_,
+                              &pipeMeshOpaque_, &pipeMeshBack_, &pipeMeshFront_, &pipeHudQuad_}) {
             if (*p) { df_->vkDestroyPipeline(dev, *p, nullptr); *p = VK_NULL_HANDLE; }
         }
         for (auto& slot : frameSlots_) {
@@ -382,51 +385,117 @@ public:
         df_->vkCmdSetScissor(cmd, 0, 1, &sc);
 
         const bool canBindSceneSet = (pipeLayout_ != VK_NULL_HANDLE && slot.descSet != VK_NULL_HANDLE && uboReady);
+        const bool translucentMol = isMoleculeBatchTranslucent(batch_.ubo);
+        VkPipeline activeSphPipe = (translucentMol && pipeSphereTranslucent_) ? pipeSphereTranslucent_ : pipeSphere_;
+        VkPipeline activeCylPipe = (translucentMol && pipeCylinderTranslucent_) ? pipeCylinderTranslucent_ : pipeCylinder_;
         VkDeviceSize zeroOff = 0;
-        if (canBindSceneSet && spheresReady && pipeSphere_ && slot.spheres.buf) {
-            df_->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeSphere_);
-            df_->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout_, 0, 1, &slot.descSet, 0, nullptr);
-            df_->vkCmdBindVertexBuffers(cmd, 0, 1, &slot.spheres.buf, &zeroOff);
-            df_->vkCmdDraw(cmd, 6, static_cast<uint32_t>(batch_.spheres.size()), 0, 0);
+
+        // Pass 1: All opaque geometry FIRST (depthWrite = true) so opaque surfaces properly occlude translucent passes
+        if (!translucentMol) {
+            if (canBindSceneSet && spheresReady && activeSphPipe && slot.spheres.buf) {
+                df_->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, activeSphPipe);
+                df_->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout_, 0, 1, &slot.descSet, 0, nullptr);
+                df_->vkCmdBindVertexBuffers(cmd, 0, 1, &slot.spheres.buf, &zeroOff);
+                df_->vkCmdDraw(cmd, 6, static_cast<uint32_t>(batch_.spheres.size()), 0, 0);
+            }
+            if (canBindSceneSet && cylindersReady && activeCylPipe && slot.cylinders.buf) {
+                df_->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, activeCylPipe);
+                df_->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout_, 0, 1, &slot.descSet, 0, nullptr);
+                df_->vkCmdBindVertexBuffers(cmd, 0, 1, &slot.cylinders.buf, &zeroOff);
+                df_->vkCmdDraw(cmd, 6, static_cast<uint32_t>(batch_.cylinders.size()), 0, 0);
+            }
         }
-        if (canBindSceneSet && cylindersReady && pipeCylinder_ && slot.cylinders.buf) {
-            df_->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeCylinder_);
+        if (canBindSceneSet && meshReady && !batch_.meshIsTranslucent && pipeMeshOpaque_ &&
+            slot.meshVerts.buf && slot.meshIdx.buf) {
+            df_->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeMeshOpaque_);
             df_->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout_, 0, 1, &slot.descSet, 0, nullptr);
-            df_->vkCmdBindVertexBuffers(cmd, 0, 1, &slot.cylinders.buf, &zeroOff);
-            df_->vkCmdDraw(cmd, 36, static_cast<uint32_t>(batch_.cylinders.size()), 0, 0);
+            df_->vkCmdBindVertexBuffers(cmd, 0, 1, &slot.meshVerts.buf, &zeroOff);
+            df_->vkCmdBindIndexBuffer(cmd, slot.meshIdx.buf, 0, VK_INDEX_TYPE_UINT32);
+            df_->vkCmdDrawIndexed(cmd, static_cast<uint32_t>(batch_.meshIndices.size()), 1, 0, 0, 0);
         }
-        if (canBindSceneSet && meshReady && slot.meshVerts.buf && slot.meshIdx.buf) {
+
+        // Helper for drawing translucent orbital/ESP shells (back-face pass or front-face pass)
+        auto drawTranslucentMeshFaces = [&](bool drawBack, bool drawFront) {
+            if (!canBindSceneSet || !meshReady || !batch_.meshIsTranslucent || !slot.meshVerts.buf || !slot.meshIdx.buf) return;
             df_->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout_, 0, 1, &slot.descSet, 0, nullptr);
             df_->vkCmdBindVertexBuffers(cmd, 0, 1, &slot.meshVerts.buf, &zeroOff);
             df_->vkCmdBindIndexBuffer(cmd, slot.meshIdx.buf, 0, VK_INDEX_TYPE_UINT32);
             uint32_t nIdx = static_cast<uint32_t>(batch_.meshIndices.size());
-            if (!batch_.meshIsTranslucent && pipeMeshOpaque_) {
-                df_->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeMeshOpaque_);
-                df_->vkCmdDrawIndexed(cmd, nIdx, 1, 0, 0, 0);
-            } else {
-                if (pipeMeshBack_) {
-                    df_->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeMeshBack_);
-                    if (batch_.meshShellRanges.size() > 1) {
-                        for (size_t si = 0; si < batch_.meshShellRanges.size(); ++si) {
-                            const auto& rng = batch_.meshShellRanges[si];
-                            df_->vkCmdDrawIndexed(cmd, rng.indexCount, 1, rng.firstIndex, 0, 0);
-                        }
-                    } else {
-                        df_->vkCmdDrawIndexed(cmd, nIdx, 1, 0, 0, 0);
+            if (drawBack && pipeMeshBack_) {
+                df_->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeMeshBack_);
+                if (batch_.meshShellRanges.size() > 1) {
+                    for (size_t si = 0; si < batch_.meshShellRanges.size(); ++si) {
+                        const auto& rng = batch_.meshShellRanges[si];
+                        df_->vkCmdDrawIndexed(cmd, rng.indexCount, 1, rng.firstIndex, 0, 0);
                     }
-                }
-                if (pipeMeshFront_) {
-                    df_->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeMeshFront_);
-                    if (batch_.meshShellRanges.size() > 1) {
-                        for (int si = int(batch_.meshShellRanges.size()) - 1; si >= 0; --si) {
-                            const auto& rng = batch_.meshShellRanges[size_t(si)];
-                            df_->vkCmdDrawIndexed(cmd, rng.indexCount, 1, rng.firstIndex, 0, 0);
-                        }
-                    } else {
-                        df_->vkCmdDrawIndexed(cmd, nIdx, 1, 0, 0, 0);
-                    }
+                } else {
+                    df_->vkCmdDrawIndexed(cmd, nIdx, 1, 0, 0, 0);
                 }
             }
+            if (drawFront && pipeMeshFront_) {
+                df_->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeMeshFront_);
+                if (batch_.meshShellRanges.size() > 1) {
+                    for (int si = int(batch_.meshShellRanges.size()) - 1; si >= 0; --si) {
+                        const auto& rng = batch_.meshShellRanges[size_t(si)];
+                        df_->vkCmdDrawIndexed(cmd, rng.indexCount, 1, rng.firstIndex, 0, 0);
+                    }
+                } else {
+                    df_->vkCmdDrawIndexed(cmd, nIdx, 1, 0, 0, 0);
+                }
+            }
+        };
+
+        // Pass 2a: When both molecule and orbital mesh are translucent, draw rear mesh hemisphere (or entire rear mesh) BEFORE Glass atoms!
+        if (translucentMol && batch_.meshIsTranslucent) {
+            drawTranslucentMeshFaces(true, batch_.translucentMeshBehindMolecule);
+        }
+
+        // Pass 2b: Unified interleaved back-to-front translucent spheres & cylinders (single-pass 6-vert quads, depthWrite = false)
+        if (translucentMol && canBindSceneSet) {
+            df_->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout_, 0, 1, &slot.descSet, 0, nullptr);
+            if (!batch_.translucentMoleculeRuns.empty()) {
+                VkPipeline boundPipe = VK_NULL_HANDLE;
+                for (const auto& run : batch_.translucentMoleculeRuns) {
+                    if (run.instanceCount == 0) continue;
+                    if (run.isSphere) {
+                        if (!spheresReady || !activeSphPipe || !slot.spheres.buf) continue;
+                        if (boundPipe != activeSphPipe) {
+                            df_->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, activeSphPipe);
+                            df_->vkCmdBindVertexBuffers(cmd, 0, 1, &slot.spheres.buf, &zeroOff);
+                            boundPipe = activeSphPipe;
+                        }
+                        df_->vkCmdDraw(cmd, 6, run.instanceCount, 0, run.firstInstance);
+                    } else {
+                        if (!cylindersReady || !activeCylPipe || !slot.cylinders.buf) continue;
+                        if (boundPipe != activeCylPipe) {
+                            df_->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, activeCylPipe);
+                            df_->vkCmdBindVertexBuffers(cmd, 0, 1, &slot.cylinders.buf, &zeroOff);
+                            boundPipe = activeCylPipe;
+                        }
+                        df_->vkCmdDraw(cmd, 6, run.instanceCount, 0, run.firstInstance);
+                    }
+                }
+            } else {
+                if (cylindersReady && activeCylPipe && slot.cylinders.buf) {
+                    df_->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, activeCylPipe);
+                    df_->vkCmdBindVertexBuffers(cmd, 0, 1, &slot.cylinders.buf, &zeroOff);
+                    df_->vkCmdDraw(cmd, 6, static_cast<uint32_t>(batch_.cylinders.size()), 0, 0);
+                }
+                if (spheresReady && activeSphPipe && slot.spheres.buf) {
+                    df_->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, activeSphPipe);
+                    df_->vkCmdBindVertexBuffers(cmd, 0, 1, &slot.spheres.buf, &zeroOff);
+                    df_->vkCmdDraw(cmd, 6, static_cast<uint32_t>(batch_.spheres.size()), 0, 0);
+                }
+            }
+        }
+
+        // Pass 3: Remaining translucent volumetric / orbital / ESP isosurface faces
+        if (translucentMol && batch_.meshIsTranslucent) {
+            if (!batch_.translucentMeshBehindMolecule) {
+                drawTranslucentMeshFaces(false, true);
+            }
+        } else {
+            drawTranslucentMeshFaces(true, true);
         }
 
         if (hudReady && pipeHudQuad_ && hudPipeLayout_) {
@@ -791,7 +860,8 @@ private:
             {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16},
             {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 32}
         };
-        pipeSphere_ = buildDynamicPipeline(sphVs, sphFs, &sphBind, 1, sphAttrs, 3, VK_CULL_MODE_NONE, true, true);
+        pipeSphere_            = buildDynamicPipeline(sphVs, sphFs, &sphBind, 1, sphAttrs, 3, VK_CULL_MODE_NONE, true, true);
+        pipeSphereTranslucent_ = buildDynamicPipeline(sphVs, sphFs, &sphBind, 1, sphAttrs, 3, VK_CULL_MODE_NONE, false, true);
 
         VkVertexInputBindingDescription cylBind{0, sizeof(CylinderImpostorInstance), VK_VERTEX_INPUT_RATE_INSTANCE};
         VkVertexInputAttributeDescription cylAttrs[5] = {
@@ -801,7 +871,8 @@ private:
             {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 48},
             {4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 64}
         };
-        pipeCylinder_ = buildDynamicPipeline(cylVs, cylFs, &cylBind, 1, cylAttrs, 5, VK_CULL_MODE_NONE, true, false);
+        pipeCylinder_            = buildDynamicPipeline(cylVs, cylFs, &cylBind, 1, cylAttrs, 5, VK_CULL_MODE_NONE, true, true);
+        pipeCylinderTranslucent_ = buildDynamicPipeline(cylVs, cylFs, &cylBind, 1, cylAttrs, 5, VK_CULL_MODE_NONE, false, true);
 
         VkVertexInputBindingDescription mshBind{0, sizeof(MeshVertex3D), VK_VERTEX_INPUT_RATE_VERTEX};
         VkVertexInputAttributeDescription mshAttrs[3] = {
@@ -886,7 +957,9 @@ private:
     VkSampler hudSampler_ = VK_NULL_HANDLE;
     VkDescriptorPool descPool_ = VK_NULL_HANDLE;
     VkPipeline pipeSphere_ = VK_NULL_HANDLE;
+    VkPipeline pipeSphereTranslucent_ = VK_NULL_HANDLE;
     VkPipeline pipeCylinder_ = VK_NULL_HANDLE;
+    VkPipeline pipeCylinderTranslucent_ = VK_NULL_HANDLE;
     VkPipeline pipeMeshOpaque_ = VK_NULL_HANDLE;
     VkPipeline pipeMeshBack_ = VK_NULL_HANDLE;
     VkPipeline pipeMeshFront_ = VK_NULL_HANDLE;

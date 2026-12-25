@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-title: "JChemDraft: Native Cross-Platform C++20 and Vulkan SDF 2D Chemical Structure Editor"
+title: "JChemDraft: Native Cross-Platform C++20 and Vulkan 1.2 Suite for 2D Chemical Structure Drawing and 3D Quantum Chemistry Modeling"
 message: "If you use JChemDraft in your research, teaching, or publications, please cite this software using the metadata below."
 type: software
 authors:
@@ -10,14 +10,17 @@ authors:
     email: "jimmy@hajimmy.top"
     website: "https://www.hajimmy.top/jchemdraft"
 version: "2.0.0"
-doi: "10.5281/zenodo.25185178"
+doi: "10.5281/zenodo.25634958"
 identifiers:
   - type: doi
     value: "10.26434/chemrxiv.15013510/v2"
     description: "ChemRxiv Preprint DOI v2 (Preferred Citation)"
   - type: doi
+    value: "10.5281/zenodo.25634958"
+    description: "Zenodo Version DOI for v2.0.0 (https://doi.org/10.5281/zenodo.25634958)"
+  - type: doi
     value: "10.5281/zenodo.25185178"
-    description: "Zenodo Version DOI for v1.0.1 (https://doi.org/10.5281/zenodo.25185178)"
+    description: "Zenodo Version DOI for v1.0.1"
   - type: doi
     value: "10.5281/zenodo.25085638"
     description: "Zenodo Version DOI for v1.0.0"

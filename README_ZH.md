@@ -3,7 +3,7 @@
 **原生跨平台 C++20 与 Vulkan 1.2 二维化学结构机理绘图、三维量子化学建模、GPU 分子轨道/静电势可视化与波谱分析套件**
 
 [![ChemRxiv Preprint](https://img.shields.io/badge/ChemRxiv-10.26434%2Fchemrxiv.15013510%2Fv2-2b6cb0.svg)](https://doi.org/10.26434/chemrxiv.15013510/v2)
-[![Zenodo](https://zenodo.org/badge/DOI/10.5281/zenodo.25185178.svg)](https://doi.org/10.5281/zenodo.25185178)
+[![Zenodo](https://zenodo.org/badge/DOI/10.5281/zenodo.25634958.svg)](https://doi.org/10.5281/zenodo.25634958)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPLv3%2B-blue.svg)](LICENSE)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20MacOS%20arm64%20%7C%20Windows%20x64-brightgreen.svg)](#从源码编译与运行测试)
@@ -11,21 +11,21 @@
 [English README](README.md) | [中文用户手册 (PDF)](docs/manual/JChemDraft_CN_Manual_2.0.0.pdf) | [中文用户手册 (MD)](docs/manual/JChemDraft_CN_Manual_2.0.0.md) | [English Manual (PDF)](docs/manual/JChemDraft_EN_Manual_2.0.0.pdf) | [English Manual (MD)](docs/manual/JChemDraft_EN_Manual_2.0.0.md) | [更新日志](CHANGELOG.md) | [第三方许可声明](THIRD_PARTY_LICENSES.md) | [源码获取说明](SOURCE-AVAILABILITY.md)
 
 <p align="center">
-  <img src="docs/manual/figures/main_window.png" alt="JChemDraft MacOS 版本主界面" width="100%">
+  <img src="docs/manual/figures/main_window.png" alt="JChemDraft 2.0 MacOS 版本主界面" width="100%">
   <br>
-  <sub><b>MacOS 版本主界面</b></sub>
+  <sub><b>MacOS 版本主界面（v2.0.0 — 2D 矢量画布直达 3D Lab 与量子化学工作台）</b></sub>
 </p>
 
 <p align="center">
-  <img src="docs/manual/figures/feature_overview.png" alt="JChemDraft 核心功能总览" width="100%">
+  <img src="docs/manual/figures/feature_overview.png" alt="JChemDraft 2.0 二维界面与核心功能总览" width="100%">
   <br>
-  <sub><b>界面与功能总览</b></sub>
+  <sub><b>2D 界面与核心功能总览</b></sub>
 </p>
 
 <p align="center">
-  <img src="docs/manual/figures/structure_menu.png" alt="JChemDraft 丰富的功能界面" width="93%">
+  <img src="docs/manual/figures/feature_overview_3d.png" alt="JChemDraft 2.0 三维量子化学工作台与 VMD GPU 渲染总览" width="100%">
   <br>
-  <sub><b>丰富的功能界面</b></sub>
+  <sub><b>3D 量子化学工作台与 VMD 风格 GPU 渲染总览</b></sub>
 </p>
 
 ---
@@ -42,8 +42,14 @@
 
 ## v2.0.0 新增特性与重大升级
 
+<p align="center">
+  <img src="docs/manual/figures/feature_overview_toolbox_3d.png" alt="JChemDraft 2.0 自动智能下沉 3D 建模工具箱与可视化配位片段条" width="100%">
+  <br>
+  <sub><b>自动智能下沉 3D 建模工具箱、自适应周期表、可视化配位构型条与金色 Link-Point 3D 预览</b></sub>
+</p>
+
 ### 全栈三维量子化学建模、Vulkan GPU 轨道与波谱分析工作台
-- **一键 2D→3D 保立体构型联动建模（`Ctrl+Shift+3` / `⌘⇧3` 或左侧工具栏醒目 `3D` 按钮）**：圈选任意二维结构（或直接转换整张画布，跨边界切断键自动补氢封端），通过内置解析梯度 UFF 力场在保持 `(R)/(S)` 楔形手性与 `(E)/(Z)` 双键构型的前提下快速生成三维结构，并独立弹出 3D 量子建模工作台窗口。
+- **一键 2D→3D 保立体构型联动建模（`Ctrl+Shift+3` / `⌘⇧3` 或左侧工具栏醒目 `3D Lab` 按钮）**：圈选任意二维结构（或直接转换整张画布，跨边界切断键自动补氢封端），通过内置解析梯度 UFF 力场在保持 `(R)/(S)` 楔形手性与 `(E)/(Z)` 双键构型的前提下快速生成三维结构，并独立弹出 3D 量子建模工作台窗口。
 - **主视口优先架构、浮窗智能下沉（独立置顶图钉）、全 3D 模块自适应拉伸与 `4×4` 圆角图标统一建模工具箱**：三维建模主画布占据 **100% 中央视野**，顶部采用窄屏自动折行、零 `»` 折叠溢出的原生控制栏（集成直达的**查询 / 建模 / 套索 / 删除**快捷模式按钮，窄至 580 px 亦无裁切）。所有 3D 悬浮工具窗（建模工具箱、渲染与材质工作室、坐标编辑器、轨道/波函数浮窗、曲线/光谱窗）均为无父级独立对等窗口，**点击主界面时自动智能下沉不遮挡画布**，并各自提供默认关闭的**置顶窗口（Pin）**图钉开关；整个 3D 模块主窗与全部工具/弹窗均支持与 2D 主界面一致的自由自适应拉伸：
   - **`4×4` 圆角正方形矢量图标统一建模与内坐标（SmartSlide）工具箱**：将 16 项核心操作（查看/测量、**套索框选 `L`**、**套索减选 `Shift+L`**、**全选/清空 `⌘A`/`Esc`**、元素构建、环与基团、键长/键级、角/二面角、智能加氢、去氢工具、鬼原子 `Bq`、删原子/键、力场优化、点群对称、构建分子簇、三维坐标表）与快速选区栏集成于同一悬浮窗，下方联动切换自适应完整 `Z=1–118` 元素周期表（高亮当前选中元素，紧贴下方提供可一键点击的**可视化配位构型片段条**、**常见价态提示卡片**与金色 **Link-Point** 3D 预览小窗）、环系/取代基库、**SmartSlide** 无价态限制键长/键角/二面角/任意键级（`0.0–3.0`）滑块，以及加氢与 **NICS(0) / NICS(1) / NICS($d$) / BSSE `Bq`** 专项面板。
   - **VMD 风格 Vulkan 1.2 GPU 加速渲染、`CPK` / `Lines` 与实时材质工作室**：在 Vulkan 1.2 球/柱/等值面着色器中原生支持 **`CPK`**、**`Lines`**、**`球棍`**、**`棍状 (Licorice)`**、**`空间填充 (VDW)`** 与 **`骨架管状`** 显示模式，实时调节 **`球半径缩放 (Sphere Scale)`**、**`键粗细 (Bond Radius)`**、多重键、氢原子与氢键开关；内置 5 套配色模式（**`元素 CPK`**、**`VMD 经典配色`（青色碳）**、**`部分电荷谱图`**、**`原子序号渐变`**、**`分子片段着色`**）与 **13 套 GPU 表面材质预设**（`AOChalky`、`AOShiny`、`AOEdgy`、`Opaque`、`Glossy`、`HardPlastic`、`BrushedMetal`、`MetallicPastel`、`Edgy`、`EdgyShiny`、`Goodsell`、`Glass`、`Custom`），支持实时调节环境光/漫反射/高光/光泽度/金属感/描边与不透明度、解析邻居立体角 **GPU 环境光遮蔽（AO）**、统一从后到前深度排序的 **Fresnel 角度调制玻璃透明（VMD Glass）**、**深度雾化（Depth Cueing）**及交互式主光源方位角/仰角调节。
@@ -53,55 +59,34 @@
 - **可自由编辑的 Gaussian 16（`.gjf`）与 ORCA 6（`.inp`）输入生成器及广泛输出兼容**：支持导出和解析**笛卡尔 `XYZ`** 与**符号内坐标 `Z-Matrix`**（`* gzmt`），涵盖同位素、多分片 `Fragment=k` 电荷/自旋指定、冻结原子、`ModRedundant`/`%geom` 内坐标约束与柔性扫描、重元素自动 `GenECP`/`def2-ECP` 以及用户可完全自由改写的关键词与脚本文本框；兼容读取 Gaussian/ORCA `.out`/`.log`、`Z-Matrix orientation:`、符号笛卡尔扫描、`QST2/QST3`、刚性/柔性势能面扫描（PES Scan）、IRC 反应路径与 `.hess` 文件。
 - **Opt / IRC / PES / Freq 全功能轨迹播放器、自主偶极矩 `μ` 开关与可调半高全宽（FWHM）波谱**：支持**正放（`1→N`）**、**倒放（`N→1`）**、**往返播放（`1↔N`）**、循环开关、`1–120 FPS` 帧率、`1–50` 帧间隔跳帧、时间轴拖拽与**将当前帧采纳为工作结构**（支持撤销）；顶部工具栏提供由用户自主决定显隐的**`偶极矩 μ`**开关（默认关闭）；支持同位素质量加权 Eckart Hessian 实时重算、沿虚频位移消除过渡态/鞍点虚频，以及可自由设置 **FWHM 半高全宽**的 **IR**、**UV-Vis** 与 **ECD** 光谱展宽与 CSV/PNG 导出。
 
----
-
-## 历史版本亮点（v1.0.1）
-
-### 新增功能
-- **圆弧箭头中点弧度调节手柄**：选中任意预设弯角圆弧箭头（顺/逆时针 `90°`/`120°`/`180°`/`270°`）后，曲线中点将显示交互手柄，可直接拖拽平滑调节整体弯曲弧度与凸向（按住 `Shift` 吸附预设角度）。
-- **文本框自动折行重排（选区拉伸与原位编辑拉伸）**：单独选中画布上的已书写文本框时，拖拽四角或四边即可调整框宽/框高并自动重排文字（不缩放字号，旋转态同步锁定对边/对角）；进入原位文本编辑时，拖拽右侧、底部或右下角手柄可实时调节后续排版换行宽度与高度，并支持 CDXML `WordWrapWidth` 与 `LineStarts` 双向兼容。
-- **多元素原子标签的按元素智能定位电荷与符号**：在多元素原子标签（如 `HI3`、`COOH`、`NH2`）上放置电荷、自由基或孤对电子时，自动按元素识别各个原子并高亮当前悬停目标，避让文字后精准锚定到对应元素；支持在旋转、翻转、增删键及局部拖拽导致基团反向（如 `COOH` ↔ `HOOC`）时自动跟随原目标元素，并兼容标准 CDXML `<graphic GraphicType="Symbol">` 读写。
-
-### 改进与修复
-- **丝滑结束箭头绘制与空白处单击快速释放**：绘制完箭头后立即干净收尾，不再自动框选残留控制点；即便手动选中箭头，在画布空白处单击一次即可快速取消选中与操控状态。
-- **CDXML、框选与预览稳定性修复**：避免外部 CDXML 含 `<represent attribute="Charge"/>` 的符号图形与原子电荷重复显示、保留外部符号缩放尺寸、修正空段落 `LineStarts` 索引、统一继承字体与自动下标开关下的裁剪导出与框选/套索命中范围、修复选中方框内角与外框缩放角手柄优先级冲突，并完善软件画布下共振与可逆平衡箭头的拖拽预览。
-
----
-
-## 历史版本亮点（v1.0.0）
-
-### 新增功能
-- **图片拖入插入、GPU 渲染与旋转/拉伸/裁剪/剪切**：支持拖拽或通过`文件 → 插入图片…`导入 PNG/JPG/BMP/GIF/SVG/TIFF 图像，接入 Vulkan GPU 渲染并兼容 CDXML `<embeddedobject>`、SVG 与 PDF 导出；支持顶部手柄自由旋转（按住 `Shift` 15° 吸附）、四角等比缩放、四边独立拉伸（旋转态对边锁定）、画布原位交互裁剪（`Enter` 确认 / `Esc` 取消 / 完整撤销）及 `Ctrl+X` 剪切复制。
-- **跨窗口与外部程序无缝剪贴板互操作**：支持不同 JChemDraft 窗口间以及与外部化学绘图工具间无缝复制粘贴可编辑结构（CDXML / CDX / MDL），并支持从 PNG `iTXt` 与 SVG `<metadata>` 内嵌数据恢复编辑（双击含内嵌结构的图片即可原位还原）。
-- **顺时针 / 逆时针圆弧箭头与单电子 / 孤对电子推电子箭头**：箭头与原子映射面板扩展为 `3×6`，完整提供顺时针与逆时针 `270°/180°/120°/90°` 圆弧箭头、顺时针/逆时针单电子自由基鱼钩箭头（`•`）与孤对电子双电子推电子箭头（`••`），并支持拖拽按 `Shift` 实时翻转方向。
-- **全对象水平与垂直镜像翻转（`Ctrl+Shift+H` / `Ctrl+Shift+V`）**：水平与垂直镜像翻转全面覆盖非结构元素，包括反应箭头（自动反转圆弧凸向与鱼钩朝向）、钢笔曲线、边框、括号、分子轨道（同步映射 `d`/`f` 相位掩码）、符号、标注、TLC 板（水平翻转自动反转泳道顺序）、投料表与旋转图片。
-- **减少页面、双向滚动条与可配置联网更新检查**：页面管理新增`- 右侧页` / `- 下方页`缩减控制（带内容保护弹窗与 100 页上限），画布新增横纵双向滚动条，并支持启动自动检测与设置面板手动检查 GitHub Releases 更新（接口地址可自定义）。
-
-### 改进与修复
-- **自动补氢支持原位编辑删改**：保留自动补加隐式氢机制的同时，在原子原位文本编辑中支持直接删改显示的氢原子（如过渡态虚线键 `BrH → Br`、`OH/HO → O`、`NH2/H2N → NH`、`15NH2 → 15NH`、带电 `NH3+ → N+`），并通过 CDXML `NumHydrogens` 与 V2000 显式价态无损持久化。
-- **界面布局、CDXML 与导出稳定性修复**：修复打开大型多页 `.cdxml` 文件时右侧抽屉被挤压的问题，修复 180° 半圆弧 CDXML 往返方向一致性，修复剪切/粘贴保留原子映射编号，并加固显存预算、字体边界检测与 PDF/SVG/PNG 导出校验。
+*（v1.x 与 v0.x 历史版本完整更新记录请查阅 [`CHANGELOG.md`](CHANGELOG.md)。）*
 
 ---
 
 ## 核心特性
 
 - **原生多核支持与实例化 Vulkan SDF 渲染**
-  - 单次实例化绘制调用提交化学图元（64 字节/`SdfInstance`，单帧初始缓冲仅占 512 KiB，64 位设备自适应提供至少 2 GiB 显存上限以容纳逾 3,350 万个图元），支持核显统一内存零拷贝与独显缓冲流式策略，并在无 Vulkan 环境下自动回退 `QPainter` 软件画布；
+  - 单次实例化绘制调用提交二维化学图元（64 字节/`SdfInstance`，单帧初始缓冲仅占 512 KiB，64 位设备自适应提供至少 2 GiB 显存上限以容纳逾 3,350 万个图元），支持核显统一内存零拷贝与独显缓冲流式策略，并在无 Vulkan 环境下自动回退 `QPainter` 软件画布；
   - 支持命令行无窗口批量导出（`jchemdraft in.cdxml --export out.svg|pdf|png|jpg`）。
-- **强大的 ChemDraw CDXML 原生双向兼容性**
-  - 无需外部依赖，原生双向解析与写出 `.cdxml` 文档（注：不支持私有二进制 `.cdx`），高精度识别并还原：
-    - **版面、色彩与富文本精度**：精确还原物理 `pt` 坐标与三维 `xyz` 坐标、多页画布网格（`HeightPages`/`WidthPages`）、全局键长线宽与双键间距参数、`<colortable>` RGB 墨水色与原子及化学键高亮底色，以及 `<fonttable>` 字体族、字号、粗斜体与 `<s>` 上下标富文本样式段；
-    - **原子、基团缩写与立体标记精度**：完整识别同位素质量数、形式电荷、跨嵌套 `<fragment>` 继承的可见 `(R)/(S)` 构型与原子编号 `<objecttag>` 标记、`Nickname` 常见基团缩写（如 `Boc`、`OTs`、`CF3`，自动过滤隐藏展开子图避免重影）、多中心配位节点（$\eta^n$ `MultiAttachment`）及可变连接点（`VariableAttachment` / `ExternalConnectionPoint`）；
-    - **键型、机理箭头与矢量着色精度**：精准解析单键、双键、居中双键、三键、芳环与半虚线双键，实楔、虚楔、空心楔、平行虚线、波浪键、前侧加粗透视双键及化学键前后置遮罩层级；完整还原直线、任意弧度电子转移弯箭头、单电子鱼钩箭头、逆合成、空心块、可逆平衡、共振与禁阻（打叉或双斜杠）反应箭头，以及三次贝塞尔开放或闭合曲线、`Solid`/`Shaded`/`Faded` 渐变填充、`<ColoredMolecularArea>` 芳环填色、单双侧方括号/圆括号/花括号及带阴影圆角矩形与椭圆边框。
-- **支持出版级的有机化学格式要求与反应机理绘图**
-  - 完整键型与立体化学工具：单/双/三/芳环、实楔/虚楔/空心/波浪/配位/加粗键；
-  - 弯箭头、鱼钩箭头、逆合成、空心块与可逆平衡箭头；环填充与闭合钢笔曲线阴影/渐隐；可旋转箭头与标注；括号、轨道与支持实时编辑 $R_f$ 的交互式 TLC 薄层色谱板；
-  - 拖页工具（`PanCanvas`）支持直接单击或拖动单个原子或单根化学键，单击空白处或按 `Esc` 取消选中；双击选中连通片段，空白处拖动或双指触控板平动画布。
-- **内置化学信息学与双语支持**
-  - 原生 CIP `(R)/(S)/(E)/(Z)` 构型感知、有理数高斯消元反应配平、一级 ¹H NMR 裂分模拟、由开源 GraalVM Community Edition 预编译为免 Java 原生辅助进程（`jchemdraft-opsin`）的 MIT 协议剑桥 OPSIN 2.9.0 系统化学命名解析器（辅以内置 C++20 词表兜底与反向 IUPAC 命名生成）、14 套期刊排版预设（ACS 1996、Nature、RSC、Wiley、Angewandte Chemie、Science of Synthesis 等）与 25 类共 372 个开源二维模板（例如含严格三配位拓扑校验的 C20/C26/C60/C70 富勒烯笼）；
+- **严格 ChemDraw CDXML 原生双向兼容性**
+  - 无需外部依赖，原生双向解析与严格 DTD 写出 `.cdxml` 文档（注：不支持私有二进制 `.cdx`），高精度还原：
+    - **版面、色彩与富文本自动折行**：精确还原物理 `pt` 坐标与三维 `xyz` 坐标、多页画布网格（`HeightPages`/`WidthPages`）、全局键长线宽与双键间距参数、`<colortable>` RGB 墨水色与高亮底色、`<fonttable>` 富文本样式段及 `<t WordWrapWidth="..." LineStarts="...">` 自动折行宽度；
+    - **原子、符号、基团缩写与立体标记**：完整识别同位素质量数、形式电荷、原位可删改隐式氢（`NumHydrogens`）、多元素标签按元素锚定符号（`HI3`、`COOH` ↔ `HOOC`）、跨嵌套 `<fragment>` 继承的可见 `(R)/(S)` 构型与 `<objecttag>` 原子编号、`Nickname` 基团缩写（`Boc`、`OTs`、`CF3`）、多中心配位节点（$\eta^n$ `MultiAttachment`）及可变连接点；
+    - **键型、机理箭头与矢量着色**：精准解析单/双/居中双/三/芳环与半虚线双键、实/虚/空心楔形键、平行虚线、波浪键、前侧加粗透视双键及前后置遮罩层级；完整还原各类直线/圆弧/弯箭头/鱼钩/逆合成/空心块/可逆平衡/共振/禁阻反应箭头、三次贝塞尔 `Solid`/`Shaded`/`Faded` 渐变填充、`<ColoredMolecularArea>` 芳环填色、方/圆/花括号、阴影圆角方框、嵌入位图（`<embeddedobject>`）及反应投料表。
+- **出版级有机化学绘图、机理箭头与原位交互编辑**
+  - `3×6` 箭头与原子映射面板完整覆盖顺/逆时针 `90°`/`120°`/`180°`/`270°` 圆弧箭头（选中显示**中点弧度调节手柄**，按 `Shift` 吸附预设角度）、顺/逆时针 `1e⁻` 自由基（`•`）与 `2e⁻` 孤对电子（`••`）推电子箭头，以及丝滑收尾与空白处单击即时释放；
+  - **文本框自动折行重排**（画布单选拉伸与原位编辑器拖拽手柄均自动重排文字不缩放字号，旋转态锁定对边）、**多元素原子标签按元素智能定位电荷/符号**、**自动补氢原位可编辑删改**（如 `BrH → Br`、`OH → O`、`NH2 → NH`）以及覆盖全画布对象的**水平/垂直镜像翻转**（`Ctrl+Shift+H` / `Ctrl+Shift+V`，涵盖结构、箭头、曲线、轨道、括号、TLC 板、投料表与旋转图片）；
+  - **拖放 GPU 嵌入图片编辑与跨窗口无缝剪贴板互操作**：支持拖入或插入 PNG/JPG/BMP/GIF/SVG/TIFF 位图经 Vulkan GPU 渲染，自由旋转（`Shift` 15° 吸附）、四角等比缩放、四边独立拉伸与画布原位裁剪；支持跨窗口及外部化学软件可编辑粘贴（CDXML / MDL / MacOS 原生 Cocoa 通道）与 PNG `iTXt` / SVG `<metadata>` 双击原位还原结构；
+  - **交互式实验记录与多页导航**：内置实时计算 $R_f$ 的交互式 **TLC 薄层色谱板**、Vulkan GPU 加速**交互式反应投料表**（全形态箭头识别、约 200 种试剂缩写库、当量/称样/纯度/密度/体积联动与 Word/Excel/ELN 导出）、多页增删（`+`/`- 右侧` 与 `+`/`- 下方`，上限 100 页）、双向联动滚动条及可配置 GitHub Releases 联网更新检查。
+- **内置化学信息学、双向命名与中英双语支持**
+  - 原生 CIP `(R)/(S)/(E)/(Z)` 构型感知、有理数高斯消元反应配平、一级 ¹H NMR 裂分模拟、全周期表（`Z=1–92` + 精确同位素）单同位素精确质量与元素分析、经开源 GraalVM Community Edition 预编译为免 Java 原生辅助进程（`jchemdraft-opsin`）的 MIT 协议剑桥 OPSIN 2.9.0 命名解析器（辅以内置 C++20 词表兜底与 `Ctrl+N` 反向结构转 IUPAC 命名）、14 套期刊排版预设（ACS 1996、Nature、RSC、Wiley、Angewandte Chemie、Science of Synthesis 等）与 25 类共 372 个开源二维模板（含严格三配位拓扑校验的 C20/C26/C60/C70 富勒烯笼）；
   - 内置中英双语界面（`编辑 → 设置…` / `Ctrl+,`）及嵌入式 DejaVu Sans 与 Droid Sans CJK 字体。
-- **更多的内置工具**
-  - 二维整洁化、平面上模拟三维构象扭转、透视旋转、景深阴影、立体构型标定、键前后置遮罩、基团缩写收展、多中心配位、可变连接点、元素与同位素、多肽序列构建、反应配平、逆合成断键、交互式反应投料表与 ELN 导出、氢谱模拟、化合价检查、凯库勒切换、结构翻转、透视倾斜、对齐与分布、系统命名、名称转结构、结构模板库、期刊样式预设、薄层色谱板、分子轨道模板、精确质量分析。
+
+<p align="center">
+  <img src="docs/manual/figures/structure_menu.png" alt="JChemDraft 2.0 结构菜单与内置化学信息学功能" width="80%">
+  <br>
+  <sub><b>丰富的功能界面 — 内置化学信息学、反应工具与 3D 量子建模工作台快捷入口</b></sub>
+</p>
 
 ---
 
@@ -109,15 +94,15 @@
 
 | 格式 | 打开 / 导入 | 保存 / 导出 | 剪贴板复制 | 是否需要 `obabel`？ | 说明 |
 |---|---|---|---|---|---|
-| **CDXML** (`.cdxml`) | 支持（GUI 与 CLI） | 支持（GUI） | 支持（`chemical/x-cdxml`） | 否 | 原生双向 XML 读写，兼容常见 ChemDraw 样式、楔形键、箭头、括号与环阴影。**不支持**二进制 `.cdx`。 |
+| **CDXML** (`.cdxml`) | 支持（GUI 与 CLI） | 支持（GUI） | 支持（`chemical/x-cdxml`） | 否 | 原生双向 XML 读写，兼容常见 ChemDraw 样式、楔形键、箭头、括号、环阴影、嵌入图片与投料表。**不支持**二进制 `.cdx`。 |
 | **MDL V2000 MOL** (`.mol`) | 支持（GUI 与 CLI） | 支持（GUI） | 支持（文本） | 否（仅非 V2000 时回退） | 原生 C++20 V2000 读写，保留楔形键、`M  CHG`、`M  ISO` 与芳香键类型 `4`。 |
 | **MDL SDF** (`.sdf`) | 单条记录（GUI 与 CLI） | 单条记录（GUI） | 支持（文本） | 否（仅非 V2000 时回退） | 仅导入首条分子记录；遇到多记录 SDF 或属性块（`> <...>`）会在 `stderr` 打印明确警告且不保留附加属性。 |
 | **SMILES** | 支持（粘贴/菜单） | 支持 | 支持 | **是** | 通过独立外部 `obabel` 子进程调用 `-ismi -omol --gen2d` / `-imol -ocan`。 |
 | **InChI / InChIKey** | — | — | 支持 | **是** | 仅复制导出，经独立外部 `obabel` 子进程生成。 |
 | **ChemDoodle XML 样式/模板** (`.cds`, `.cdt`) | 支持（样式/模板加载器） | 否 | 否 | 否 | 仅支持 XML `.cds`/`.cdt`；**不支持**通用 ChemDoodle JSON。 |
-| **W3C SVG 1.1** (`.svg`) | 否 | 支持（GUI 与 CLI `--export`） | 支持 | 否 | 文件导出按 **1:1 物理 `pt` 尺寸**输出（`width`/`height` 与 `viewBox` 及期刊键长预设严格一致），文字默认转为 `<path>` 轮廓；剪贴板 SVG 采用 2.4× 演示尺寸便于直接粘贴至文稿或演示的幻灯片中。 |
+| **W3C SVG 1.1** (`.svg`) | 否 | 支持（GUI 与 CLI `--export`） | 支持 | 否 | 文件导出按 **1:1 物理 `pt` 尺寸**输出（`width`/`height` 与 `viewBox` 及期刊键长预设严格一致），文字默认转为 `<path>` 轮廓；剪贴板 SVG 采用 2.4× 演示尺寸便于直接粘贴至文稿或演示幻灯片中。 |
 | **多页矢量 PDF** (`.pdf`) | 否 | 支持（GUI 与 CLI `--export`） | 否 | 否 | 由 Qt `QPdfWriter` 原生按 72 pt/in 输出。 |
-| **位图 PNG / JPG** | 否 | 支持（GUI 与 CLI，最高 1200 DPI） | 支持（4K 的透明底 PNG） | 否 | CLI `--export` 遇到不支持的扩展名（如 `.eps`）将报错并返回非零退出码。 |
+| **位图 PNG / JPG** | 否 | 支持（GUI 与 CLI，最高 1200 DPI） | 支持（4K 透明底 PNG） | 否 | CLI `--export` 遇到不支持的扩展名（如 `.eps`）将报错并返回非零退出码。 |
 | **Gaussian 输入文件** (`.gjf`, `.com`) | 支持（3D 工作台） | 支持（笛卡尔 `XYZ` 与符号 `Z-Matrix`） | 支持（实时文本） | 否 | 支持 `Bq` / `El-Bq` / `X`、`Iso=`、`Fragment=k`、`-1` 冻结标志、`ModRedundant` 约束/扫描、`GenECP`、`geom=connectivity`、符号变量及 `QST2`/`QST3`。 |
 | **ORCA 输入文件** (`.inp`) | 支持（`* xyz` 与 `* gzmt`） | 支持（`* xyz` 与 `* gzmt`） | 支持（实时文本） | 否 | 支持 `DA` / `El:`、`Sym(frag)`、`M = <mass>`、`%pal`、单核 `%maxcore`、`%geom` 0 基约束/扫描及 `def2-ECP`。 |
 | **Gaussian / ORCA 输出与轨迹** (`.out`, `.log`, `.xyz`, `.hess`) | 支持（3D 工作台） | `.xyz` 导出 | — | 否 | 解析 Opt 四项收敛曲线、刚性/柔性 PES Scan、IRC 路径、简正振动模式、解析 `.hess`、Mulliken 电荷、偶极矩及 TD-DFT UV-Vis/ECD 激发态。 |
@@ -126,7 +111,7 @@
 **其他细节说明**：
 - **精确质量**：对常见元素/同位素采用标准 IUPAC 单同位素质量，未收录的罕见同位素使用近似公式；
 - **CIP 构型感知**：配体比较树限制为 7 层以保证复杂环系交互响应；
-- **外部 `obabel` 的调用**：JChemDraft 的内核代码未引用 GPL-2.0-only 的 `obabel`。JChemDraft 原生支持 `.cdxml`/`.mol` 绘图、编辑与 SVG/PDF/PNG 导出，仅仅只有 SMILES/InChI 与 2D/3D 构象布局以及词典命中后的 2D 排布需要调用外部的 `obabel`。
+- **外部 `obabel` 的调用**：JChemDraft 的内核代码未引用 GPL-2.0-only 的 `obabel`。JChemDraft 原生支持 `.cdxml`/`.mol` 绘图、编辑、三维量子建模与 SVG/PDF/PNG 导出，仅在 SMILES/InChI 与 2D/3D 构象布局以及词典命中后的 2D 排布时调用外部 `obabel`。
 
 ---
 
@@ -156,7 +141,7 @@ python3 tools/compile_iupac_lexicon.py --opsin-jar /path/to/opsin-core-2.9.0.jar
 
 ## 参考文献
 
-JChemDraft 的开发参考或集成了以下开源软件、图形学算法与国际纯粹与应用化学联合会（IUPAC）标准规范，特此致谢：
+JChemDraft 的开发构建、集成、兼容或参考借鉴了以下开源软件项目、专业化学软件设计规范、计算算法与国际纯粹与应用化学联合会（IUPAC）标准，特此如实致谢：
 
 1. **OPSIN（系统化学命名解析）**：Lowe, D. M.; Corbett, P. T.; Murray-Rust, P.; Glen, R. C. Chemical Name to Structure: OPSIN, an Open Source Solution. *J. Chem. Inf. Model.* **2011**, *51* (3), 739–753. https://doi.org/10.1021/ci100384d （`MIT` 协议，https://github.com/dan2097/opsin）
 2. **GraalVM Community Edition（免 JVM 原生二进制静态编译）**：Wimmer, C.; Stancu, C.; Hofer, P.; Jovanovic, V.; Wögerer, P.; Kessler, P. B.; Pliss, O.; Würthinger, T. Initialize Once, Start Fast: Application Initialization at Build Time. *Proc. ACM Program. Lang.* **2019**, *3* (OOPSLA), 184. https://doi.org/10.1145/3360610 （OpenJDK GraalVM Community Edition，https://github.com/graalvm/graalvm-ce-builds，`GPL-2.0-only WITH Classpath-exception-2.0`）
@@ -166,6 +151,23 @@ JChemDraft 的开发参考或集成了以下开源软件、图形学算法与国
    - Brecher, J. Graphical Representation of Stereochemical Configuration (IUPAC Recommendations 2006). *Pure Appl. Chem.* **2006**, *78* (10), 1897–1970. https://doi.org/10.1351/pac200678101897
    - Brecher, J. Graphical Representation Standards for Chemical Structure Diagrams (IUPAC Recommendations 2008). *Pure Appl. Chem.* **2008**, *80* (2), 277–410. https://doi.org/10.1351/pac200880020277
 6. **跨平台窗口、GPU 与开源字形基础设施**：Qt 6（https://www.qt.io/，`LGPL-3.0-only` / `GPL-3.0-only`）、Khronos Vulkan 1.2 与 MoltenVK（https://github.com/KhronosGroup/MoltenVK，`Apache-2.0`）、DejaVu Fonts 与 Android Droid Sans Fallback。
+7. **v2.0.0 三维建模与量子化学工作台参考借鉴的开源仓库**：
+   - **ReShiki**（https://github.com/Ameyanagi/ReShiki）——参考了 2D→3D `xTB` 无缝联动及分子轨道/电子密度/ESP 交互式工作流设计。
+   - **GXNU-MolStudio**（https://github.com/houcheng-gxnu/GXNU-MolStudio）——参考了中英双语波函数分析工作台交互布局（能级浏览器、HOMO/LUMO 快速跳转、电荷着色、偶极矩与静电势展示）。
+   - **SEQCROW / AaronTools**（https://github.com/QChASM/SEQCROW）——参考了量子化学输入文件生成器设计（Gaussian/ORCA 任务模板、重元素 ECP 推荐、电荷/自旋奇偶校验、冻结/扫描内坐标）以及环境光遮蔽与轮廓渲染美学。
+   - **Avogadro 2**（https://github.com/OpenChemistry/avogadrolibs）：Hanwell, M. D.; Curtis, D. E.; Lonie, D. C.; Vandermeersch, T.; Zurek, E.; Hutchison, G. R. Avogadro: An Advanced Semantic Chemical Editor, Visualization, and Analysis Platform. *J. Cheminf.* **2012**, *4*, 17. https://doi.org/10.1186/1758-2946-4-17
+8. **分子图形渲染、三维建模交互与波函数分析规范（VMD、GaussView 6 与 Multiwfn）**：
+   - **VMD (Visual Molecular Dynamics)**：Humphrey, W.; Dalke, A.; Schulten, K. VMD: Visual Molecular Dynamics. *J. Mol. Graph.* **1996**, *14* (1), 33–38. https://doi.org/10.1016/0263-7855(96)00018-5 （https://www.ks.uiuc.edu/Research/vmd/）——参考了 `CPK`/`Lines`/`Licorice`/`VDW` 分子表示模式、VMD Classic 青色碳配色、解析光线投射 GPU 着色及 13 套表面材质预设（`AOChalky`、`AOShiny`、`Goodsell`、Fresnel `Glass` 等）。
+   - **GaussView 6**：Dennington, R.; Keith, T. A.; Millam, J. M. *GaussView*, Version 6; Semichem Inc.: Shawnee Mission, KS, 2016（https://gaussian.com/gaussview6/）——参考了可置顶独立悬浮工具窗、可点击可视化配位构型片段条、SmartSlide 内坐标调节滑块及 Gaussian 建模交互习惯。
+   - **Multiwfn**：Lu, T.; Chen, F. Multiwfn: A Multifunctional Wavefunction Analyzer. *J. Comput. Chem.* **2012**, *33* (5), 580–592. https://doi.org/10.1002/jcc.22885 （http://sobereva.com/multiwfn/）——参考了 `formchk`/`orca_2mkl` 波函数插件转换规范、纯球谐基函数归一化与相位约定、静电势曲面评估及可调 FWHM 的 IR/UV-Vis/ECD 光谱展宽方法。
+9. **可选外部半经验引擎与互操作量子化学软件/格式**：
+   - **xTB (`grimme-lab/xtb`)**：Bannwarth, C.; Caldeweyher, E.; Ehlert, S.; Hansen, A.; Pracht, P.; Seibert, J.; Spicher, S.; Grimme, S. Extended Tight-Binding Quantum Chemistry Methods. *WIREs Comput. Mol. Sci.* **2021**, *11* (2), e1493. https://doi.org/10.1002/wcms.1493 （https://github.com/grimme-lab/xtb，可选独立外部 `GFN2-xTB`/`GFN-FF` 子进程引擎）
+   - **Gaussian 16、ORCA 与 Molden 格式**：Frisch, M. J. et al. *Gaussian 16*; Gaussian, Inc.: Wallingford, CT, 2016（https://gaussian.com/）；Neese, F. Software Update: The ORCA Program System—Version 5.0. *WIREs Comput. Mol. Sci.* **2022**, *12* (5), e1606. https://doi.org/10.1002/wcms.1606 （https://orcaforum.kofo.mpg.de/）；Schaftenaar, G.; Noordik, J. H. Molden: A Pre- and Post-Processing Program for Molecular and Electronic Structures. *J. Comput.-Aided Mol. Des.* **2000**, *14* (2), 123–134. https://doi.org/10.1023/A:1008193805436。
+10. **核心三维力场、电子结构、刚体对齐与等值面提取算法**：
+    - **UFF 力场**：Rappé, A. K.; Casewit, C. J.; Colwell, K. S.; Goddard, W. A., III; Skiff, W. M. UFF, a Full Periodic Table Force Field for Molecular Mechanics and Molecular Dynamics Simulations. *J. Am. Chem. Soc.* **1992**, *114* (25), 10024–10035. https://doi.org/10.1021/ja00051a040
+    - **扩展休克尔理论（EHT）与 STO-3G**：Hoffmann, R. An Extended Hückel Theory. I. Hydrocarbons. *J. Chem. Phys.* **1963**, *39* (6), 1397–1412. https://doi.org/10.1063/1.1734456；Hehre, W. J.; Stewart, R. F.; Pople, J. A. Self-Consistent Molecular-Orbital Methods. I. Use of Gaussian Expansions of Slater-Type Atomic Orbitals. *J. Chem. Phys.* **1969**, *51* (6), 2657–2664. https://doi.org/10.1063/1.1672392
+    - **Kabsch $SO(3)$ 刚体对齐与 NeRF 内坐标重构**：Kabsch, W. A Solution for the Best Rotation to Relate Two Sets of Vectors. *Acta Crystallogr. A* **1976**, *32* (5), 922–923. https://doi.org/10.1107/S0567739476001873；Parsons, J.; Holmes, J. B.; Rojas, J. M.; Tsai, J.; Strauss, C. E. M. Practical Conversion from Torsion Space to Cartesian Space for *In Silico* Protein Synthesis. *J. Comput. Chem.* **2005**, *26* (10), 1063–1068. https://doi.org/10.1002/jcc.20237
+    - **四面体等值面提取（Marching Tetrahedra）**：Doi, A.; Koide, A. An Efficient Method of Triangulating Equi-Valued Surfaces by Using Tetrahedral Cells. *IEICE Trans. Inf. Syst.* **1991**, *E74-D* (1), 214–224.
 
 ---
 
@@ -173,7 +175,7 @@ JChemDraft 的开发参考或集成了以下开源软件、图形学算法与国
 
 - **开源协议**：**GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**，完整正文见 [`LICENSE`](LICENSE)，第三方完整许可正文见 [`LICENSES/`](LICENSES/)，组件与独立 `obabel` 及 `jchemdraft-opsin` 边界说明见 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)，二进制发版对应源码政策见 [`SOURCE-AVAILABILITY.md`](SOURCE-AVAILABILITY.md)。
 - **贡献与安全报告**：见 [`CONTRIBUTING.md`](CONTRIBUTING.md) 与 [`SECURITY.md`](SECURITY.md)。
-- **作者**：**Jimmy Chen**（项目介绍页：[www.hajimmy.top/jchemdraft](https://www.hajimmy.top/jchemdraft)），预印本 DOI：[10.26434/chemrxiv.15013510/v2](https://doi.org/10.26434/chemrxiv.15013510/v2)，Zenodo 软件归档：[10.5281/zenodo.25185178](https://doi.org/10.5281/zenodo.25185178)（永久总 DOI：[10.5281/zenodo.24877397](https://doi.org/10.5281/zenodo.24877397)），引用元数据见 [`CITATION.cff`](CITATION.cff)。
+- **作者**：**Jimmy Chen**（项目介绍页：[www.hajimmy.top/jchemdraft](https://www.hajimmy.top/jchemdraft)），预印本 DOI：[10.26434/chemrxiv.15013510/v2](https://doi.org/10.26434/chemrxiv.15013510/v2)，Zenodo 软件归档（v2.0.0）：[10.5281/zenodo.25634958](https://doi.org/10.5281/zenodo.25634958)（永久总 DOI：[10.5281/zenodo.24877397](https://doi.org/10.5281/zenodo.24877397)），引用元数据见 [`CITATION.cff`](CITATION.cff)。
 
 ---
 
@@ -194,16 +196,16 @@ JChemDraft 的开发参考或集成了以下开源软件、图形学算法与国
 }
 ```
 
-**软件归档引用（Zenodo v1.0.1）：**
+**软件归档引用（Zenodo v2.0.0）：**
 
 ```bibtex
 @software{chen2026jchemdraft,
   author       = {Chen, Jingming},
-  title        = {{JChemDraft: Native Cross-Platform C++20 and Vulkan SDF 2D Chemical Structure Editor}},
+  title        = {{JChemDraft: Native Cross-Platform C++20 and Vulkan 1.2 Suite for 2D Chemical Structure Drawing and 3D Quantum Chemistry Modeling}},
   year         = {2026},
   publisher    = {Zenodo},
-  version      = {1.0.1},
-  doi          = {10.5281/zenodo.25185178},
-  url          = {https://doi.org/10.5281/zenodo.25185178}
+  version      = {2.0.0},
+  doi          = {10.5281/zenodo.25634958},
+  url          = {https://doi.org/10.5281/zenodo.25634958}
 }
 ```

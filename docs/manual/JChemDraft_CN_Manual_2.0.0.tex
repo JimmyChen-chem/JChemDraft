@@ -72,7 +72,7 @@
 {\small JChemDraft 界面与核心功能总览}
 \end{minipage}
 \end{center}
-JChemDraft 是一款开源免费（GNU GPL-3.0-or-later）、面向化学从业者或化学教学的结构式绘图软件，目标是让用户能够在主流桌面平台上使用灵活且强大的二维化学结构绘图工具。相较于传统绘图软件，JChemDraft 在渲染性能上更进一步：基于现代 C++20 编写，界面采用 Qt 6，支持 Vulkan 显卡加速；SMILES/InChI 格式转换与 2D/3D 构象排布则通过进程隔离调用外部独立 Open Babel（\texttt{obabel}）命令行工具完成。
+JChemDraft 是一款开源免费（GNU GPL-3.0-or-later）、面向化学科研与教学的原生跨平台桌面套件，将灵活强大的\textbf{二维化学结构式与反应机理绘图}与全栈\textbf{三维量子化学建模、Vulkan GPU 分子轨道/静电势（ESP）渲染及波谱分析工作台}深度融合于一体。软件基于现代 C++20 与 Qt 6 编写，采用双引擎 Vulkan 1.2 显卡加速（无 Vulkan 时自动回退多核软件画布）；SMILES/InChI 格式转换与外部 2D/3D 构象排布则通过进程隔离调用独立 Open Babel（\texttt{obabel}）命令行工具完成。
 
 具备的主要功能有：
 
@@ -111,23 +111,6 @@ Linux 的最低 glibc 版本见 README.txt。注意：后续不一定支持 Wind
 \item \textbf{无价态限制量子建模、完善加氢与鬼原子/虚原子（\texttt{Bq} / \texttt{El-Bq} / \texttt{X}）工具集}：彻底取消常规形式价态上限拦截，支持自由搭建五配位过渡态（\texttt{0.5} 半键）、超价中心、季铵盐与多配位金属络合物；内置开放价态补氢（严格冻结重原子坐标）、无限制追加 \texttt{+1 H}、仅优化氢位置、批量删氢，以及 \texttt{Bq} 放置、\textbf{NICS(0)} 环中心探针、\textbf{NICS(1)/NICS($d$)} 环法向 $\pm d$ 双探针、几何虚原子 \texttt{X} 与含基函数 BSSE 鬼原子 \texttt{El-Bq}（ORCA \texttt{El:}）切换。
 \item \textbf{相机视角 vs. \texttt{Option/\allowbreak{}Alt} 真实三维坐标编辑与 \texttt{Z-Matrix} 双向解析生成}：清晰区分纯相机视角旋转平移与按住 \texttt{Option/\allowbreak{}Alt} 对选中原子或连通片段执行真实三维空间旋转、屏幕平面平移和景深位移；支持实时表格修改 \texttt{XYZ} 或 \texttt{Z-Matrix} 内坐标（原位 NeRF 重构），元数据撤销/重做（同位素、簇编号、冻结标记）完整保留已挂载波函数与轨道等值面；支持导出和读取 Gaussian 16（\texttt{.gjf}）与 ORCA 6（\texttt{.inp}）的笛卡尔和符号 \texttt{Z-Matrix} 文件。
 \item \textbf{Vulkan 1.2 计算着色器分子轨道/电子密度/ESP、插件化波函数、全功能轨迹播放与可调 FWHM 光谱}：硬件计算着色器实时计算分子轨道、总电子密度、自旋密度、多层电子云与静电势（ESP）映射曲面；内置扩展休克尔（EHT）即时轨道预览、外部 \texttt{xtb} 联动与 \texttt{.fchk}/\texttt{.molden}/\texttt{.cube}/\texttt{.chk}/\texttt{.gbw} 插件读取；底部可折叠轨迹播放栏与曲线弹窗同步支持 Opt / IRC / PES Scan / Freq \textbf{正放、倒放、往返播放、循环、\texttt{1–120 FPS} 帧率与 \texttt{1–50} 帧步进间隔}；顶部工具栏提供由用户自主控制的\textbf{偶极矩}开关（默认关闭），并支持可自由调节\textbf{半高全宽（FWHM）}的 IR、UV-Vis 与 ECD 光谱展宽。
-\end{itemize}
-
-\subsection{v1.0.1 主要特性回顾}
-\begin{itemize}\setlength{\itemsep}{0.2ex}
-\item \textbf{箭头绘制即时结束、空白处单击快速释放与圆弧中点弧度调节手柄}：绘制完反应箭头或弯箭头后即刻干净结束，不再自动选中新箭头并残留控制框；即便手动选中箭头，在画布空白处单击一次即可快速取消选中与操控状态。单独选中任意预设角度圆弧箭头（顺/逆时针 \texttt{90°/120°/180°/270°}）后，曲线中点会显示交互调节手柄，拖拽即可平滑跨越弦线两侧调节整体弯曲弧度（按住 \texttt{Shift} 可吸附预设角度）。
-\item \textbf{文本框自动折行重排（画布拉伸与原位编辑拉伸）}：单独选中画布上的已书写文本框时，拖拽四角或四边即可调整框宽与框高并自动折行重排文字，而不放大或缩小字号（旋转状态下同步锁定对角与对边）；多对象框选缩放则继续整体等比缩放字号与框体。进入原位文本编辑时，可拖动文本框右侧、底部及右下角手柄实时调整后续输入的换行宽度与框高，且完整兼容 CDXML \texttt{WordWrapWidth} 与 \texttt{LineStarts} 双向读写。
-\item \textbf{多元素原子标签按元素智能识别放置电荷与符号}：使用电荷、自由基或孤对电子工具悬停在多元素原子标签（如 \texttt{HI\textsubscript{3}}、\texttt{COOH}、\texttt{NH\textsubscript{2}}）上时，程序会按元素智能识别各个原子并高亮当前目标，避让文字后精准锚定到该元素；在旋转、镜像翻转、增删键或局部拖拽导致基团反向（如 \texttt{COOH} $\leftrightarrow$ \texttt{HOOC}）时自动跟随原目标元素，并通过标准 CDXML \texttt{\textless{}graphic GraphicType="Symbol"\textgreater{}} 无损往返。
-\end{itemize}
-
-\subsection{v1.0.0 主要特性回顾}
-\begin{itemize}\setlength{\itemsep}{0.2ex}
-\item \textbf{图片拖入与原位交互编辑}：支持直接拖拽 \texttt{.cdxml}/\texttt{.mol}/\texttt{.sdf}/\texttt{.svg} 或常见位图（PNG/JPG/BMP/GIF/TIFF）至画布，或通过“文件 $\rightarrow$ 插入图片…”插入图像；插入的图片经由 Vulkan GPU 管线渲染，并支持顶部手柄自由旋转（按住 \texttt{Shift} 15° 吸附、右键快捷角度）、四角等比缩放、四边独立拉伸（旋转状态下自动锁定对边）、画布原位裁剪（\texttt{Enter} 确认 / \texttt{Esc} 取消 / 完整撤销）及 \texttt{Ctrl+X}/\texttt{Ctrl+C}/\texttt{Ctrl+V} 剪切复制粘贴，且兼容 CDXML \texttt{\textless{}embeddedobject\textgreater{}}、SVG 与 PDF 导出。
-\item \textbf{跨窗口与外部程序无缝剪贴板互操作}：不同 JChemDraft 窗口间以及与外部化学绘图软件间支持直接复制粘贴可编辑结构（CDXML / MDL），同时支持 PNG \texttt{iTXt} 与 SVG \texttt{\textless{}metadata\textgreater{}} 内嵌结构恢复（双击画布上含内嵌化学结构的图片即可原位拆解为可编辑结构）；macOS 端同步保留原生系统剪贴板图像通道与可编辑 PNG 元数据，兼顾 Keynote/PowerPoint/Word 粘贴与二次还原。
-\item \textbf{自动补氢原位可编辑删改}：在保留元素变更自动补加隐式氢机制的同时，允许在原子原位文本编辑中直接删改自动显示的氢原子（例如将过渡态虚线键上的 \texttt{BrH} 改为 \texttt{Br}，或将 \texttt{OH}/\texttt{NH\textsubscript{2}} 调整为 \texttt{O}/\texttt{NH}），并通过 CDXML \texttt{NumHydrogens} 与 MDL V2000 显式价态持久化保存。
-\item \textbf{顺时针 / 逆时针圆弧箭头与单/双电子推电子箭头}：箭头与原子映射面板扩展为 \texttt{3×6} 布局，完整提供顺时针与逆时针方向的 \texttt{270°/180°/120°/90°} 圆弧箭头，以及顺时针与逆时针单电子鱼钩箭头（\texttt{$\bullet$}）与孤对电子双电子弯箭头（\texttt{$\bullet$$\bullet$}），拖拽绘制时按住 \texttt{Shift} 可实时翻转方向。
-\item \textbf{全对象水平与垂直镜像翻转}：\texttt{Ctrl+Shift+H} 与 \texttt{Ctrl+Shift+V}（及右键菜单）全面支持非结构对象镜像翻转，涵盖反应箭头（自动反转圆弧凸向与鱼钩朝向）、钢笔曲线、边框、括号、分子轨道（含 d/f 相位映射）、电荷符号、文本框、TLC 板（水平翻转同步反转泳道）、投料表及旋转图片。
-\item \textbf{减少页面、双向滚动条、可配置更新检查与布局修复}：右侧面板与页面菜单新增 \texttt{- 右侧} / \texttt{- 下方} 减少页面按钮（移除含内容页面前弹出确认，支持最多 100 页），画布边缘新增横纵双向联动滚动条；设置面板新增基于可配置 GitHub Releases 接口的启动与手动检查更新功能（含国内网络提示）；修复打开大型多页 \texttt{.cdxml} 文档时右侧快捷面板被挤压的问题。
 \end{itemize}
 \section{安装与启动}
 \subsection{Windows}
@@ -519,6 +502,12 @@ TLC 板 & 薄层色谱与实验记录组件 & 绘制 TLC 板（自动算 Rf）�
 \item \textbf{质谱碎片}：质谱工具划过单键，自动画出裂解标记并计算两侧碎片的 m/z。
 \end{itemize}
 \section{化学计算与专题工具}
+\begin{center}
+\begin{minipage}{\linewidth}\centering
+\includegraphics[width=0.68\linewidth]{figures/structure_menu.png}\\[2pt]
+{\small 结构与高阶化学菜单总览（含 3D 量子建模工作台快捷入口）}
+\end{minipage}
+\end{center}
 {\small
 \begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.255\linewidth}>{\raggedright\arraybackslash}p{0.265\linewidth}>{\raggedright\arraybackslash}p{0.424\linewidth}@{}}
 \toprule
@@ -725,6 +714,13 @@ macOS 版的全部功能与快捷键都和上表一致，只是修饰键的略�
 
 JChemDraft 2.0 提供了面向计算化学与有机机理研究的全栈三维分子建模、波函数可视化与波谱分析工作台，打通了从二维结构式到量化输入文件生成、轨迹回放及轨道/光谱后处理的完整闭环。
 
+\begin{center}
+\begin{minipage}{\linewidth}\centering
+\includegraphics[width=\linewidth]{figures/feature_overview_3d.png}\\[2pt]
+{\small JChemDraft 2.0 三维量子化学工作台与 VMD 风格 GPU 渲染总览}
+\end{minipage}
+\end{center}
+
 \subsection{进入 3D 工作台、主视口优先界面与浮窗智能下沉}
 \begin{itemize}\setlength{\itemsep}{0.2ex}
 \item \textbf{从 2D 结构一键进入}：在二维画布上用框选或套索圈定目标结构（若未选中则默认转换当前画布全部结构），点击左侧工具栏底部的醒目 \textbf{\texttt{3D}} 按钮，或按 \texttt{Ctrl+Shift+3}（macOS 为 \texttt{{\keysym ⌘}{\keysym ⇧}3}），程序将保留二维实楔/虚楔手性与顺反双键立体构型，通过内置解析梯度 UFF 力场快速弛豫生成三维坐标，并在新窗口中打开 3D 工作台。跨选区边界被截断的共价键会自动按标准键长补氢封端。
@@ -735,6 +731,12 @@ JChemDraft 2.0 提供了面向计算化学与有机机理研究的全栈三维�
 \end{itemize}
 
 \subsection{自适应元素周期表、可视化配位构型条、连接点预览与无价态限制建模}
+\begin{center}
+\begin{minipage}{\linewidth}\centering
+\includegraphics[width=\linewidth]{figures/feature_overview_toolbox_3d.png}\\[2pt]
+{\small 自动智能下沉 3D 建模工具箱、自适应周期表、可视化配位构型片段条与金色 Link-Point 3D 预览}
+\end{minipage}
+\end{center}
 \begin{itemize}\setlength{\itemsep}{0.2ex}
 \item \textbf{自适应周期表与可点击可视化配位构型片段条}：点击顶部工具栏的\textbf{3D 建模工具箱}或元素按钮（或按 \texttt{B}）打开建模浮窗。完整 \texttt{Z=1–118} 元素周期表（顶部集成无基函数鬼原子 \texttt{Bq} 与几何虚原子 \texttt{X}）会随窗口宽度自适应缩放，并用高对比高亮框标出当前选定元素。紧贴周期表下方提供借鉴经典量子化学界面的\textbf{可视化配位构型片段条}（如碳原子的 \texttt{C}、\texttt{−C≡}、\texttt{=C=}、\texttt{=C<}、芳香、四面体，以及常见过渡金属的平面四方/三角双锥/八面体等），单击构型卡片即可直接切换配位几何并激活拼接模式；下方卡片同步提示该元素的常见价态与连接键级（\texttt{0.0} 无键放置、\texttt{0.5} 过渡态半键、\texttt{1.0} 单键、\texttt{1.5} 芳香/离域键、\texttt{2.0} 双键、\texttt{3.0} 三键）。
 \item \textbf{双视口金色连接点（Golden Link Point）预览}：建模浮窗内置独立的 3D 片段预览小窗（支持切换环系与常见取代基模板）。在预览小窗中单击片段上的任意氢原子或骨架重原子，即可将其设为金色高亮连接锚点；勾选“优先替换目标端基氢”可在点击主视口原子时自动取代端基氢并采样低位阻二面角，勾选“仅原位替换目标原子元素”则保持现有成键拓扑不变直接改变元素种类。
@@ -944,13 +946,25 @@ cp build/jchemdraft ~/Apps/JChemDraft-dev/
 \end{longtable}
 }
 
-\section{致谢与引用}
+\section{致谢、参考文献与引用}
 
-本项目由 Jimmy Chen 独立构思、设计架构、撰写中英文用户手册，并主导全部调试、审查与验证；软件代码实现阶段在作者指导下借助了 Gemini、Claude、GPT 等 AI 编程工具辅助生成，所有功能均经人工复核与自动化回归测试验证。同时感谢实验室的 Ning Gao 师兄参与测试，感谢 Rongchen Liu 提供资金支持。感谢各位用户的使用，如果本项目对您的科研或教学有帮助，\textbf{请优先引用我们的 ChemRxiv 预印本论文（v2）}（详见 \texttt{CITATION.cff}）：
+本项目由 Jimmy Chen 独立构思、设计架构、撰写中英文用户手册，并主导全部调试、审查与验证；软件代码实现阶段在作者指导下借助了 Gemini、Claude、GPT 等 AI 编程工具辅助生成，所有功能均经人工复核与自动化回归测试验证。同时感谢实验室的 Ning Gao 师兄参与测试，感谢 Rongchen Liu 提供资金支持。
+
+\subsection{主要参考软件、开源仓库与核心算法}
+JChemDraft 2.0 的开发集成、兼容或参考借鉴了以下开源仓库、化学软件与算法标准，特此如实致谢（完整 DOI 与文献格式见仓库 \texttt{README\_ZH.md}）：
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{二维绘图、命名与基础框架}：剑桥 \textbf{OPSIN 2.9.0}（\texttt{dan2097/\allowbreak{}opsin}，MIT）、\textbf{GraalVM Community Edition}（免 JVM 原生编译）、\textbf{Open Babel}（独立外部 \texttt{obabel} 子进程，GPL-2.0-only）、Chris Green SDF 矢量渲染（SIGGRAPH 2007）、IUPAC 2006/2008 化学结构图形规范、\textbf{Qt 6}、\textbf{Khronos Vulkan 1.2 / MoltenVK}、DejaVu Fonts 与 Droid Sans Fallback。
+\item \textbf{三维量子化学工作台参考开源仓库}：\textbf{ReShiki}（\texttt{https://\allowbreak{}github.com/\allowbreak{}Ameyanagi/\allowbreak{}ReShiki}，2D$\rightarrow$3D \texttt{xTB} 与轨道/ESP 工作流）、\textbf{GXNU-MolStudio}（\texttt{https://\allowbreak{}github.com/\allowbreak{}houcheng-gxnu/\allowbreak{}GXNU-MolStudio}，双语波函数能级与电荷/ESP 交互设计）、\textbf{SEQCROW / AaronTools}（\texttt{https://\allowbreak{}github.com/\allowbreak{}QChASM/\allowbreak{}SEQCROW}，Gaussian/ORCA 输入模板、ECP 建议与轮廓/AO 渲染思路）以及 \textbf{Avogadro 2}（\texttt{OpenChemistry/\allowbreak{}avogadrolibs}）。
+\item \textbf{分子图形渲染、三维建模与波函数分析规范}：\textbf{VMD}（Visual Molecular Dynamics，\texttt{CPK}/\texttt{Lines}/\texttt{Licorice}/\texttt{VDW} 模式、VMD Classic 配色与 13 套 GPU 表面材质预设）、\textbf{GaussView 6}（可置顶独立悬浮工具窗、可视化配位构型片段条与 SmartSlide 内坐标交互习惯）以及 \textbf{Multiwfn}（\texttt{formchk}/\texttt{orca\_2mkl} 波函数插件规范、纯球谐基组相位与可调 FWHM 光谱展宽）。
+\item \textbf{可选外部引擎、互操作格式与核心算法}：可选外部半经验引擎 \textbf{xTB}（\texttt{grimme-lab/\allowbreak{}xtb}）、\textbf{Gaussian 16} / \textbf{ORCA} / \textbf{Molden} 文件格式规范，以及 \textbf{UFF} 通用力场（Rappé 等，1992）、\textbf{扩展休克尔理论（EHT）与 STO-3G}（Hoffmann，1963；Hehre 等，1969）、\textbf{Kabsch SO(3)} 刚体对齐（Kabsch，1976）、\textbf{NeRF} 内坐标重构（Parsons 等，2005）与 \textbf{Marching Tetrahedra} 四面体等值面提取算法（Doi \& Koide，1991）。
+\end{itemize}
+
+\subsection{引用方式}
+感谢各位用户的使用，如果本项目对您的科研或教学有帮助，\textbf{请优先引用我们的 ChemRxiv 预印本论文（v2）}（详见 \texttt{CITATION.cff}）：
 
 \begin{itemize}\setlength{\itemsep}{0.2ex}
 \item \textbf{推荐优先引用（ChemRxiv Preprint v2）}：Chen, J. (2026). \textit{JChemDraft: A Native Cross-Platform 2D Chemical Structure Editor with Instanced Vulkan SDF Rendering}. ChemRxiv. DOI: \texttt{10.26434/\allowbreak{}chemrxiv.15013510/\allowbreak{}v2}（\texttt{https://\allowbreak{}doi.org/\allowbreak{}10.26434/\allowbreak{}chemrxiv.15013510/\allowbreak{}v2}）。
-\item \textbf{软件归档引用（Zenodo v1.0.1）}：Chen, J. (2026). \textit{JChemDraft: Native Cross-Platform C++20 and Vulkan SDF 2D Chemical Structure Editor} (Version 1.0.1) [Computer software]. Zenodo. DOI: \texttt{10.5281/\allowbreak{}zenodo.25185178}（永久总 DOI：\texttt{10.5281/\allowbreak{}zenodo.24877397}）。
+\item \textbf{软件归档引用（Zenodo v2.0.0）}：Chen, J. (2026). \textit{JChemDraft: Native Cross-Platform C++20 and Vulkan 1.2 Suite for 2D Chemical Structure Drawing and 3D Quantum Chemistry Modeling} (Version 2.0.0) [Computer software]. Zenodo. DOI: \texttt{10.5281/\allowbreak{}zenodo.25634958}（永久总 DOI：\texttt{10.5281/\allowbreak{}zenodo.24877397}）。
 \end{itemize}
 
 如有问题，请联系：\texttt{jimmy@hajimmy.top}。

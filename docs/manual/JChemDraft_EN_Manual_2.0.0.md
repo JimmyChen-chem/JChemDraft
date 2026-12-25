@@ -20,7 +20,7 @@ Copyright © 2026 Jimmy Chen | License: GNU GPL-3.0-or-later | Website: www.haji
 
 Interface and feature overview of JChemDraft.
 
-JChemDraft is a free, open-source application (GNU GPL-3.0-or-later) for drawing chemical structures, designed for practicing chemists and for teaching. It provides a flexible 2D drawing environment across platforms. Its C++20 rendering engine and Qt 6 interface support Vulkan graphics acceleration. Optional SMILES/InChI conversion and 2D/3D coordinate layout invoke the external Open Babel (`obabel`) command-line tool via process isolation.
+JChemDraft is a free, open-source, native cross-platform desktop suite (GNU GPL-3.0-or-later) for practicing chemists and educators, uniting publication-grade **2D chemical structure and reaction-mechanism drawing** with a full-stack **3D quantum chemistry modeling, Vulkan GPU orbital/ESP visualization, and spectroscopy workbench**. Built with C++20 and Qt 6, it pairs dual Vulkan 1.2 GPU engines with automatic multicore software fallbacks; optional SMILES/InChI conversion and external 2D/3D coordinate layout invoke the standalone Open Babel (`obabel`) command-line executable via process isolation.
 
 - **Publication styles.** Apply the built-in ACS 1996, Nature, Science, RSC or Wiley style to set bond lengths, line widths and type sizes in one step.
 - **Copy and paste.** Copy high-resolution vector drawings directly into slides or manuscripts. See the Copy As section for additional export options.
@@ -50,21 +50,6 @@ The Linux package lists its minimum glibc version in README.txt. Ongoing mainten
 - **Unrestricted Quantum Chemistry Building, Hydrogen Toolkit, and Ghost/Dummy (`Bq` / `El-Bq` / `X`) Probes.** Splicing imposes zero formal-valence restrictions so pentacoordinate transition states (`0.5` half-bonds), hypervalent main-group centers, quaternary ammoniums, and organometallic complexes can be assembled freely. Dedicated menus provide open-valence H addition (strictly freezing existing heavy-atom coordinates), unrestricted `+1 H` addition, H-only UFF position cleanup, H stripping, 1-click `Bq` placement, **NICS(0)** ring-centroid `Bq`, **NICS(1)/NICS(d)** ring-plane normal ± d twin `Bq` probes, geometric dummy `X` centroids, and `El-Bq` (ORCA `El:`) counterpoise basis-ghost toggling.
 - **Camera View vs. Real `Option/Alt` 3D Coordinate Editing and Bidirectional `Z-Matrix` I/O.** Clearly separates camera-only orbit/pan/zoom from `Option/Alt`-modified real 3D coordinate rotation, plane translation, and depth shifting on selected atoms or fragments, paired with live cell editing in both Cartesian `XYZ` and Internal `Z-Matrix` formats (exact in-frame NeRF reconstruction; metadata-only undo/redo for isotopes, fragment IDs, and freeze flags preserves attached wavefunctions and orbital surfaces) and Cartesian/`Z-Matrix` export and import for Gaussian 16 (`.gjf`) and ORCA 6 (`.inp`).
 - **Vulkan 1.2 Compute-Shader Orbitals/Density/ESP, Plugin Wavefunctions, Full Trajectory Playback, and Adjustable-FWHM Spectroscopy.** Evaluates molecular orbitals, electron/spin densities, multi-shell clouds, and ESP-mapped surfaces on hardware Vulkan 1.2 compute shaders; includes instant built-in EHT orbital preview, optional `xtb` integration, and plugin loaders for `.fchk`, `.molden`, `.cube`, `.chk`, and `.gbw`; provides synchronized Opt / IRC / PES Scan / Freq playback (**Forward, Reverse, Bounce, Loop, `1–120 FPS`, and `1–50` frame stride**), an autonomous **Dipole μ** visibility toggle (off by default), live isotope Eckart Hessian recomputation, imaginary-mode TS displacement nudging, and broadening-adjustable (**FWHM**) IR, UV-Vis, and ECD spectra.
-
-### Previous Release Highlights (v1.0.1)
-
-- **Smooth Arrow Finish, Instant Blank-Click Release, and Circular-Arc Midpoint Curvature Handle.** Finishing an arrow drag now ends cleanly without auto-selecting the new arrow or leaving sticky selection handles, and explicitly selected arrows deselect on a single click on blank canvas. Selecting any preset circular-arc arrow (CW/CCW `90°/120°/180°/270°`) displays an interactive midpoint handle directly on the curve; dragging it reshapes overall curvature smoothly across both sides of the chord (hold `Shift` to snap to preset sweep angles).
-- **Text Box Word-Wrap Reflow (Canvas Selection and Live Inline Editor).** Dragging the corners or edges of a sole-selected text box on the canvas adjusts box width and height and reflows existing written text without scaling font size (pinning the opposite edge or corner even when rotated), while multi-object selection scaling still scales font size and box geometry proportionally. Dragging the right, bottom, or bottom-right grips inside the live inline editor adjusts wrap width and box height for subsequent typing, with full CDXML `WordWrapWidth` and `LineStarts` interoperability.
-- **Element-Aware Charge and Symbol Targeting on Multi-Element Atom Labels.** Hovering with a charge, radical, or lone-pair tool over multi-element labels (such as `HI₃`, `COOH`, or `NH₂`) identifies each chemical element and highlights the hovered element. Placed symbols anchor collision-free to that specific element, stay attached through rotation, mirroring, bond edits, and bidirectional condensed-group reversals (`COOH` $\leftrightarrow$ `HOOC`), and round-trip via standard CDXML `<graphic GraphicType="Symbol">`.
-
-### Previous Release Highlights (v1.0.0)
-
-- **Drag-and-Drop Import and On-Canvas Image Editing.** Drag `.cdxml`, `.mol`, `.sdf`, `.svg`, or raster images (PNG, JPG, BMP, GIF, TIFF) directly onto the canvas, or insert images via **File → Insert Image…**. Inserted images render through the Vulkan GPU pipeline and support free rotation via the top handle (`Shift` 15° snap and context-menu quick angles), 4-corner proportional scaling, 4-edge independent stretching (opposite-edge pinning when rotated), interactive on-canvas cropping (`Enter` to apply, `Esc` to cancel, full undo), and `Ctrl+X`/`Ctrl+C`/`Ctrl+V` cut, copy, and paste, with CDXML `<embeddedobject>`, SVG, and PDF export compatibility.
-- **Cross-Window and External Clipboard Interoperability.** Copy and paste editable chemistry across JChemDraft windows and external chemical editors (CDXML / MDL), recover embedded structures from PNG `iTXt` and SVG `<metadata>` payloads (double-click embedded-chemistry images on the canvas to unpack them in place), and on macOS publish native Cocoa clipboard images alongside the editable PNG metadata for seamless pasting into Keynote, PowerPoint, and Word.
-- **Editable Auto-Added Hydrogens.** Retains automatic implicit-hydrogen placement while letting you delete or adjust displayed hydrogens directly in the inline atom editor (for example `BrH` → `Br` on a dashed transition-state bond, or `OH` → `O` and `NH₂` → `NH`), persisted via CDXML `NumHydrogens` and MDL V2000 explicit valence.
-- **Clockwise and Counter-Clockwise Arc Arrows and 1e⁻/2e⁻ Pushers.** Expanded the Arrows and Atom Mapping palette to a `3×6` grid offering both clockwise and counter-clockwise `270°/180°/120°/90°` circular arcs and both clockwise and counter-clockwise single-electron (`•`) and lone-pair (`••`) curved pushers, with live `Shift` direction flip while dragging.
-- **Universal Horizontal and Vertical Mirror Flip.** Extended `Ctrl+Shift+H` and `Ctrl+Shift+V` (and the context menu) to mirror non-structure canvas objects—reaction arrows (reversing arc convexity and fishhook handedness), pen curves, frames, brackets, orbitals (including d/f phase masks), symbols, captions, TLC plates (reversing lanes horizontally), stoichiometry tables, and rotated images.
-- **Page Reduction, Bidirectional Scrollbars, Configurable Update Checker, and Layout Fix.** Added `- Right` and `- Below` page-reduction controls (with confirmation before deleting non-empty pages and a 100-page ceiling), synchronized horizontal and vertical canvas scrollbars, startup and manual GitHub Releases update checking in Settings (with configurable endpoint and network hints), and fixed right-sidebar compression when opening large multi-page `.cdxml` files.
 
 ## Installation and startup
 
@@ -414,6 +399,10 @@ Press `Ctrl+Shift+E` to expand abbreviations into full structures. You can also 
 
 ## Chemical calculations and specialist tools
 
+![structure_menu](figures/structure_menu.png)
+
+Structure menu overview, including direct launch into the 3D Quantum Workbench.
+
 | **Tool** | **Where to find it** | **What it does** |
 | --- | --- | --- |
 | Formula and exact mass | Right sidebar / status bar | Displays the molecular formula, exact mass, [M+H]⁺, [M+Na]⁺, molecular weight, and elemental analysis as you draw. Use “Copy data” to copy the results. |
@@ -588,6 +577,10 @@ The same actions are available on macOS. Use these Mac keyboard equivalents for 
 
 JChemDraft 2.0 introduces an integrated 3D molecular modeling, wavefunction visualization, and spectroscopy workbench tailored for computational chemistry and mechanistic research, bridging 2D drawing directly to quantum-chemical input preparation, trajectory inspection, and post-processing.
 
+![feature_overview_3d](figures/feature_overview_3d.png)
+
+Overview of the JChemDraft 2.0 3D Quantum Chemistry Workbench and VMD-style GPU rendering.
+
 ### Launching the 3D Workbench, Main-Viewport-First Interface, and Auto-Sinking Tool Windows
 
 - **One-click 2D-to-3D launch.** Select a 2D molecule or subgraph on the 2D canvas (or leave nothing selected to convert the entire canvas) and click the **`3D`** badge at the bottom of the left tool palette—or press `Ctrl+Shift+3` (`⌘⇧3` on macOS). JChemDraft preserves `(R)/(S)` wedges and `(E)/(Z)` double-bond stereochemistry during analytical UFF 3D embedding, automatically caps any severed boundary bonds with hydrogens, and opens an independent 3D workbench window.
@@ -597,6 +590,10 @@ JChemDraft 2.0 introduces an integrated 3D molecular modeling, wavefunction visu
 - **Freehand Lasso selection, exact picking, right-click `C` / `(7,C)` atom labels, and Color Preferences.** Sweep freehand loops in **Lasso +** (`L`) or **Lasso −** (`Shift+L`) to select or deselect large regions of atoms at once (or use **Select All**, **Invert**, and **Clear**). Clicking, deleting, and lasso selection operate directly on the currently displayed trajectory or vibrational normal-mode frame with exact rendered multiple-bond stick parity, inside-VDW exit-hit support, and depth-prioritized atom vs. bond arbitration so clicking a bond in `Lines` mode never deletes a nearby atom by mistake. Right-click anywhere in the 3D viewport to toggle **Show All Atom Element Labels (`C`)** or **Show File Atom Serial Indices (`(7,C)`)**, and open **Settings → Color** (or **Colors…**) to customize label styling and per-element 3D colors.
 
 ### Adaptive Periodic Table, Visual Coordination Strip, Golden Link-Point Preview, and Unrestricted Building
+
+![feature_overview_toolbox_3d](figures/feature_overview_toolbox_3d.png)
+
+Auto-sinking 3D Modeling Toolbox, adaptive Periodic Table, visual coordination-geometry strip, and golden Link-Point 3D preview.
 
 - **Adaptive Periodic Table and clickable visual coordination-geometry strip.** Click **3D Builder Toolbox** or the active element button on the header bar (or press `B`) to open the Modeling Toolbox. The complete `Z=1–118` Periodic Table (with Ghost `Bq` and Dummy `X` tiles) resizes adaptively with the window and highlights the selected element. Directly beneath the Periodic Table, a clickable **visual coordination-geometry fragment strip** displays the element's common bonding templates (such as carbon `C`, `−C≡`, `=C=`, `=C<`, aromatic, and tetrahedral, or square-planar/trigonal-bipyramidal/octahedral templates for transition metals); clicking any geometry tile immediately selects that fragment and activates Build/Splice mode alongside the live **Common Valences** card and link bond orders from `0.0` (unbonded) and `0.5` (TS half-bond) through `3.0` (triple bond).
 - **3D Golden Link-Point preview.** The Builder window includes a secondary 3D preview viewport for elements, rings, and R-groups. Click any hydrogen or skeletal heavy atom in the preview viewport to mark it as the golden **Link Point**; toggle “Prefer replacing terminal H on target” to substitute a leaving hydrogen with low-steric dihedral sampling, or “Transmute target atom element in place” to mutate an existing atom without adding ligands.
@@ -778,11 +775,24 @@ Run the following commands from the repository root. When updating the manuals, 
 | `python3 docs/manual/tex2md.py` | Updates the Chinese and English Markdown manuals from the TeX masters for the current project version. |
 | `python3 docs/manual/tex2md.py --pdf` | Updates both Markdown manuals and uses XeLaTeX to compile both PDFs from the same masters. |
 
-## Acknowledgements and Citation
+## Acknowledgements, References, and Citation
 
-Jimmy Chen conceived JChemDraft, designed its architecture, authored the Chinese and English user manuals, and directed, debugged, and verified the implementation. AI coding tools (Gemini, Claude, and GPT) were used under the author's direction to assist with code generation; all features were reviewed manually and verified through the automated regression suite. We thank Ning Gao from our lab for testing and Rongchen Liu for financial support. Thank you for using JChemDraft. If it helps your research or teaching, **please cite our ChemRxiv preprint (v2) first** (see also `CITATION.cff`):
+Jimmy Chen conceived JChemDraft, designed its architecture, authored the Chinese and English user manuals, and directed, debugged, and verified the implementation. AI coding tools (Gemini, Claude, and GPT) were used under the author's direction to assist with code generation; all features were reviewed manually and verified through the automated regression suite. We thank Ning Gao from our lab for testing and Rongchen Liu for financial support.
+
+### Referenced Software, Open-Source Repositories, and Core Algorithms
+
+JChemDraft 2.0 builds upon, interfaces with, or draws architectural and scientific inspiration from the following open-source repositories, chemistry software conventions, and foundational algorithms (full bibliographic references with DOIs are listed in `README.md`):
+
+- **2D Drawing, Nomenclature, and Core Infrastructure:** Cambridge **OPSIN 2.9.0** (`dan2097/opsin`, MIT), **GraalVM Community Edition** (ahead-of-time native image compilation), **Open Babel** (standalone external `obabel` subprocess, GPL-2.0-only), Chris Green SDF rendering (SIGGRAPH 2007), IUPAC 2006/2008 graphical standards, **Qt 6**, **Khronos Vulkan 1.2 / MoltenVK**, DejaVu Fonts, and Android Droid Sans Fallback.
+- **Open-Source 3D Modeling and Quantum Workbench Repositories:** **ReShiki** (`https://github.com/Ameyanagi/ReShiki`, 2D→3D `xTB` and orbital/ESP workbench workflows), **GXNU-MolStudio** (`https://github.com/houcheng-gxnu/GXNU-MolStudio`, bilingual MO/charge/ESP workbench ergonomics), **SEQCROW / AaronTools** (`https://github.com/QChASM/SEQCROW`, Gaussian/ORCA input templates, ECP suggestions, and ambient-occlusion/silhouette styling), and **Avogadro 2** (`OpenChemistry/avogadrolibs`).
+- **Molecular Graphics, Interactive Builder, and Wavefunction Conventions:** **VMD** (Visual Molecular Dynamics — `CPK`/`Lines`/`Licorice`/`VDW` display modes, VMD Classic coloring, and the 13 GPU surface material presets), **GaussView 6** (pinnable floating palettes, clickable visual coordination-geometry fragment strips, and SmartSlide internal-coordinate controls), and **Multiwfn** (`formchk`/`orca_2mkl` wavefunction plugin conventions, spherical-harmonic normalization/phase conventions, and adjustable-FWHM spectral broadening).
+- **Optional External Engine, Interoperable Formats, and Core Algorithms:** Optional process-isolated **xTB** (`grimme-lab/xtb`), **Gaussian 16** / **ORCA** / **Molden** format conventions, **UFF** (Rappé et al., 1992), **Extended Hückel Theory (EHT) and STO-3G** (Hoffmann, 1963; Hehre et al., 1969), **Kabsch SO(3)** alignment (Kabsch, 1976), **NeRF** Z-Matrix reconstruction (Parsons et al., 2005), and **Marching Tetrahedra** isosurface extraction (Doi & Koide, 1991).
+
+### How to Cite
+
+Thank you for using JChemDraft. If it helps your research or teaching, **please cite our ChemRxiv preprint (v2) first** (see also `CITATION.cff`):
 
 - **Preferred Citation (ChemRxiv Preprint v2):** Chen, J. (2026). *JChemDraft: A Native Cross-Platform 2D Chemical Structure Editor with Instanced Vulkan SDF Rendering*. ChemRxiv. DOI: `10.26434/chemrxiv.15013510/v2` (`https://doi.org/10.26434/chemrxiv.15013510/v2`).
-- **Software Archive (Zenodo v1.0.1):** Chen, J. (2026). *JChemDraft: Native Cross-Platform C++20 and Vulkan SDF 2D Chemical Structure Editor* (Version 1.0.1) [Computer software]. Zenodo. DOI: `10.5281/zenodo.25185178` (Concept DOI: `10.5281/zenodo.24877397`).
+- **Software Archive (Zenodo v2.0.0):** Chen, J. (2026). *JChemDraft: Native Cross-Platform C++20 and Vulkan 1.2 Suite for 2D Chemical Structure Drawing and 3D Quantum Chemistry Modeling* (Version 2.0.0) [Computer software]. Zenodo. DOI: `10.5281/zenodo.25634958` (Concept DOI: `10.5281/zenodo.24877397`).
 
 For questions, contact Jimmy Chen at `jimmy@hajimmy.top`.

@@ -8,12 +8,12 @@
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20MacOS%20arm64%20%7C%20Windows%20x64-brightgreen.svg)](#building-from-source-and-running-tests)
 
-[中文说明 (README_ZH.md)](README_ZH.md) | [User Manual (EN PDF)](docs/manual/JChemDraft_EN_Manual_2.0.0.pdf) | [User Manual (EN MD)](docs/manual/JChemDraft_EN_Manual_2.0.0.md) | [用户手册 (中文 PDF)](docs/manual/JChemDraft_CN_Manual_2.0.0.pdf) | [用户手册 (中文 MD)](docs/manual/JChemDraft_CN_Manual_2.0.0.md) | [Changelog](CHANGELOG.md) | [Third-Party Licenses](THIRD_PARTY_LICENSES.md) | [Source Availability](SOURCE-AVAILABILITY.md)
+[中文说明 (README_ZH.md)](README_ZH.md) | [User Manual (EN PDF)](docs/manual/JChemDraft_EN_Manual_2.0.1.pdf) | [User Manual (EN MD)](docs/manual/JChemDraft_EN_Manual_2.0.1.md) | [用户手册 (中文 PDF)](docs/manual/JChemDraft_CN_Manual_2.0.1.pdf) | [用户手册 (中文 MD)](docs/manual/JChemDraft_CN_Manual_2.0.1.md) | [Changelog](CHANGELOG.md) | [Third-Party Licenses](THIRD_PARTY_LICENSES.md) | [Source Availability](SOURCE-AVAILABILITY.md)
 
 <p align="center">
   <img src="docs/manual/figures/main_window.png" alt="JChemDraft 2.0 MacOS Main Interface" width="100%">
   <br>
-  <sub><b>MacOS Main Interface (v2.0.0 — 2D Canvas with Direct 3D Lab &amp; Quantum Workbench Launch)</b></sub>
+  <sub><b>MacOS Main Interface (v2.0.1 — 2D Canvas with Direct 3D Lab &amp; Quantum Workbench Launch)</b></sub>
 </p>
 
 <p align="center">
@@ -37,6 +37,12 @@
 Implemented in modern **C++20** with **Qt 6**, JChemDraft pairs a multi-core parallel execution pipeline (`ParallelExecutor`) with two dedicated **Vulkan 1.2** GPU engines (via MoltenVK on MacOS, with automatic multi-core CPU/software fallbacks):
 1. **2D Instanced Vulkan SDF Vector Canvas:** Packs bonds, stereochemical wedges, ring fills, curved arrows, brackets, stoichiometry tables, embedded images, and anti-aliased SDF glyphs into compact 64-byte `SdfInstance` records submitted in a single instanced draw call;
 2. **3D Quantum Chemistry & Orbital Workbench:** Combines analytical ray-cast sphere/cylinder impostors with hardware Vulkan 1.2 compute shaders (`orbital_grid.comp`, `esp_surface.comp`) for real-time Molecular Orbital (MO), Electron Density, Multi-Shell Electron Cloud, and Electrostatic Potential (ESP) isosurfaces, unrestricted 3D fragment/coordination building, editable Cartesian & Internal (`Z-Matrix`) coordinates, Gaussian 16 (`.gjf`) and ORCA 6 (`.inp`) input generation, Opt/IRC/PES/Freq trajectory playback, and FWHM-adjustable IR/UV-Vis/ECD spectroscopy.
+
+---
+
+## What's New in v2.0.1
+
+- **Accurate Formal-Charge & Radical Binding for 2D `⊕` / `⊖` / `•` Graphical Symbols Across SMILES, V2000, CDXML, and 2D→3D:** Floating (`attachedAtomId == 0`) and atom-attached (`attachedAtomId != 0`) circled/plain charge symbols (`⊕`, `⊖`, `+`, `−`), radical dots (`•`), carbenes (`:`), and radical ions (`•+`, `•−`) are now bound directly to effective atomic formal charge and radical electron count across implicit-hydrogen valence calculation, SMILES/InChI export (`[C+]`, `[O-]`, `[OH+]`, `[CH3]`), MDL V2000 `.mol` `M  CHG` & `M  RAD` (`1`/`2`/`3`) round-trip, condensed group expansion (`-COO⊖`, `-CO2⊖`, `-SO3⊖`, `-NMe2⊕`), external CDXML `<graphic GraphicType="Symbol">` / `<represent attribute="Charge|Radical"/>` import (with caption & reaction-`+` disambiguation), molecular formula/mass & reaction balancing, IUPAC naming, and 1-click 2D→3D conversion (preserving exact closed-shell electron counts, net charge, spin multiplicity parity, and 2D visual symbols).
 
 ---
 
@@ -95,7 +101,7 @@ Implemented in modern **C++20** with **Qt 6**, JChemDraft pairs a multi-core par
 | Format | Open / Import | Save / Export | Clipboard Copy | Requires `obabel`? | Notes |
 |---|---|---|---|---|---|
 | **CDXML** (`.cdxml`) | Supported (GUI & CLI) | Supported (GUI) | Supported (`chemical/x-cdxml`) | No | Native bidirectional XML reader/writer supporting common ChemDraw styles, wedges, arrows, brackets, ring shading, images, and stoichiometry tables. Binary `.cdx` is **not** supported. |
-| **MDL V2000 MOL** (`.mol`) | Supported (GUI & CLI) | Supported (GUI) | Supported (text) | No (fallback only for non-V2000) | Native C++20 V2000 reader/writer preserving stereochemical wedges, `M  CHG`, `M  ISO`, and aromatic bond type `4`. |
+| **MDL V2000 MOL** (`.mol`) | Supported (GUI & CLI) | Supported (GUI) | Supported (text) | No (fallback only for non-V2000) | Native C++20 V2000 reader/writer preserving stereochemical wedges, `M  CHG`, `M  RAD`, `M  ISO`, and aromatic bond type `4`. |
 | **MDL SDF** (`.sdf`) | Single record (GUI & CLI) | Single record (GUI) | Supported (text) | No (fallback only for non-V2000) | Imports only the first molecular record; multi-record SDF files or SD data blocks (`> <...>`) emit explicit `stderr` warnings and non-structural fields are not retained. |
 | **SMILES** | Supported (paste / menu) | Supported | Supported | **Yes** | Invokes the standalone external `obabel` subprocess via `-ismi -omol --gen2d` and `-imol -ocan`. |
 | **InChI / InChIKey** | — | — | Supported | **Yes** | Copy-only export generated via the standalone external `obabel` subprocess. |

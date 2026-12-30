@@ -71,6 +71,7 @@ struct Atom {
     uint8_t atomicNumber = 6;
     uint8_t isotope = 0; // 0 = natural; Z=1,isotope=2 -> D; Z=1,isotope=3 -> T
     int8_t charge = 0;
+    uint8_t radicalSpinCode = 0; // 0 = none/from symbols, 1 = V2000 singlet 2e- deficit, 3 = V2000 triplet 2e-
     std::optional<int8_t> explicitHydrogens; // std::nullopt = automatic valence-based H; 0..8 = explicit H count override
     SpecialNodeKind nodeKind = SpecialNodeKind::StandardAtom;
     std::vector<uint32_t> attachmentAtomIds; // Host ring/π atoms for MultiAttachment / VariableAttachment
@@ -605,6 +606,10 @@ public:
     std::vector<uint32_t> neighborAtoms(uint32_t atomId) const;
     std::vector<uint32_t> incidentBonds(uint32_t atomId) const;
     int bondOrderSum(uint32_t atomId) const;
+    uint32_t resolveSymbolHostAtomId(const ChemSymbolAnnotation& sym) const;
+    int effectiveAtomCharge(uint32_t atomId) const;
+    int effectiveAtomRadicalElectrons(uint32_t atomId) const;
+    void ensureSymbolBindingCache() const;
     int implicitHydrogens(uint32_t atomId) const;
     bool hasValenceWarning(uint32_t atomId) const;
 
@@ -664,11 +669,16 @@ public:
     void translateSelection(const GraphSelectionSet& sel, Vec2 delta);
     void scaleSelection(const GraphSelectionSet& sel, Vec2 pivot, float scaleFactor);
     void transformAllObjects(Vec2 srcCenter, float scaleX, float scaleY, float rotRad, Vec2 dstCenter);
-    void rotateAtoms(const std::vector<uint32_t>& atomIds, Vec2 pivot, float radians);
-    void scaleAtoms(const std::vector<uint32_t>& atomIds, Vec2 pivot, float scaleFactor);
-    void tiltPerspectiveY(const std::vector<uint32_t>& atomIds, float yScaleFactor);
-    void flipAtomsHorizontal(const std::vector<uint32_t>& atomIds, float mirrorX);
-    void flipAtomsVertical(const std::vector<uint32_t>& atomIds, float mirrorY);
+    void rotateAtoms(const std::vector<uint32_t>& atomIds, Vec2 pivot, float radians,
+                     const std::unordered_set<uint32_t>* excludeSymbolIds = nullptr);
+    void scaleAtoms(const std::vector<uint32_t>& atomIds, Vec2 pivot, float scaleFactor,
+                    const std::unordered_set<uint32_t>* excludeSymbolIds = nullptr);
+    void tiltPerspectiveY(const std::vector<uint32_t>& atomIds, float yScaleFactor,
+                          const std::unordered_set<uint32_t>* excludeSymbolIds = nullptr);
+    void flipAtomsHorizontal(const std::vector<uint32_t>& atomIds, float mirrorX,
+                             const std::unordered_set<uint32_t>* excludeSymbolIds = nullptr);
+    void flipAtomsVertical(const std::vector<uint32_t>& atomIds, float mirrorY,
+                           const std::unordered_set<uint32_t>* excludeSymbolIds = nullptr);
 
     ChemGraph extractSubgraph(const GraphSelectionSet& sel) const;
     ChemGraph extractSubgraph(const std::vector<uint32_t>& selectedAtoms,
@@ -880,6 +890,48 @@ private:
         }
     };
     LazyBondSpatialGrid bondGrid_;
+
+    struct LazySymbolBindingCache {
+        struct AtomElectronicDelta {
+            int chargeSum = 0;
+            int radicalElectrons = 0;
+        };
+        struct Snapshot {
+            std::unordered_map<uint32_t, AtomElectronicDelta> byAtom;
+            std::unordered_map<uint32_t, uint32_t> hostBySymbol;
+        };
+        mutable std::mutex mtx;
+        mutable std::atomic<uint64_t> readyRev{UINT64_MAX};
+        mutable std::shared_ptr<const Snapshot> snapshot;
+
+        LazySymbolBindingCache() = default;
+        LazySymbolBindingCache(const LazySymbolBindingCache&) noexcept {}
+        LazySymbolBindingCache(LazySymbolBindingCache&&) noexcept {}
+        LazySymbolBindingCache& operator=(const LazySymbolBindingCache&) noexcept {
+            std::lock_guard<std::mutex> lk(mtx);
+            readyRev.store(UINT64_MAX, std::memory_order_release);
+            snapshot.reset();
+            return *this;
+        }
+        LazySymbolBindingCache& operator=(LazySymbolBindingCache&&) noexcept {
+            std::lock_guard<std::mutex> lk(mtx);
+            readyRev.store(UINT64_MAX, std::memory_order_release);
+            snapshot.reset();
+            return *this;
+        }
+    };
+    LazySymbolBindingCache symbolBindingCache_;
+
+    float medianStandardBondLengthPt() const;
+    uint32_t resolveFloatingSymbolHostUncached(
+        const ChemSymbolAnnotation& sym,
+        float refBondPt,
+        const std::unordered_map<uint32_t, LazySymbolBindingCache::AtomElectronicDelta>* accumByAtom,
+        float* outBestScore = nullptr,
+        float* outSecondBestScore = nullptr) const;
+    std::vector<std::pair<uint32_t, uint32_t>> collectResolvedFloatingSymbolsForAtoms(
+        const std::unordered_set<uint32_t>& atomSet,
+        const std::unordered_set<uint32_t>* excludeSymbolIds = nullptr) const;
 };
 
 } // namespace xdc

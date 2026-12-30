@@ -1660,6 +1660,9 @@ BatchBuildStats SceneBatchBuilder::buildInstances(const ChemGraph& graph,
         return (a0 && a0->newmanRingRadiusPt > 0.1f) || (a1 && a1->newmanRingRadiusPt > 0.1f);
     };
 
+    if (!graph.symbols().empty()) {
+        graph.ensureSymbolBindingCache();
+    }
     if (vis.bondIds.size() > 96) {
         graph.ensureBondSpatialGrid();
     }

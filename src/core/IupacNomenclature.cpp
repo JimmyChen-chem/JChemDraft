@@ -2329,6 +2329,7 @@ struct MolView {
         uint8_t z = 6;
         uint8_t isotope = 0;
         int8_t charge = 0;
+        int radical = 0;
         int implicitH = 0;
         std::string cip; // "R", "S", or ""
         uint64_t wlHash = 0;
@@ -2395,7 +2396,8 @@ static MolView buildMolViewComponent(const ChemGraph& g, const std::vector<uint3
         va.origId = aid;
         va.z = a->atomicNumber;
         va.isotope = a->isotope;
-        va.charge = a->charge;
+        va.charge = static_cast<int8_t>(std::clamp(g.effectiveAtomCharge(aid), -4, 4));
+        va.radical = g.effectiveAtomRadicalElectrons(aid);
         va.implicitH = g.implicitHydrogens(aid);
         std::string cip = IoChemBridge::perceiveAtomCIP(g, aid);
         if (cip == "(R)") va.cip = "R";
@@ -2435,7 +2437,7 @@ static MolView buildMolViewComponent(const ChemGraph& g, const std::vector<uint3
         const auto& a = mv.atoms[i];
         uint64_t seed = uint64_t(a.z) * 1000003ULL + uint64_t(a.isotope) * 9176ULL +
                         uint64_t(int(a.charge) + 16) * 313ULL + uint64_t(a.implicitH + 1) * 37ULL +
-                        uint64_t(mv.adj[i].size()) * 7ULL +
+                        uint64_t(a.radical) * 131ULL + uint64_t(mv.adj[i].size()) * 7ULL +
                         (a.cip == "R" ? 1ULL : (a.cip == "S" ? 2ULL : 0ULL));
         h[i] = mix64(seed);
     }
@@ -3603,18 +3605,35 @@ static std::string nameSubtreeAsSubstituent(const MolView& mv,
 static std::string nameComponentMaster(const MolView& mv) {
     if (mv.atoms.empty()) return {};
 
-    // Monoatomic ions / hydrides
+    // Monoatomic ions / hydrides / simple radicals
     if (mv.atoms.size() == 1) {
         const auto& a = mv.atoms[0];
-        if (a.z == 11 && a.charge == +1) return "sodium";
-        if (a.z == 19 && a.charge == +1) return "potassium";
-        if (a.z == 3 && a.charge == +1) return "lithium";
-        if (a.z == 17 && a.charge == -1) return "chloride";
-        if (a.z == 35 && a.charge == -1) return "bromide";
-        if (a.z == 53 && a.charge == -1) return "iodide";
-        if (a.z == 8 && a.charge == 0) return "water";
-        if (a.z == 7 && a.charge == 0) return "ammonia";
-        if (a.z == 6 && a.charge == 0) return "methane";
+        if (a.radical == 0) {
+            if (a.z == 11 && a.charge == +1) return "sodium";
+            if (a.z == 19 && a.charge == +1) return "potassium";
+            if (a.z == 3 && a.charge == +1) return "lithium";
+            if (a.z == 9 && a.charge == -1) return "fluoride";
+            if (a.z == 17 && a.charge == -1) return "chloride";
+            if (a.z == 35 && a.charge == -1) return "bromide";
+            if (a.z == 53 && a.charge == -1) return "iodide";
+            if (a.z == 8 && a.charge == 0 && a.implicitH == 2) return "water";
+            if (a.z == 8 && a.charge == -1 && a.implicitH == 1) return "hydroxide";
+            if (a.z == 8 && a.charge == +1 && a.implicitH == 3) return "oxidanium";
+            if (a.z == 7 && a.charge == 0 && a.implicitH == 3) return "ammonia";
+            if (a.z == 7 && a.charge == +1 && a.implicitH == 4) return "ammonium";
+            if (a.z == 6 && a.charge == 0 && a.implicitH == 4) return "methane";
+            if (a.z == 6 && a.charge == +1 && a.implicitH == 3) return "methylium";
+            if (a.z == 6 && a.charge == -1 && a.implicitH == 3) return "methanide";
+        } else if (a.z == 6 && a.charge == 0 && a.radical == 1 && a.implicitH == 3) {
+            return "methyl";
+        }
+        return {};
+    }
+
+    for (const auto& a : mv.atoms) {
+        if (a.radical != 0 || (a.z == 6 && a.charge != 0)) {
+            return {};
+        }
     }
 
     std::unordered_set<int> allAtoms;
@@ -4515,13 +4534,13 @@ std::string IupacNomenclature::generateNameFromGraph(const ChemGraph& srcGraph,
             const Atom* a = work.findAtom(aid);
             if (!a) continue;
             if (a->nodeKind != SpecialNodeKind::StandardAtom) hasSpecial = true;
-            netCharge += int(a->charge);
+            netCharge += work.effectiveAtomCharge(aid);
         }
         if (hasSpecial) continue;
 
         MolView mv = buildMolViewComponent(work, comp.atomIds);
         std::string nm = nameComponentMaster(mv);
-        if (nm.empty()) continue;
+        if (nm.empty()) return {};
 
         if (netCharge > 0) cations.push_back(nm);
         else if (netCharge < 0) anions.push_back(nm);

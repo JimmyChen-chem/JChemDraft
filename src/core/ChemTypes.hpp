@@ -355,6 +355,45 @@ enum class ChemSymbolKind : uint8_t {
     Asterisk = 11       // * stereocenter / isotopic / excited-state star
 };
 
+constexpr int chemSymbolFormalChargeDelta(ChemSymbolKind kind) noexcept {
+    switch (kind) {
+        case ChemSymbolKind::PlusCircle:
+        case ChemSymbolKind::RadicalCation:
+            return +1;
+        case ChemSymbolKind::MinusCircle:
+        case ChemSymbolKind::RadicalAnion:
+            return -1;
+        default:
+            return 0;
+    }
+}
+
+constexpr int chemSymbolRadicalElectrons(ChemSymbolKind kind) noexcept {
+    switch (kind) {
+        case ChemSymbolKind::RadicalDot:
+        case ChemSymbolKind::RadicalCation:
+        case ChemSymbolKind::RadicalAnion:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+constexpr bool chemSymbolBindsToAtom(ChemSymbolKind kind) noexcept {
+    switch (kind) {
+        case ChemSymbolKind::PlusCircle:
+        case ChemSymbolKind::MinusCircle:
+        case ChemSymbolKind::RadicalDot:
+        case ChemSymbolKind::LonePairDots:
+        case ChemSymbolKind::RadicalCation:
+        case ChemSymbolKind::RadicalAnion:
+        case ChemSymbolKind::LonePairBar:
+            return true;
+        default:
+            return false;
+    }
+}
+
 // Exact circular arc geometry from chord P0 -> P1 with central sweep angle `sweepRad` in (0, 2π)
 struct CircularArcGeom {
     Vec2 center{};

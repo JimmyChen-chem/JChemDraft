@@ -1361,7 +1361,8 @@ int Builder3DOps::addHydrogensValenceFill(Mol3DDocument& doc,
             if (bi >= 0 && doc.bonds[size_t(bi)].isAromatic) hasArom = true;
             curBoSum += (bi >= 0) ? (doc.bonds[size_t(bi)].isAromatic ? 1.5 : doc.bonds[size_t(bi)].order) : 1.0;
         }
-        int missingH = expectedImplicitHydrogenTarget3D(z, doc.atoms[i].formalCharge, curBoSum, hasArom);
+        int missingH = std::max(0, expectedImplicitHydrogenTarget3D(z, doc.atoms[i].formalCharge, curBoSum, hasArom) -
+                                   std::max(0, doc.atoms[i].radicalElectrons));
         if (missingH <= 0) continue;
 
         double rXH = elementInfo3D(z).covalentRadiusAng + 0.32;
@@ -2080,6 +2081,7 @@ int Builder3DOps::buildMolecularCluster(Mol3DDocument& doc, const ClusterBuildOp
                     doc.atoms[size_t(ni)].fragmentId = maxFragId;
                     doc.atoms[size_t(ni)].customLabel = sa.customLabel;
                     doc.atoms[size_t(ni)].isGhost = sa.isGhost;
+                    doc.atoms[size_t(ni)].radicalElectrons = sa.radicalElectrons;
                 }
                 // Preserve ONLY intramolecular covalent bonds inside this monomer (NEVER rebond globally across cluster!)
                 for (const auto& sb : monomer.bonds) {

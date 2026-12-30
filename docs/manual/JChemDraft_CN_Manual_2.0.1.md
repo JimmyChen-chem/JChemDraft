@@ -2,7 +2,7 @@
 
 # JChemDraft 用户手册
 
-Version: 2.0.0
+Version: 2.0.1
 
 By Jimmy Chen
 
@@ -37,11 +37,16 @@ JChemDraft 是一款开源免费（GNU GPL-3.0-or-later）、面向化学科研�
 
 | **平台** | **安装包** | **最低要求** |
 | --- | --- | --- |
-| Windows | `JChemDraft-2.0.0-Windows-x86_64-Setup.exe` | 64 位 Windows 10 / 11 |
-| macOS | `JChemDraft-2.0.0-macOS-arm64.dmg` | Apple Silicon（M1 及以后），macOS 14 或更高版本 |
-| Linux | `JChemDraft-2.0.0-Linux-x86_64.tar.gz` | x86_64，X11 或 Wayland，glibc 版本见包内说明 |
+| Windows | `JChemDraft-2.0.1-Windows-x86_64-Setup.exe` | 64 位 Windows 10 / 11 |
+| macOS | `JChemDraft-2.0.1-macOS-arm64.dmg` | Apple Silicon（M1 及以后），macOS 14 或更高版本 |
+| Linux | `JChemDraft-2.0.1-Linux-x86_64.tar.gz` | x86_64，X11 或 Wayland，glibc 版本见包内说明 |
 
 Linux 的最低 glibc 版本见 README.txt。注意：后续不一定支持 Windows 版本更新，仅维护 Linux 和 macOS 版本。
+
+### v2.0.1 新增特性与修复更新
+
+- **二维悬浮与吸附 `⊕` / `⊖` / `•` 图形符号形式电荷与自由基全链路绑定**：修复二维结构与机理图中的悬浮（`attachedAtomId == 0`）或原子吸附（`attachedAtomId != 0`）正负电荷（`⊕`、`⊖`、`+`、`−`）、单电子自由基（`•`）、卡宾（`:`）与自由基离子（`•+`、`•−`）在计算隐式氢和导出 SMILES / InChI / V2000 `.mol` 时按中性价态补氢的问题。现已精确导出 `[C+]`、`[O-]`、`[OH+]`、`[CH3]` 等形式电荷与自由基括号，保持闭壳层正负离子与两性离子偶数电子计数准确无误，同时保持二维画布圆圈电荷原生视觉样式不重复叠加右上角角标。
+- **MDL V2000 `M  CHG` / `M  RAD`、CDXML 符号语义与 2D → 3D 一致性**：原生 V2000 读写新增 `M  RAD`（`1` 单线态卡宾、`2` 双线态自由基/自由基离子、`3` 三线态双自由基）双向保留；完整支持缩写离子基团（`-COO⊖`、`-CO2⊖`、`-SO3⊖`、`-NMe2⊕`）展开与外部 CDXML `SymbolType` / `<represent attribute="Charge|Radical"/>` 解析（自动排除 `H⊕` / `H3O⊕` 试剂文本与反应加号分隔符），并同步贯通分子式/精确分子量、方程式电荷配平、IUPAC 命名以及一键 2D → 3D 建模（自动校正三维补氢数、总电荷与自旋多重度奇偶性）。
 
 ### v2.0.0 新增特性与重大升级
 
@@ -57,13 +62,13 @@ Linux 的最低 glibc 版本见 README.txt。注意：后续不一定支持 Wind
 
 ### Windows
 
-1. 双击 `JChemDraft-2.0.0-Windows-x86_64-Setup.exe`，按向导完成安装。不需要管理员权限，默认装在当前用户目录下。
+1. 双击 `JChemDraft-2.0.1-Windows-x86_64-Setup.exe`，按向导完成安装。不需要管理员权限，默认装在当前用户目录下。
 2. 安装程序会创建开始菜单项和桌面快捷方式，并把 `.cdxml` 文件关联到 JChemDraft。
 3. 卸载：在“设置 → 应用”中找到 JChemDraft 卸载，或运行安装目录下的 `Uninstall.exe`。
 
 ### macOS
 
-1. 双击 `JChemDraft-2.0.0-macOS-arm64.dmg`，把 JChemDraft 拖到旁边的“Applications”文件夹。如果之前装过旧版本，请先退出 JChemDraft，在提示时选择“替换”。
+1. 双击 `JChemDraft-2.0.1-macOS-arm64.dmg`，把 JChemDraft 拖到旁边的“Applications”文件夹。如果之前装过旧版本，请先退出 JChemDraft，在提示时选择“替换”。
 2. 第一次打开时，由于程序使用的是 ad-hoc 签名而不是 Apple 开发者签名，系统会提示“无法验证开发者”。处理方法为：
     - macOS 15 及以后：先双击一次 JChemDraft（会被拦截），然后打开“系统设置 → 隐私与安全性”，在页面下方点 **“仍要打开”**，输入密码确认。
     - macOS 14：在“应用程序”中**右键 JChemDraft → 打开**，再在弹窗中点“打开”。
@@ -73,7 +78,7 @@ Linux 的最低 glibc 版本见 README.txt。注意：后续不一定支持 Wind
 
 ### Linux
 
-1. 解压：`tar -xzf JChemDraft-2.0.0-Linux-x86_64.tar.gz`
+1. 解压：`tar -xzf JChemDraft-2.0.1-Linux-x86_64.tar.gz`
 2. **免安装运行**：进入 `JChemDraft` 文件夹，双击 `jchemdraft`（或 `JChemDraft.desktop`），或在终端运行 `./jchemdraft`。
 3. **安装到用户目录与系统菜单**（可选）：在解压后的 `JChemDraft` 文件夹中运行 `./install.sh`，会在应用菜单中添加带有小鸡图标的 JChemDraft，并自动关联 `.cdxml`、`.mol`、`.sdf` 文件。
 4. 卸载：运行 `./uninstall.sh`（见下文，同样支持自定义位置）。
@@ -82,7 +87,7 @@ p.s. 安装位置可以自己指定，按需抉择即可：
 
 ```bash
 # 解压到任意位置（把 ~/Apps 换成您想放的文件夹；文件夹不存在时先执行 mkdir -p ~/Apps）
-tar -xzf JChemDraft-2.0.0-Linux-x86_64.tar.gz -C ~/Apps
+tar -xzf JChemDraft-2.0.1-Linux-x86_64.tar.gz -C ~/Apps
 
 cd JChemDraft                      # 进入解压得到的 JChemDraft 文件夹
 
@@ -661,7 +666,7 @@ JChemDraft 2.0 三维量子化学工作台与 VMD 风格 GPU 渲染总览
 
 **macOS 提示“无法打开，因为无法验证开发者”。** macOS 15 及以后：双击一次后到“系统设置 → 隐私与安全性”点“仍要打开”；macOS 14：右键 JChemDraft 选择“打开”。也可执行 `xattr -dr com.apple.quarantine /Applications/JChemDraft.app`。
 
-**macOS 上画布不显示画线预览、选框，或程序卡住不响应。** 0.4.0 起的 macOS 安装包已修复此问题，请用最新的 `JChemDraft-2.0.0-macOS-arm64.dmg` 覆盖安装。若仍有异常，可在终端运行 `/Applications/JChemDraft.app/Contents/MacOS/JChemDraft --probe-gpu` 查看显卡识别情况，或用 `open -a JChemDraft --args --software-canvas` 以软件画布启动，并把结果反馈给我们。
+**macOS 上画布不显示画线预览、选框，或程序卡住不响应。** 0.4.0 起的 macOS 安装包已修复此问题，请用最新的 `JChemDraft-2.0.1-macOS-arm64.dmg` 覆盖安装。若仍有异常，可在终端运行 `/Applications/JChemDraft.app/Contents/MacOS/JChemDraft --probe-gpu` 查看显卡识别情况，或用 `open -a JChemDraft --args --software-canvas` 以软件画布启动，并把结果反馈给我们。
 
 **Mac 上按 `⌘H` 程序窗口不见了。** 这是旧版本的问题（`⌘H` 被系统当作“隐藏程序”）。新版本中画布获得焦点时 `⌘H` 即虚楔键；点程序坞中的 JChemDraft 图标即可让隐藏的窗口重新出现。
 
@@ -697,7 +702,7 @@ JChemDraft 2.0 三维量子化学工作台与 VMD 风格 GPU 渲染总览
 - **编译器与构建工具**：支持 C++20 的编译器（GCC ≥ 12、Clang ≥ 15 或 MSVC 2022）、CMake ≥ 3.22、Ninja 或 Make、Python ≥ 3.9（可选，用于运行打包、资源生成与文档脚本）。
 - **Qt 6（建议 ≥ 6.5）**：需包含 `Core`、`Gui`、`Widgets`、`Svg`、`PrintSupport`、`Test` 组件，以及提供 `qsb` 着色器编译工具的 `Qt6ShaderTools`。
 - **图形与基础压缩库**：Vulkan Headers、Vulkan Loader（macOS 平台需额外安装 `MoltenVK`）及 `zlib`。
-- **化学信息学工具（可选运行时 CLI）**：外部 Open Babel（`obabel`）≥ 3.1 命令行工具（加入 `PATH` 或设置 `JCHEMDRAFT_OBABEL_BIN`）。编译 JChemDraft 无需 Open Babel 开发头文件，也不链接 `libopenbabel`；运行 SMILES/InChI 转换、2D/3D 构象排布及完整自动化回归测试（16 组 2D/GPU 套件 + 21 项 3D/量子化学套件）时需要 `obabel`。
+- **化学信息学工具（可选运行时 CLI）**：外部 Open Babel（`obabel`）≥ 3.1 命令行工具（加入 `PATH` 或设置 `JCHEMDRAFT_OBABEL_BIN`）。编译 JChemDraft 无需 Open Babel 开发头文件，也不链接 `libopenbabel`；运行 SMILES/InChI 转换、2D/3D 构象排布及完整自动化回归测试（17 组 2D/GPU 套件 + 22 项 3D/量子化学套件）时需要 `obabel`。
 
 常见系统的一键安装编译依赖参考（**我们后续将不支持 Windows 开发**）：
 
@@ -773,7 +778,7 @@ cp build/jchemdraft ~/Apps/JChemDraft-dev/
 
 > 想得到带图标和菜单项，且能与 `.cdxml` 文件关联的完整安装，请使用下面的 `packaging/build_linux.py` 生成发行包，再按前文“Linux 安装”一节用 `./install.sh --prefix <目录>` 装到您指定的位置。
 
-以下命令均在仓库根目录下执行。更新手册时，在 TeXstudio 中同步编辑中文和英文 TeX 正本。文件名包含语言和项目版本，例如 `JChemDraft_CN_Manual_2.0.0.tex`。新版本请同步更新两份正本的文件名和封面版本号，使其与 `CMakeLists.txt` 一致。Markdown 与 PDF 沿用各自正本的文件名。
+以下命令均在仓库根目录下执行。更新手册时，在 TeXstudio 中同步编辑中文和英文 TeX 正本。文件名包含语言和项目版本，例如 `JChemDraft_CN_Manual_2.0.1.tex`。新版本请同步更新两份正本的文件名和封面版本号，使其与 `CMakeLists.txt` 一致。Markdown 与 PDF 沿用各自正本的文件名。
 
 | **相对命令** | **作用** |
 | --- | --- |

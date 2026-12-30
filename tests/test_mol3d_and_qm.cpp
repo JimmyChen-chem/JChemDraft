@@ -3115,6 +3115,194 @@ CARTESIAN COORDINATES (ANGSTROEM)
         QVERIFY(qm.minimumWidth() <= 580 && qm.minimumHeight() <= 460);
     }
 
+    void test2DSymbolFormalChargeAndRadicalTo3D() {
+        auto countElectrons3D = [](const Mol3DDocument& d) {
+            int zSum = 0;
+            for (const auto& a : d.atoms) {
+                if (!a.isGhost && a.atomicNumber > 0) zSum += int(a.atomicNumber);
+            }
+            return zSum - d.netCharge;
+        };
+
+        // 1. Trivalent carbocation (CH3)3C + floating ⊕ -> C4H9+ (13 atoms, netCharge=+1, 32 e-, multiplicity=1)
+        {
+            ChemGraph g;
+            const uint32_t c0 = g.addAtom({100.0f, 100.0f}, 6);
+            g.addBond(c0, g.addAtom({100.0f,  85.6f}, 6), BondOrder::Single);
+            g.addBond(c0, g.addAtom({ 87.5f, 107.2f}, 6), BondOrder::Single);
+            g.addBond(c0, g.addAtom({112.5f, 107.2f}, 6), BondOrder::Single);
+            ChemSymbolAnnotation sym;
+            sym.kind = ChemSymbolKind::PlusCircle;
+            sym.attachedAtomId = 0;
+            sym.pos = {106.0f, 94.5f};
+            g.addSymbol(sym);
+
+            Build3DOptions opts;
+            opts.optimizeWithUff = false;
+            auto res = Builder2DTo3D::convertFrom2D(g, {}, opts);
+            QVERIFY2(res.success, qPrintable(QString::fromStdString(res.errorMessage)));
+            QCOMPARE(int(res.document.atoms.size()), 13); // 4 C + 9 H (NO phantom 10th H on C+!)
+            QCOMPARE(res.document.netCharge, 1);
+            QCOMPARE(res.document.spinMultiplicity, 1);
+            QCOMPARE(countElectrons3D(res.document), 32);
+        }
+
+        // 2. Zwitterionic glycine +H3N-CH2-C(=O)O- with floating ⊕ and ⊖ -> C2H5NO2 (10 atoms, netCharge=0, 40 e-, mult=1)
+        {
+            ChemGraph g;
+            const uint32_t nId = g.addAtom({ 85.6f, 100.0f}, 7);
+            const uint32_t ca  = g.addAtom({100.0f, 100.0f}, 6);
+            const uint32_t cc  = g.addAtom({114.4f, 100.0f}, 6);
+            const uint32_t oxo = g.addAtom({121.6f,  87.5f}, 8);
+            const uint32_t oNeg = g.addAtom({121.6f, 112.5f}, 8);
+            g.findAtomMutable(nId)->explicitHydrogens = int8_t(3);
+            g.findAtomMutable(oNeg)->explicitHydrogens = int8_t(0);
+            g.addBond(nId, ca, BondOrder::Single);
+            g.addBond(ca, cc, BondOrder::Single);
+            g.addBond(cc, oxo, BondOrder::Double);
+            g.addBond(cc, oNeg, BondOrder::Single);
+
+            ChemSymbolAnnotation pSym;
+            pSym.kind = ChemSymbolKind::PlusCircle;
+            pSym.attachedAtomId = 0;
+            pSym.pos = {79.5f, 94.0f};
+            g.addSymbol(pSym);
+
+            ChemSymbolAnnotation mSym;
+            mSym.kind = ChemSymbolKind::MinusCircle;
+            mSym.attachedAtomId = 0;
+            mSym.pos = {128.0f, 116.5f};
+            g.addSymbol(mSym);
+
+            Build3DOptions opts;
+            opts.optimizeWithUff = false;
+            auto res = Builder2DTo3D::convertFrom2D(g, {}, opts);
+            QVERIFY2(res.success, qPrintable(QString::fromStdString(res.errorMessage)));
+            QCOMPARE(int(res.document.atoms.size()), 10); // 2 C + 1 N + 2 O + 5 H
+            QCOMPARE(res.document.netCharge, 0);
+            QCOMPARE(res.document.spinMultiplicity, 1);
+            QCOMPARE(countElectrons3D(res.document), 40);
+        }
+
+        // 3. tert-Butyl radical (CH3)3C• -> C4H9• (13 atoms, netCharge=0, 33 e-, doublet spinMultiplicity=2)
+        {
+            ChemGraph g;
+            const uint32_t c0 = g.addAtom({100.0f, 100.0f}, 6);
+            g.addBond(c0, g.addAtom({100.0f,  85.6f}, 6), BondOrder::Single);
+            g.addBond(c0, g.addAtom({ 87.5f, 107.2f}, 6), BondOrder::Single);
+            g.addBond(c0, g.addAtom({112.5f, 107.2f}, 6), BondOrder::Single);
+            ChemSymbolAnnotation sym;
+            sym.kind = ChemSymbolKind::RadicalDot;
+            sym.attachedAtomId = c0;
+            sym.pos = {106.0f, 94.5f};
+            g.addSymbol(sym);
+
+            Build3DOptions opts;
+            opts.optimizeWithUff = false;
+            auto res = Builder2DTo3D::convertFrom2D(g, {}, opts);
+            QVERIFY2(res.success, qPrintable(QString::fromStdString(res.errorMessage)));
+            QCOMPARE(int(res.document.atoms.size()), 13);
+            QCOMPARE(res.document.netCharge, 0);
+            QCOMPARE(res.document.spinMultiplicity, 2);
+            QCOMPARE(countElectrons3D(res.document), 33);
+
+            // Subsequent 3D Add Hydrogens must NOT destroy the radical site by adding a 14th atom!
+            QCOMPARE(Builder3DOps::addHydrogensValenceFill(res.document), 0);
+            QCOMPARE(int(res.document.atoms.size()), 13);
+
+            // Projecting back onto a fresh 2D graph preserves the radical dot and 0 extra implicit H!
+            ChemGraph proj2D;
+            QVERIFY(Builder2DTo3D::projectBackTo2D(res.document, proj2D, {100.0f, 100.0f}, 14.4f));
+            int radSum2D = 0;
+            for (const auto& a2 : proj2D.atoms()) {
+                radSum2D += proj2D.effectiveAtomRadicalElectrons(a2.id);
+                QCOMPARE(proj2D.implicitHydrogens(a2.id), 0);
+            }
+            QCOMPARE(radSum2D, 1);
+        }
+
+        // 4. Condensed carboxylate CH3-COO⊖ expands automatically during 2D->3D -> C2H3O2- (7 atoms, 32 e-, singlet)
+        {
+            ChemGraph g;
+            const uint32_t cMe = g.addAtom({100.0f, 100.0f}, 6);
+            const uint32_t cCoo = g.addAtom({114.4f, 100.0f}, 6);
+            g.findAtomMutable(cCoo)->customLabel = "COO";
+            g.addBond(cMe, cCoo, BondOrder::Single);
+            ChemSymbolAnnotation mSym;
+            mSym.kind = ChemSymbolKind::MinusCircle;
+            mSym.attachedAtomId = cCoo;
+            mSym.pos = {124.0f, 94.0f};
+            g.addSymbol(mSym);
+
+            Build3DOptions opts;
+            opts.optimizeWithUff = false;
+            auto res = Builder2DTo3D::convertFrom2D(g, {}, opts);
+            QVERIFY2(res.success, qPrintable(QString::fromStdString(res.errorMessage)));
+            QCOMPARE(int(res.document.atoms.size()), 7); // 2 C + 2 O + 3 H
+            QCOMPARE(res.document.netCharge, -1);
+            QCOMPARE(res.document.spinMultiplicity, 1);
+            QCOMPARE(countElectrons3D(res.document), 32);
+        }
+
+        // 5. Imported V2000 triplet carbene (radicalSpinCode = 3) preserves spinMultiplicity = 3 in 3D
+        {
+            ChemGraph g;
+            const uint32_t c0 = g.addAtom({100.0f, 100.0f}, 6);
+            g.findAtomMutable(c0)->radicalSpinCode = 3;
+            for (float dx : {-2.0f, 2.0f}) {
+                ChemSymbolAnnotation rd;
+                rd.kind = ChemSymbolKind::RadicalDot;
+                rd.attachedAtomId = c0;
+                rd.pos = {100.0f + dx, 92.0f};
+                g.addSymbol(rd);
+            }
+            Build3DOptions opts;
+            opts.optimizeWithUff = false;
+            auto res = Builder2DTo3D::convertFrom2D(g, {}, opts);
+            QVERIFY2(res.success, qPrintable(QString::fromStdString(res.errorMessage)));
+            QCOMPARE(int(res.document.atoms.size()), 3); // CH2
+            QCOMPARE(res.document.spinMultiplicity, 3);
+            QCOMPARE(countElectrons3D(res.document), 8);
+        }
+
+        // 6. Loop-2 3D invariants: two authored RadicalDots -> triplet CH2, BrZn partial conversion -> 0 H caps on Zn,
+        //    and fresh H2 (sourceAtomId=0) projectBackTo2D creates 2 atoms!
+        {
+            ChemGraph gTwoDots;
+            const uint32_t c0 = gTwoDots.addAtom({100.0f, 100.0f}, 6);
+            for (float dx : {-2.0f, 2.0f}) {
+                ChemSymbolAnnotation rd;
+                rd.kind = ChemSymbolKind::RadicalDot;
+                rd.attachedAtomId = c0;
+                rd.pos = {100.0f + dx, 92.0f};
+                gTwoDots.addSymbol(rd);
+            }
+            Build3DOptions opts;
+            opts.optimizeWithUff = false;
+            auto resTri = Builder2DTo3D::convertFrom2D(gTwoDots, {}, opts);
+            QVERIFY(resTri.success);
+            QCOMPARE(int(resTri.document.atoms.size()), 3);
+            QCOMPARE(resTri.document.spinMultiplicity, 3);
+
+            ChemGraph gBrZn;
+            const uint32_t cHost = gBrZn.addAtom({114.4f, 100.0f}, 6);
+            const uint32_t znNick = gBrZn.addAtom({100.0f, 100.0f}, 6);
+            gBrZn.findAtomMutable(znNick)->customLabel = "BrZn";
+            gBrZn.addBond(cHost, znNick, BondOrder::Single);
+            auto resZn = Builder2DTo3D::convertFrom2D(gBrZn, {znNick}, opts);
+            QVERIFY(resZn.success);
+            QCOMPARE(int(resZn.document.atoms.size()), 2); // Zn + Br only (0 spurious H cap on Zn!)
+
+            Mol3DDocument freshH2;
+            const int h0 = freshH2.addAtom(1, {-0.37, 0.0, 0.0});
+            const int h1 = freshH2.addAtom(1, { 0.37, 0.0, 0.0});
+            freshH2.addBond(h0, h1, 1.0);
+            ChemGraph outH2;
+            QVERIFY(Builder2DTo3D::projectBackTo2D(freshH2, outH2, {100.0f, 100.0f}, 14.4f));
+            QCOMPARE(int(outH2.atoms().size()), 2);
+        }
+    }
+
     void cleanupTestCase() {
         VulkanOrbitalCompute::instance().shutdown();
         ParallelExecutor::instance().shutdown();

@@ -1665,6 +1665,7 @@ struct ParsedV2000Atom {
     uint8_t atomicNumber = 6;
     uint8_t isotope = 0;
     int8_t charge = 0;
+    uint8_t radicalCode = 0; // MDL V2000 M  RAD (0 = none, 1 = singlet 2e-, 2 = doublet 1e-, 3 = triplet 2e-)
     int valenceCode = 0; // MDL V2000 cols 49..51 (0 = default, 15 = 0 explicit valence, 1..14 = explicit total valence)
 };
 
@@ -1809,6 +1810,16 @@ static bool parseV2000Mol(const std::string& molText, ParsedV2000Mol& out) {
                     out.atoms[size_t(idx - 1)].isotope = static_cast<uint8_t>(val);
                 }
             }
+        } else if (ln.rfind("M  RAD", 0) == 0 && ln.size() >= 9) {
+            std::istringstream ls(ln.substr(6));
+            int cnt = 0;
+            ls >> cnt;
+            for (int k = 0; k < cnt; ++k) {
+                int idx = 0, val = 0;
+                if (ls >> idx >> val && idx >= 1 && idx <= na && val >= 1 && val <= 3) {
+                    out.atoms[size_t(idx - 1)].radicalCode = static_cast<uint8_t>(val);
+                }
+            }
         }
     }
     return !out.atoms.empty();
@@ -1937,11 +1948,14 @@ static std::string writeGraphToV2000Mol(const ChemGraph& rawGraph,
         << "  0  0  0  0  0  0  0  0999 V2000\n";
 
     std::vector<std::pair<int, int>> chgEntries;
+    std::vector<std::pair<int, int>> radEntries;
     std::vector<std::pair<int, int>> isoEntries;
     oss << std::fixed << std::setprecision(4);
     for (size_t i = 0; i < stdAtoms.size(); ++i) {
         const Atom* a = stdAtoms[i];
         const char* sym = elementInfo(a->atomicNumber).symbol;
+        const int effCharge = graph.effectiveAtomCharge(a->id);
+        const int radElectrons = graph.effectiveAtomRadicalElectrons(a->id);
         int molValenceField = 0;
         if (!skipValenceField[i] && a->customLabel.empty() && a->explicitHydrogens.has_value()) {
             // Compute V2000 total valence against the ACTUAL exported V2000 bond orders (e.g. dashed bonds
@@ -1954,7 +1968,14 @@ static std::string writeGraphToV2000Mol(const ChemGraph& rawGraph,
             << std::setw(10) << (a->posZ * invScale)
             << ' ' << std::left << std::setw(3) << sym << std::right
             << " 0  0  0  0  0" << std::setw(3) << molValenceField << "  0  0  0  0  0  0\n";
-        if (a->charge != 0) chgEntries.push_back({int(i + 1), int(a->charge)});
+        if (effCharge != 0) chgEntries.push_back({int(i + 1), effCharge});
+        if (a->radicalSpinCode == 1) {
+            radEntries.push_back({int(i + 1), 1});
+        } else if (a->radicalSpinCode == 3 || radElectrons >= 2) {
+            radEntries.push_back({int(i + 1), 3});
+        } else if (radElectrons == 1) {
+            radEntries.push_back({int(i + 1), 2});
+        }
         if (a->isotope > 0) isoEntries.push_back({int(i + 1), int(a->isotope)});
     }
     for (const auto& eh : extraHs) {
@@ -1981,6 +2002,7 @@ static std::string writeGraphToV2000Mol(const ChemGraph& rawGraph,
         }
     };
     writePropLines("M  CHG", chgEntries);
+    writePropLines("M  RAD", radEntries);
     writePropLines("M  ISO", isoEntries);
     oss << "M  END\n";
     return oss.str();
@@ -2187,6 +2209,34 @@ static bool populateGraphFromV2000Mol(ChemGraph& graph,
         } else if (strippedTerminalH[i] > 0 && a.atomicNumber != 6 && aromBondCount[i] >= 2) {
             if (Atom* mutA = graph.findAtomMutable(it->second)) {
                 mutA->explicitHydrogens = static_cast<int8_t>(std::clamp(strippedTerminalH[i], 0, 8));
+            }
+        }
+        if (a.radicalCode >= 1 && a.radicalCode <= 3) {
+            if (Atom* mutA = graph.findAtomMutable(it->second)) {
+                if (a.radicalCode == 1) mutA->radicalSpinCode = 1;
+                else if (a.radicalCode == 3) mutA->radicalSpinCode = 3;
+            }
+            if (const Atom* hostA = graph.findAtom(it->second)) {
+                Vec2 outDir = graph.computeSproutDirection(hostA->id, hostA->pos + Vec2{0.0f, -10.0f});
+                auto emitRadSym = [&](ChemSymbolKind kind, Vec2 lateral) {
+                    ChemSymbolAnnotation rs;
+                    rs.kind = kind;
+                    rs.attachedAtomId = hostA->id;
+                    rs.sizePt = 10.0f;
+                    rs.offsetFromAtom = outDir * 7.8f + lateral;
+                    rs.pos = hostA->pos + rs.offsetFromAtom;
+                    rs.angleRad = std::atan2(outDir.y, outDir.x);
+                    graph.addSymbol(rs);
+                };
+                if (a.radicalCode == 2) {
+                    emitRadSym(ChemSymbolKind::RadicalDot, {0.0f, 0.0f});
+                } else if (a.radicalCode == 1) {
+                    emitRadSym(ChemSymbolKind::LonePairDots, {0.0f, 0.0f});
+                } else {
+                    const Vec2 perp{-outDir.y, outDir.x};
+                    emitRadSym(ChemSymbolKind::RadicalDot, perp * 2.2f);
+                    emitRadSym(ChemSymbolKind::RadicalDot, perp * (-2.2f));
+                }
             }
         }
     }
@@ -2963,11 +3013,69 @@ int64_t gcdInt64(int64_t a, int64_t b) {
     return (a == 0) ? 1 : a;
 }
 
+struct FloatingSymbolOffsetSnap {
+    uint32_t symId = 0;
+    uint32_t hostId = 0;
+    Vec2 offset{};
+};
+
+std::vector<FloatingSymbolOffsetSnap> snapshotResolvedFloatingSymbols(const ChemGraph& graph) {
+    std::vector<FloatingSymbolOffsetSnap> snaps;
+    for (const auto& s : graph.symbols()) {
+        if (s.attachedAtomId != 0) continue;
+        const uint32_t hid = graph.resolveSymbolHostAtomId(s);
+        if (hid != 0) {
+            if (const Atom* ha = graph.findAtom(hid)) {
+                snaps.push_back({s.id, hid, s.pos - ha->pos});
+            }
+        }
+    }
+    return snaps;
+}
+
+void restoreResolvedFloatingSymbols(ChemGraph& graph,
+                                    const std::vector<FloatingSymbolOffsetSnap>& snaps,
+                                    float targetBondLengthPt) {
+    const float maxKeep = std::max(10.0f, targetBondLengthPt * 0.80f);
+    for (const auto& fs : snaps) {
+        const Atom* ha = graph.findAtom(fs.hostId);
+        ChemSymbolAnnotation* ms = graph.findSymbolMutable(fs.symId);
+        if (ha && ms) {
+            Vec2 adjOff = fs.offset;
+            if (adjOff.length() > maxKeep) adjOff = adjOff.normalized() * maxKeep;
+            ms->attachedAtomId = fs.hostId;
+            ms->offsetFromAtom = adjOff;
+            ms->pos = ha->pos + adjOff;
+        }
+    }
+}
+
+void copyAtomElectronicStateToCleanupSubgraph(const ChemGraph& srcGraph, const Atom& oa, ChemGraph& subG, uint32_t nid) {
+    if (Atom* ma = subG.findAtomMutable(nid)) {
+        ma->isotope = oa.isotope;
+        ma->charge = static_cast<int8_t>(std::clamp(srcGraph.effectiveAtomCharge(oa.id), -8, 8));
+        ma->radicalSpinCode = oa.radicalSpinCode;
+        ma->explicitHydrogens = oa.explicitHydrogens;
+        ma->customLabel = oa.customLabel;
+    }
+    const int radElec = srcGraph.effectiveAtomRadicalElectrons(oa.id);
+    if (radElec > 0 && oa.radicalSpinCode == 0) {
+        for (int r = 0; r < std::min(radElec, 2); ++r) {
+            ChemSymbolAnnotation rs;
+            rs.kind = ChemSymbolKind::RadicalDot;
+            rs.attachedAtomId = nid;
+            rs.pos = oa.pos;
+            subG.addSymbol(rs);
+        }
+    }
+}
+
 } // namespace
 
 bool IoChemBridge::cleanUpStructure2D(ChemGraph& graph, const std::unordered_set<uint32_t>& selectedAtoms, float targetBondLengthPt) {
     if (graph.atoms().empty()) return false;
     const float L = std::max(4.0f, targetBondLengthPt);
+    const auto floatingSnaps = snapshotResolvedFloatingSymbols(graph);
 
     auto comps = graph.allConnectedComponents();
     bool cleanedAny = false;
@@ -3079,11 +3187,7 @@ bool IoChemBridge::cleanUpStructure2D(ChemGraph& graph, const std::unordered_set
                 for (uint32_t aid : subSel.atoms) {
                     if (const Atom* oa = graph.findAtom(aid)) {
                         uint32_t nid = subG.addAtom(oa->pos, oa->atomicNumber);
-                        if (Atom* ma = subG.findAtomMutable(nid)) {
-                            ma->isotope = oa->isotope;
-                            ma->charge = oa->charge;
-                            ma->customLabel = oa->customLabel;
-                        }
+                        copyAtomElectronicStateToCleanupSubgraph(graph, *oa, subG, nid);
                         mainToSub[aid] = nid;
                         subToMain[nid] = aid;
                     }
@@ -3251,11 +3355,7 @@ bool IoChemBridge::cleanUpStructure2D(ChemGraph& graph, const std::unordered_set
             for (uint32_t aid : stdAtoms) {
                 if (const Atom* oa = graph.findAtom(aid)) {
                     uint32_t nid = subG.addAtom(oa->pos, oa->atomicNumber);
-                    if (Atom* ma = subG.findAtomMutable(nid)) {
-                        ma->isotope = oa->isotope;
-                        ma->charge = oa->charge;
-                        ma->customLabel = oa->customLabel;
-                    }
+                    copyAtomElectronicStateToCleanupSubgraph(graph, *oa, subG, nid);
                     mainToSub[aid] = nid;
                 }
             }
@@ -3403,6 +3503,8 @@ bool IoChemBridge::cleanUpStructure2D(ChemGraph& graph, const std::unordered_set
     }
 
     if (cleanedAny) {
+        restoreResolvedFloatingSymbols(graph, floatingSnaps, L);
+        graph.syncAttachedSymbols();
         refreshAutoCIP(graph);
         graph.bumpRevision();
     }
@@ -3415,6 +3517,7 @@ bool IoChemBridge::cleanUpStructure3D(ChemGraph& graph,
                                       bool enableDepthShading) {
     if (graph.atoms().empty()) return false;
     const float L = std::max(4.0f, targetBondLengthPt);
+    const auto floatingSnaps = snapshotResolvedFloatingSymbols(graph);
 
     auto comps = graph.allConnectedComponents();
     bool cleanedAny = false;
@@ -3437,11 +3540,7 @@ bool IoChemBridge::cleanUpStructure3D(ChemGraph& graph,
         for (uint32_t aid : stdAtoms) {
             const Atom* oa = graph.findAtom(aid);
             uint32_t nid = subG.addAtom(oa->pos, oa->atomicNumber);
-            if (Atom* ma = subG.findAtomMutable(nid)) {
-                ma->isotope = oa->isotope;
-                ma->charge = oa->charge;
-                ma->customLabel = oa->customLabel;
-            }
+            copyAtomElectronicStateToCleanupSubgraph(graph, *oa, subG, nid);
             mainToSub[aid] = nid;
             origXY.push_back(oa->pos);
             weights.push_back(1.0f + float(graph.neighborAtoms(aid).size()));
@@ -3518,7 +3617,11 @@ bool IoChemBridge::cleanUpStructure3D(ChemGraph& graph,
         cleanedAny = true;
     }
 
-    if (cleanedAny) graph.bumpRevision();
+    if (cleanedAny) {
+        restoreResolvedFloatingSymbols(graph, floatingSnaps, L);
+        graph.syncAttachedSymbols();
+        graph.bumpRevision();
+    }
     return cleanedAny;
 }
 
@@ -3778,7 +3881,7 @@ BalancedReactionResult IoChemBridge::balanceCanvasReaction(ChemGraph& graph, boo
         if (fs.hillFormula.empty()) continue;
         int netCh = 0;
         for (uint32_t aid : comps[i].atomIds) {
-            if (const Atom* a = graph.findAtom(aid)) netCh += int(a->charge);
+            if (graph.findAtom(aid)) netCh += graph.effectiveAtomCharge(aid);
         }
         if (comps[i].centroid.x <= splitX) {
             rCompIdx.push_back(i);
@@ -4434,6 +4537,7 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
     // Use native Xdc* attributes for files marked Creator="JChemDraft".
     // Read other documents using the standard CDXML elements and attributes.
     bool ownFile = false;
+    bool createdByJChemDraft = false;
 
     std::vector<ColorRGBA> colorTable;
     std::unordered_map<int, QString> fontTable;
@@ -4545,6 +4649,9 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
         std::vector<uint32_t> rawHostXmlIds;
     };
     std::vector<DeferredNodeAttachments> deferredAttachments;
+    std::vector<std::pair<uint32_t, int>> deferredRepresentCharges;
+    std::vector<std::pair<uint32_t, uint32_t>> deferredRepresentRadicals; // {symbolId, targetAtomXmlId}
+    std::vector<uint32_t> uncircledPlusSymbolIds; // Unrepresented SymbolType="Plus" candidates (reaction '+' vs charge)
 
     // Collect one-sided <graphic GraphicType="Bracket"> elements for subsequent pairing.
     struct SingleBracket {
@@ -5015,6 +5122,8 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
             // `ownFile` is true ONLY for legacy pre-0.9 files using Creator="JChemDraft" + <xdc_*>.
             // Strict DTD files (CreationProgram="JChemDraft") use the unified standard CDXML reader + per-ID <objecttag> reconciliation!
             ownFile = (attrs.value("Creator") == QLatin1String("JChemDraft"));
+            createdByJChemDraft = ownFile ||
+                attrs.value("CreationProgram").startsWith(QLatin1String("JChemDraft"), Qt::CaseInsensitive);
             rootShow = readShowFlags(attrs);
             if (attrs.hasAttribute("BondLength")) tmpStyle.fixedBondLengthPt = attrs.value("BondLength").toFloat();
             if (attrs.hasAttribute("LineWidth")) tmpStyle.lineWidthPt = attrs.value("LineWidth").toFloat();
@@ -5295,6 +5404,14 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
                     if (!dna.rawHostXmlIds.empty()) deferredAttachments.push_back(std::move(dna));
                 }
                 if (attrs.hasAttribute("Charge")) ma->charge = static_cast<int8_t>(attrs.value("Charge").toInt());
+                if (attrs.hasAttribute("Radical")) {
+                    const auto radAttr = attrs.value("Radical");
+                    if (radAttr == QLatin1String("Singlet") || radAttr == QLatin1String("1")) {
+                        ma->radicalSpinCode = 1;
+                    } else if (radAttr == QLatin1String("Triplet") || radAttr == QLatin1String("3")) {
+                        ma->radicalSpinCode = 3;
+                    }
+                }
                 if (attrs.hasAttribute("color")) {
                     if (auto col = lookupInkColor(attrs.value("color").toInt())) ma->customColor = *col;
                 }
@@ -5602,8 +5719,9 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
             const uint32_t xmlSymId = attrs.value("id").toUInt();
 
             // Consume child tags of <graphic> so we detect <represent attribute="Charge|Radical"/>
-            // and never duplicate an atom's native formal charge or radical as a detached symbol.
-            bool representsAtomAttr = false;
+            // independently for both charge and radical electronic state!
+            uint32_t repChargeXmlId = 0;
+            uint32_t repRadicalXmlId = 0;
             int gDepth = 1;
             while (!xml.atEnd() && gDepth > 0) {
                 xml.readNext();
@@ -5611,8 +5729,10 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
                     if (gDepth == 1 && xml.name() == QLatin1String("represent")) {
                         const auto rattrs = xml.attributes();
                         const auto attrName = rattrs.value("attribute");
-                        if (attrName == QLatin1String("Charge") || attrName == QLatin1String("Radical")) {
-                            representsAtomAttr = true;
+                        if (attrName == QLatin1String("Charge")) {
+                            repChargeXmlId = rattrs.value("object").toUInt();
+                        } else if (attrName == QLatin1String("Radical")) {
+                            repRadicalXmlId = rattrs.value("object").toUInt();
                         }
                     }
                     ++gDepth;
@@ -5621,31 +5741,54 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
                 }
             }
 
-            if (hasBb && !representsAtomAttr) {
-                std::optional<ChemSymbolKind> symKind;
-                if (st.isEmpty() || st == QLatin1String("LonePair")) symKind = ChemSymbolKind::LonePairDots;
-                else if (st == QLatin1String("CirclePlus")) symKind = ChemSymbolKind::PlusCircle;
-                else if (st == QLatin1String("CircleMinus")) symKind = ChemSymbolKind::MinusCircle;
-                else if (st == QLatin1String("Electron") || st == QLatin1String("RadicalDot")) symKind = ChemSymbolKind::RadicalDot;
-                else if (st == QLatin1String("DoubleDagger")) symKind = ChemSymbolKind::DoubleDagger;
-                else if (st == QLatin1String("RadicalCation")) symKind = ChemSymbolKind::RadicalCation;
-                else if (st == QLatin1String("RadicalAnion")) symKind = ChemSymbolKind::RadicalAnion;
-                if (symKind) {
-                    ChemSymbolAnnotation sym;
-                    sym.kind = *symKind;
-                    // CDXML Symbol BoundingBox stores center in first point (b1) and radius/size reference in second point (b2)
-                    sym.pos = b1;
-                    const float refRad = distance(b1, b2);
-                    sym.sizePt = (refRad > 0.5f) ? std::clamp(refRad / 0.42f, 4.0f, 48.0f) : tmpStyle.fontSizePt;
-                    sym.lineWidthPt = tmpStyle.lineWidthPt;
-                    if (hasLw && std::isfinite(lwVal) && lwVal > 0.05f) {
-                        sym.lineWidthPt = lwVal;
-                    }
-                    if (hasCol) {
-                        if (auto col = lookupInkColor(colIdx)) sym.color = *col;
-                    }
-                    uint32_t nsid = tmpGraph.addSymbol(sym);
-                    if (xmlSymId != 0) idMaps.symbolToSymbol[xmlSymId] = nsid;
+            std::optional<ChemSymbolKind> symKind;
+            if (st.isEmpty() || st == QLatin1String("LonePair")) symKind = ChemSymbolKind::LonePairDots;
+            else if (st == QLatin1String("CirclePlus") || st == QLatin1String("Plus")) symKind = ChemSymbolKind::PlusCircle;
+            else if (st == QLatin1String("CircleMinus") || st == QLatin1String("Minus")) symKind = ChemSymbolKind::MinusCircle;
+            else if (st == QLatin1String("Electron") || st == QLatin1String("RadicalDot")) symKind = ChemSymbolKind::RadicalDot;
+            else if (st == QLatin1String("DoubleDagger") || st == QLatin1String("Dagger")) symKind = ChemSymbolKind::DoubleDagger;
+            else if (st == QLatin1String("RadicalCation")) symKind = ChemSymbolKind::RadicalCation;
+            else if (st == QLatin1String("RadicalAnion")) symKind = ChemSymbolKind::RadicalAnion;
+
+            const bool isChargeRep = (repChargeXmlId != 0);
+            const bool isRadicalRep = (repRadicalXmlId != 0);
+            if (isChargeRep && symKind) {
+                const int qd = chemSymbolFormalChargeDelta(*symKind);
+                if (qd != 0) deferredRepresentCharges.emplace_back(repChargeXmlId, qd);
+            }
+
+            // If charge is represented natively on the atom, suppress pure charge graphics to avoid visual duplication,
+            // EXCEPT when the graphic ALSO carries an unpaired radical electron (e.g. RadicalCation / RadicalAnion -> emit RadicalDot)!
+            std::optional<ChemSymbolKind> emitKind = symKind;
+            if (isChargeRep && symKind) {
+                if (chemSymbolRadicalElectrons(*symKind) > 0) {
+                    emitKind = ChemSymbolKind::RadicalDot;
+                } else {
+                    emitKind = std::nullopt;
+                }
+            }
+
+            if (hasBb && emitKind) {
+                ChemSymbolAnnotation sym;
+                sym.kind = *emitKind;
+                // CDXML Symbol BoundingBox stores center in first point (b1) and radius/size reference in second point (b2)
+                sym.pos = b1;
+                const float refRad = distance(b1, b2);
+                sym.sizePt = (refRad > 0.5f) ? std::clamp(refRad / 0.42f, 4.0f, 48.0f) : tmpStyle.fontSizePt;
+                sym.lineWidthPt = tmpStyle.lineWidthPt;
+                if (hasLw && std::isfinite(lwVal) && lwVal > 0.05f) {
+                    sym.lineWidthPt = lwVal;
+                }
+                if (hasCol) {
+                    if (auto col = lookupInkColor(colIdx)) sym.color = *col;
+                }
+                uint32_t nsid = tmpGraph.addSymbol(sym);
+                if (xmlSymId != 0) idMaps.symbolToSymbol[xmlSymId] = nsid;
+                const uint32_t radOwnerXml = isRadicalRep ? repRadicalXmlId : (isChargeRep ? repChargeXmlId : 0u);
+                if (radOwnerXml != 0) {
+                    deferredRepresentRadicals.emplace_back(nsid, radOwnerXml);
+                } else if (!isChargeRep && !isRadicalRep && st == QLatin1String("Plus")) {
+                    uncircledPlusSymbolIds.push_back(nsid);
                 }
             }
         } else if (tag == "graphic" && !ownFile &&
@@ -6225,6 +6368,30 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
     }
     tmpGraph.syncMultiAttachmentNodes();
 
+    if (!deferredRepresentCharges.empty()) {
+        std::unordered_map<uint32_t, int> repChargeSum;
+        for (const auto& [xmlId, qd] : deferredRepresentCharges) {
+            repChargeSum[xmlId] += qd;
+        }
+        for (const auto& [xmlId, qSum] : repChargeSum) {
+            auto it = cdxmlNodeToAtom.find(xmlId);
+            if (it == cdxmlNodeToAtom.end()) continue;
+            if (Atom* ma = tmpGraph.findAtomMutable(it->second); ma && ma->charge == 0) {
+                ma->charge = static_cast<int8_t>(std::clamp(qSum, -4, 4));
+            }
+        }
+    }
+    for (const auto& [symId, targetXmlId] : deferredRepresentRadicals) {
+        auto it = cdxmlNodeToAtom.find(targetXmlId);
+        if (it == cdxmlNodeToAtom.end()) continue;
+        const Atom* hostA = tmpGraph.findAtom(it->second);
+        ChemSymbolAnnotation* ms = tmpGraph.findSymbolMutable(symId);
+        if (hostA && ms) {
+            ms->attachedAtomId = hostA->id;
+            ms->offsetFromAtom = ms->pos - hostA->pos;
+        }
+    }
+
     for (const auto& db : deferredBonds) {
         if (!cdxmlNodeToAtom.count(db.bNode) || !cdxmlNodeToAtom.count(db.eNode)) continue;
         uint32_t nbid = tmpGraph.addBond(cdxmlNodeToAtom[db.bNode], cdxmlNodeToAtom[db.eNode], db.ord, db.st);
@@ -6363,6 +6530,99 @@ bool IoChemBridge::readCdxmlString(const std::string& xmlContent, ChemGraph& out
     for (const auto& [bid, cip] : legacyBondCips) {
         tmpGraph.setBondStereoCaption(bid, cip, tmpStyle.fontSizePt);
         if (Bond* mb = tmpGraph.findBondMutable(bid)) mb->stereoLabel.clear();
+    }
+
+    // Run external-CDXML normalization ONLY on genuine third-party documents (never on JChemDraft's own files!)
+    const bool pureExternalCdxml = (!ownFile && !createdByJChemDraft && extensionPayloadsV1.empty());
+    if (pureExternalCdxml) {
+        // 0. Reconcile external nodes that store BOTH native <n Charge="q"> AND a nearby unrepresented
+        //    <graphic SymbolType="CirclePlus|CircleMinus"> of matching charge `q` BEFORE resolver accumulation
+        //    so the graphic binds cleanly to its host atom instead of bouncing onto a neighbor!
+        if (!tmpGraph.symbols().empty()) {
+            for (const auto& s : tmpGraph.symbols()) {
+                if (s.attachedAtomId != 0) continue;
+                const int qd = chemSymbolFormalChargeDelta(s.kind);
+                if (qd == 0) continue;
+                uint32_t matchAid = 0;
+                float bestD = 18.0f;
+                for (const auto& a : tmpGraph.atoms()) {
+                    if (a.nodeKind != SpecialNodeKind::StandardAtom || a.atomicNumber == 0) continue;
+                    if (int(a.charge) == qd && a.customLabel.empty()) {
+                        const float d = distance(s.pos, a.pos);
+                        if (d < bestD) { bestD = d; matchAid = a.id; }
+                    }
+                }
+                if (matchAid != 0) {
+                    if (Atom* ma = tmpGraph.findAtomMutable(matchAid)) ma->charge = 0;
+                }
+            }
+        }
+
+        // 1. Disambiguate unrepresented plain CDXML SymbolType="Plus" reaction separators (e.g. "A + B -> C")
+        //    from genuine atom formal charges using scale-aware component bounds and opposite-side detection!
+        if (!uncircledPlusSymbolIds.empty()) {
+            const auto comps = tmpGraph.allConnectedComponents();
+            std::vector<Rect2D> compBoxes(comps.size(), {1e9f, 1e9f, -1e9f, -1e9f});
+            float medBond = 14.4f;
+            {
+                std::vector<float> bls;
+                for (const auto& b : tmpGraph.bonds()) {
+                    const Atom* a0 = tmpGraph.findAtom(b.atomA);
+                    const Atom* a1 = tmpGraph.findAtom(b.atomB);
+                    if (a0 && a1) {
+                        const float d = distance(a0->pos, a1->pos);
+                        if (d > 2.0f && d < 120.0f) bls.push_back(d);
+                    }
+                }
+                if (!bls.empty()) { std::sort(bls.begin(), bls.end()); medBond = std::clamp(bls[bls.size() / 2], 8.0f, 48.0f); }
+            }
+            for (size_t ci = 0; ci < comps.size(); ++ci) {
+                for (uint32_t aid : comps[ci].atomIds) {
+                    if (const Atom* a = tmpGraph.findAtom(aid)) compBoxes[ci].include(a->pos);
+                }
+            }
+            const float sepRadius = std::max(26.0f, medBond * 1.95f);
+            for (uint32_t psid : uncircledPlusSymbolIds) {
+                const ChemSymbolAnnotation* ps = tmpGraph.findSymbol(psid);
+                if (!ps || ps->attachedAtomId != 0) continue;
+                int nearbyCompCount = 0;
+                for (size_t ci = 0; ci < compBoxes.size(); ++ci) {
+                    if (compBoxes[ci].expanded(sepRadius).contains(ps->pos)) {
+                        ++nearbyCompCount;
+                    }
+                }
+                const uint32_t hostId = tmpGraph.resolveSymbolHostAtomId(*ps);
+                if (hostId == 0 || nearbyCompCount >= 2) {
+                    TextCaption plusCap;
+                    plusCap.text = "+";
+                    plusCap.fontSizePt = std::max(8.0f, ps->sizePt);
+                    plusCap.pos = {ps->pos.x - plusCap.fontSizePt * 0.30f, ps->pos.y + plusCap.fontSizePt * 0.34f};
+                    plusCap.color = ps->color;
+                    tmpGraph.addCaption(plusCap);
+                    tmpGraph.removeSymbol(psid);
+                }
+            }
+        }
+
+        // 2. Clear redundant neutral-valence NumHydrogens="0" cached by external CDXML on multiple-bonded
+        //    heteroatoms (e.g. C=O with NumHydrogens="0" and no explicit H text) so floating/attached ⊕
+        //    protonates C=O -> C=[OH+] cleanly instead of freezing 0 H!
+        std::unordered_set<uint32_t> labelMentionedH;
+        for (const auto& rec : nodeRecords) {
+            if (rec.hasLabel && cdxPlainText(rec.label.runs).contains(QLatin1Char('H'), Qt::CaseInsensitive)) {
+                labelMentionedH.insert(rec.atomId);
+            }
+        }
+        for (const auto& a : tmpGraph.atoms()) {
+            if (a.nodeKind != SpecialNodeKind::StandardAtom || a.atomicNumber == 6 || a.atomicNumber <= 1) continue;
+            if (!a.customLabel.empty() || !a.explicitHydrogens.has_value() || *a.explicitHydrogens != 0) continue;
+            if (a.charge != 0 || labelMentionedH.count(a.id)) continue;
+            if (tmpGraph.bondOrderSum(a.id) >= int(elementInfo(a.atomicNumber).defaultValence)) {
+                if (Atom* ma = tmpGraph.findAtomMutable(a.id)) {
+                    ma->explicitHydrogens.reset();
+                }
+            }
+        }
     }
 
     outGraph = std::move(tmpGraph);

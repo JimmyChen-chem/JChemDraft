@@ -483,13 +483,19 @@ int expectedImplicitHydrogenTarget3D(int z, int formalCharge, double covalentBon
 
     int targetVal = 0;
     switch (z) {
-        case 5: case 13: case 31: case 49: case 81: // Group 13 (B, Al, Ga, In, Tl)
+        case 5: // Boron (BH4- = 4; neutral BH3 = 3)
             targetVal = (formalCharge < 0) ? (3 - formalCharge) : std::max(0, 3 - formalCharge);
             break;
-        case 6: case 14: case 32: case 50: case 82: // Group 14 (C, Si, Ge, Sn, Pb)
+        case 13: case 31: case 49: case 81: // Heavy Group 13 metals (Al3+, Ga3+, In3+, Tl+ ions carry 0 implicit H)
+            targetVal = (formalCharge == 0) ? 3 : 0;
+            break;
+        case 6: case 14: case 32: // Group 14 nonmetals/metalloids (CH3+, SiH3+, GeH3+ = 3)
             targetVal = std::max(0, 4 - std::abs(formalCharge));
             break;
-        case 7: case 15: case 33: case 51: case 83: // Group 15 (N, P, As, Sb, Bi)
+        case 50: case 82: // Heavy Group 14 metals (Sn2+, Pb2+ ions carry 0 implicit H)
+            targetVal = (formalCharge == 0) ? 4 : 0;
+            break;
+        case 7: case 15: case 33: // Group 15 pnictogens (NH4+, PH4+, AsH4+ = 4; R2N- = 2)
             if (formalCharge > 0) {
                 targetVal = 3 + formalCharge;
             } else if (formalCharge < 0) {
@@ -498,7 +504,10 @@ int expectedImplicitHydrogenTarget3D(int z, int formalCharge, double covalentBon
                 targetVal = (!hasAromatic && z >= 15 && covalentBondOrderSum > 3.1) ? 5 : 3;
             }
             break;
-        case 8: case 16: case 34: case 52: case 84: // Group 16 (O, S, Se, Te, Po)
+        case 51: case 83: // Heavy Group 15 (Sb, Bi3+ ions carry 0 implicit H when charged)
+            targetVal = (formalCharge == 0) ? ((!hasAromatic && covalentBondOrderSum > 3.1) ? 5 : 3) : 0;
+            break;
+        case 8: case 16: case 34: case 52: // Group 16 chalcogens (O, S, Se, Te)
             if (formalCharge > 0) {
                 targetVal = 2 + formalCharge;
             } else if (formalCharge < 0) {
@@ -513,6 +522,9 @@ int expectedImplicitHydrogenTarget3D(int z, int formalCharge, double covalentBon
             } else {
                 targetVal = 2;
             }
+            break;
+        case 84: // Polonium
+            targetVal = (formalCharge == 0) ? 2 : 0;
             break;
         case 9: case 17: case 35: case 53: case 85: // Group 17 (F, Cl, Br, I, At)
             if (formalCharge < 0) {

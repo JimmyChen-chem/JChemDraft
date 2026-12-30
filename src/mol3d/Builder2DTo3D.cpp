@@ -119,7 +119,8 @@ Build3DResult Builder2DTo3D::convertFrom2D(const ChemGraph& graph2D,
         return res;
     }
 
-    // 1. Collect active standard atoms and multihapto coordination nodes
+    // 1. Expand any functional-group nicknames inside the active scope on a temporary copy
+    //    so condensed groups (e.g. CH3-COO⊖, Ph, Boc, NO2, CF3) build full 3D atomic topology!
     std::unordered_set<uint32_t> scopeIds;
     if (selectedAtomIds.empty()) {
         for (const auto& a : graph2D.atoms()) scopeIds.insert(a.id);
@@ -127,9 +128,64 @@ Build3DResult Builder2DTo3D::convertFrom2D(const ChemGraph& graph2D,
         scopeIds = selectedAtomIds;
     }
 
+    ChemGraph expandedStorage;
+    const ChemGraph* activeGraphPtr = &graph2D;
+    std::unordered_set<uint32_t> expandedSyntheticAtomIds;
+    bool hasInScopeNickname = false;
+    for (const auto& a : graph2D.atoms()) {
+        if (scopeIds.count(a.id) && a.nodeKind == SpecialNodeKind::StandardAtom && !a.customLabel.empty()) {
+            hasInScopeNickname = true;
+            break;
+        }
+    }
+    if (hasInScopeNickname) {
+        expandedStorage = graph2D;
+        double estBondPt = 14.4;
+        std::vector<double> initLens;
+        for (const auto& b : expandedStorage.bonds()) {
+            const Atom* a0 = expandedStorage.findAtom(b.atomA);
+            const Atom* a1 = expandedStorage.findAtom(b.atomB);
+            if (!a0 || !a1) continue;
+            const double d = double(distance(a0->pos, a1->pos));
+            if (d > 2.0 && d < 120.0) initLens.push_back(d);
+        }
+        if (!initLens.empty()) {
+            std::sort(initLens.begin(), initLens.end());
+            estBondPt = initLens[initLens.size() / 2];
+        }
+        for (int pass = 0; pass < 8; ++pass) {
+            std::vector<uint32_t> toExpand;
+            for (const auto& a : expandedStorage.atoms()) {
+                if (scopeIds.count(a.id) && a.nodeKind == SpecialNodeKind::StandardAtom && !a.customLabel.empty()) {
+                    toExpand.push_back(a.id);
+                }
+            }
+            if (toExpand.empty()) break;
+            std::unordered_set<uint32_t> beforeIds;
+            beforeIds.reserve(expandedStorage.atoms().size());
+            for (const auto& a : expandedStorage.atoms()) beforeIds.insert(a.id);
+            bool anyExpanded = false;
+            for (uint32_t nid : toExpand) {
+                if (expandedStorage.expandNicknameAtom(nid, float(estBondPt))) {
+                    anyExpanded = true;
+                    expandedSyntheticAtomIds.insert(nid);
+                }
+            }
+            if (!anyExpanded) break;
+            for (const auto& a : expandedStorage.atoms()) {
+                if (!beforeIds.count(a.id)) {
+                    scopeIds.insert(a.id);
+                    expandedSyntheticAtomIds.insert(a.id);
+                }
+            }
+        }
+        activeGraphPtr = &expandedStorage;
+    }
+    const ChemGraph& g2D = *activeGraphPtr;
+
     std::vector<const Atom*> stdAtoms2D;
     std::vector<const Atom*> multiAttach2D;
-    for (const auto& a : graph2D.atoms()) {
+    for (const auto& a : g2D.atoms()) {
         if (!scopeIds.count(a.id)) continue;
         if (a.nodeKind == SpecialNodeKind::MultiAttachment) {
             multiAttach2D.push_back(&a);
@@ -146,10 +202,10 @@ Build3DResult Builder2DTo3D::convertFrom2D(const ChemGraph& graph2D,
 
     // Compute median 2D bond length in pt so we map 2D (x, -y, posZ) -> physical Angstroms (~1.48 A)
     std::vector<double> lens2d;
-    for (const auto& b : graph2D.bonds()) {
+    for (const auto& b : g2D.bonds()) {
         if (!scopeIds.count(b.atomA) || !scopeIds.count(b.atomB)) continue;
-        const Atom* aa = graph2D.findAtom(b.atomA);
-        const Atom* ab = graph2D.findAtom(b.atomB);
+        const Atom* aa = g2D.findAtom(b.atomA);
+        const Atom* ab = g2D.findAtom(b.atomB);
         if (!aa || !ab || aa->nodeKind != SpecialNodeKind::StandardAtom || ab->nodeKind != SpecialNodeKind::StandardAtom) continue;
         double dx = double(ab->pos.x - aa->pos.x);
         double dy = double(ab->pos.y - aa->pos.y);
@@ -174,17 +230,34 @@ Build3DResult Builder2DTo3D::convertFrom2D(const ChemGraph& graph2D,
     Mol3DDocument baseDoc;
     baseDoc.title = "JChemDraft 2D->3D Structure";
     std::unordered_map<uint32_t, int> id2Idx;
+    std::unordered_map<int, uint32_t> idxToGraphAtomId;
     int totalCharge = 0;
+    int totalRadicalElectrons = 0;
+    bool hasTripletHint = false;
+    bool hasSingletHint = false;
     for (const Atom* a : stdAtoms2D) {
         Vec3d p{double(a->pos.x) * ptToAng - mean2D.x,
                 -double(a->pos.y) * ptToAng - mean2D.y,
                 double(a->posZ) * ptToAng - mean2D.z};
-        int idx = baseDoc.addAtom(int(a->atomicNumber), p, int(a->charge), int(a->isotope), a->id);
+        const int effCharge = g2D.effectiveAtomCharge(a->id);
+        const int radElec = g2D.effectiveAtomRadicalElectrons(a->id);
+        const uint32_t provenanceId = expandedSyntheticAtomIds.count(a->id) ? 0u : a->id;
+        int idx = baseDoc.addAtom(int(a->atomicNumber), p, effCharge, int(a->isotope), provenanceId);
         baseDoc.atoms[size_t(idx)].customLabel = a->customLabel;
+        baseDoc.atoms[size_t(idx)].radicalElectrons = radElec;
         id2Idx[a->id] = idx;
-        totalCharge += int(a->charge);
+        idxToGraphAtomId[idx] = a->id;
+        totalCharge += effCharge;
+        totalRadicalElectrons += radElec;
+        if (a->radicalSpinCode == 3 || (radElec >= 2 && a->radicalSpinCode != 1)) hasTripletHint = true;
+        else if (a->radicalSpinCode == 1) hasSingletHint = true;
     }
     baseDoc.netCharge = totalCharge;
+    if (hasTripletHint && totalRadicalElectrons >= 2) {
+        baseDoc.spinMultiplicity = 3;
+    } else if ((totalRadicalElectrons % 2) == 1 && baseDoc.spinMultiplicity == 1 && !hasSingletHint) {
+        baseDoc.spinMultiplicity = 2;
+    }
 
     // 2. Add internal bonds & detect severed selection boundary bonds
     struct SeveredCap {
@@ -195,7 +268,7 @@ Build3DResult Builder2DTo3D::convertFrom2D(const ChemGraph& graph2D,
     };
     std::vector<SeveredCap> severedCaps;
 
-    for (const auto& b : graph2D.bonds()) {
+    for (const auto& b : g2D.bonds()) {
         bool inA = id2Idx.count(b.atomA) > 0;
         bool inB = id2Idx.count(b.atomB) > 0;
         if (inA && inB) {
@@ -215,8 +288,8 @@ Build3DResult Builder2DTo3D::convertFrom2D(const ChemGraph& graph2D,
             }
             uint32_t insideId = inA ? b.atomA : b.atomB;
             uint32_t outsideId = inA ? b.atomB : b.atomA;
-            const Atom* outAtom = graph2D.findAtom(outsideId);
-            const Atom* inAtom = graph2D.findAtom(insideId);
+            const Atom* outAtom = g2D.findAtom(outsideId);
+            const Atom* inAtom = g2D.findAtom(insideId);
             if (inAtom && outAtom && outAtom->nodeKind == SpecialNodeKind::StandardAtom) {
                 if (isTransitionOrInnerMetal3D(int(inAtom->atomicNumber)) ||
                     isTransitionOrInnerMetal3D(int(outAtom->atomicNumber))) {
@@ -239,7 +312,7 @@ Build3DResult Builder2DTo3D::convertFrom2D(const ChemGraph& graph2D,
             if (id2Idx.count(hid)) ringIdxs.push_back(id2Idx[hid]);
         }
         if (ringIdxs.empty()) continue;
-        for (const auto& b : graph2D.bonds()) {
+        for (const auto& b : g2D.bonds()) {
             uint32_t otherId = (b.atomA == ma->id) ? b.atomB : ((b.atomB == ma->id) ? b.atomA : 0);
             if (otherId != 0 && id2Idx.count(otherId)) {
                 int metalIdx = id2Idx[otherId];
@@ -285,7 +358,7 @@ Build3DResult Builder2DTo3D::convertFrom2D(const ChemGraph& graph2D,
     //    and materialize implicit hydrogens cleanly!
     const int heavyCount = static_cast<int>(stdAtoms2D.size());
 
-    for (const auto& b2 : graph2D.bonds()) {
+    for (const auto& b2 : g2D.bonds()) {
         if (!id2Idx.count(b2.atomA) || !id2Idx.count(b2.atomB)) continue;
         int ia = id2Idx[b2.atomA];
         int ib = id2Idx[b2.atomB];
@@ -298,8 +371,8 @@ Build3DResult Builder2DTo3D::convertFrom2D(const ChemGraph& graph2D,
     // Add explicit hydrogens to satisfy chemical valences
     if (opts.addExplicitHydrogens) {
         for (int i = 0; i < heavyCount; ++i) {
-            uint32_t srcId = baseDoc.atoms[size_t(i)].sourceAtomId;
-            const Atom* srcA = (srcId != 0) ? graph2D.findAtom(srcId) : nullptr;
+            const uint32_t gAtomId = idxToGraphAtomId.count(i) ? idxToGraphAtomId[i] : 0u;
+            const Atom* srcA = (gAtomId != 0) ? g2D.findAtom(gAtomId) : nullptr;
             int z = baseDoc.atoms[size_t(i)].atomicNumber;
             if (z <= 1) continue;
 
@@ -321,7 +394,15 @@ Build3DResult Builder2DTo3D::convertFrom2D(const ChemGraph& graph2D,
             if (srcA && srcA->explicitHydrogens.has_value()) {
                 hToAdd = std::max(0, int(*srcA->explicitHydrogens));
             } else {
-                hToAdd = implicitHydrogenTarget(z, baseDoc.atoms[size_t(i)].formalCharge, boSum, hasArom);
+                const int fullTarget = implicitHydrogenTarget(z, baseDoc.atoms[size_t(i)].formalCharge, boSum, hasArom);
+                const int radElec = std::max(0, baseDoc.atoms[size_t(i)].radicalElectrons);
+                if (radElec > 0 && fullTarget == 0 && z == 6 && boSum >= 3.9) {
+                    // Over-saturated quaternary carbon cannot hold an unpaired valence electron
+                    baseDoc.atoms[size_t(i)].radicalElectrons = 0;
+                    hToAdd = 0;
+                } else {
+                    hToAdd = std::max(0, fullTarget - radElec);
+                }
             }
             (void)existingExplicitH;
 
@@ -453,8 +534,8 @@ Build3DResult Builder2DTo3D::convertFrom2D(const ChemGraph& graph2D,
     // Additional seeds explore varied Z puckering if any ring/cage clash or stereo constraint fails on Seed 0!
     const int nTotal = static_cast<int>(baseDoc.atoms.size());
     SpinValidationResult sv = baseDoc.validateChargeAndSpin();
-    if (!sv.valid && (baseDoc.totalElectrons() % 2 != 0)) {
-        baseDoc.spinMultiplicity = 2; // Open-shell radical auto-promoted cleanly to doublet
+    if (!sv.valid) {
+        baseDoc.spinMultiplicity = (baseDoc.totalElectrons() % 2 != 0) ? 2 : 1;
     }
 
     Mol3DDocument bestDoc = baseDoc;
@@ -602,17 +683,39 @@ bool Builder2DTo3D::projectBackTo2D(const Mol3DDocument& doc3D,
     const double scale = double(std::max(6.0f, targetBondLengthPt)) / 1.48;
     Vec3d c3 = doc3D.centroid(false);
 
-    // Check if sourceAtomIds still exist in targetGraph2D
+    // Check if sourceAtomIds still exist in targetGraph2D (requiring at least 1 matched atom so fresh H2 appends cleanly!)
     bool allMatched = true;
+    int matchedAtomCount = 0;
     for (const auto& a3 : doc3D.atoms) {
         if (a3.atomicNumber == 1 && a3.sourceAtomId == 0) continue; // Newly added explicit H
         if (a3.sourceAtomId == 0 || !targetGraph2D.findAtom(a3.sourceAtomId)) {
             allMatched = false;
             break;
         }
+        ++matchedAtomCount;
     }
+    if (matchedAtomCount == 0) allMatched = false;
 
     if (allMatched) {
+        std::unordered_set<uint32_t> updated2DIds;
+        for (const auto& a3 : doc3D.atoms) {
+            if (a3.sourceAtomId != 0) updated2DIds.insert(a3.sourceAtomId);
+        }
+        struct FloatingSymSnap {
+            uint32_t symId = 0;
+            uint32_t hostId = 0;
+            Vec2 offset{};
+        };
+        std::vector<FloatingSymSnap> floatingSnaps;
+        for (const auto& s : targetGraph2D.symbols()) {
+            if (s.attachedAtomId != 0) continue;
+            const uint32_t hid = targetGraph2D.resolveSymbolHostAtomId(s);
+            if (hid != 0 && updated2DIds.count(hid)) {
+                if (const Atom* ha = targetGraph2D.findAtom(hid)) {
+                    floatingSnaps.push_back({s.id, hid, s.pos - ha->pos});
+                }
+            }
+        }
         for (const auto& a3 : doc3D.atoms) {
             if (a3.sourceAtomId == 0) continue;
             if (Atom* a2 = targetGraph2D.findAtomMutable(a3.sourceAtomId)) {
@@ -622,7 +725,20 @@ bool Builder2DTo3D::projectBackTo2D(const Mol3DDocument& doc3D,
                 a2->depthShade3D = true;
             }
         }
+        for (const auto& fs : floatingSnaps) {
+            const Atom* ha = targetGraph2D.findAtom(fs.hostId);
+            ChemSymbolAnnotation* ms = targetGraph2D.findSymbolMutable(fs.symId);
+            if (ha && ms) {
+                const float maxKeep = std::max(10.0f, targetBondLengthPt * 0.80f);
+                Vec2 adjOff = fs.offset;
+                if (adjOff.length() > maxKeep) adjOff = adjOff.normalized() * maxKeep;
+                ms->attachedAtomId = fs.hostId;
+                ms->offsetFromAtom = adjOff;
+                ms->pos = ha->pos + adjOff;
+            }
+        }
         targetGraph2D.syncMultiAttachmentNodes();
+        targetGraph2D.syncAttachedSymbols();
         targetGraph2D.bumpRevision();
         return true;
     }
@@ -641,6 +757,11 @@ bool Builder2DTo3D::projectBackTo2D(const Mol3DDocument& doc3D,
             ma->charge = static_cast<int8_t>(std::clamp(a3.formalCharge, -8, 8));
             ma->isotope = static_cast<uint8_t>(std::clamp(a3.isotope, 0, 250));
             ma->depthShade3D = true;
+            if (a3.radicalElectrons >= 2 && doc3D.spinMultiplicity == 1) {
+                ma->radicalSpinCode = 1;
+            } else if (a3.radicalElectrons >= 2 && doc3D.spinMultiplicity >= 3) {
+                ma->radicalSpinCode = 3;
+            }
         }
         newIds[i] = nid;
     }
@@ -655,6 +776,33 @@ bool Builder2DTo3D::projectBackTo2D(const Mol3DDocument& doc3D,
         else if (b3.order >= 1.75) bo = BondOrder::Double;
         else if (b3.isCoordination || b3.order < 0.75) st = BondStereo::Dashed;
         targetGraph2D.addBond(ua, ub, bo, st);
+    }
+    for (size_t i = 0; i < doc3D.atoms.size(); ++i) {
+        const auto& a3 = doc3D.atoms[i];
+        const uint32_t nid = newIds[i];
+        if (nid == 0 || a3.radicalElectrons <= 0) continue;
+        const Atom* ha = targetGraph2D.findAtom(nid);
+        if (!ha) continue;
+        const Vec2 outDir = targetGraph2D.computeSproutDirection(nid, ha->pos + Vec2{0.0f, -10.0f});
+        auto addProjSym = [&](ChemSymbolKind kind, Vec2 lat) {
+            ChemSymbolAnnotation rs;
+            rs.kind = kind;
+            rs.attachedAtomId = nid;
+            rs.sizePt = 10.0f;
+            rs.offsetFromAtom = outDir * 7.8f + lat;
+            rs.pos = ha->pos + rs.offsetFromAtom;
+            rs.angleRad = std::atan2(outDir.y, outDir.x);
+            targetGraph2D.addSymbol(rs);
+        };
+        if (a3.radicalElectrons == 1) {
+            addProjSym(ChemSymbolKind::RadicalDot, {0.0f, 0.0f});
+        } else if (doc3D.spinMultiplicity == 1) {
+            addProjSym(ChemSymbolKind::LonePairDots, {0.0f, 0.0f});
+        } else {
+            const Vec2 perp{-outDir.y, outDir.x};
+            addProjSym(ChemSymbolKind::RadicalDot, perp * 2.2f);
+            addProjSym(ChemSymbolKind::RadicalDot, perp * (-2.2f));
+        }
     }
     targetGraph2D.bumpRevision();
     return true;

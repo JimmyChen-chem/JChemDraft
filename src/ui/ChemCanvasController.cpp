@@ -1211,8 +1211,8 @@ static bool flipSelectionAlongAxis(ChemGraph& graph,
 
     if (!effAtomSet.empty()) {
         std::vector<uint32_t> atomVec(effAtomSet.begin(), effAtomSet.end());
-        if (horizontal) graph.flipAtomsHorizontal(atomVec, mirrorX);
-        else graph.flipAtomsVertical(atomVec, mirrorY);
+        if (horizontal) graph.flipAtomsHorizontal(atomVec, mirrorX, &sel.symbols);
+        else graph.flipAtomsVertical(atomVec, mirrorY, &sel.symbols);
         graph.syncAttachedSymbols(style.fontFamily, style.fontSizePt, true, true);
     }
 
@@ -2099,6 +2099,7 @@ void ChemCanvasController::commitInlineAtomLabel(uint32_t atomId,
                 } else if (parsedHasH) {
                     // User explicitly wrote an element with H count in either orientation (e.g. "NH", "HN", "15NH", "CH3").
                     a->explicitHydrogens.reset();
+                    graph_.bumpRevision();
                     const int autoH = graph_.implicitHydrogens(atomId);
                     const bool isBondedNeutralCarbon =
                         (parsedZ == 6 && keepIso == 0 && a->charge == 0 && !graph_.incidentBonds(atomId).empty());
@@ -2111,6 +2112,7 @@ void ChemCanvasController::commitInlineAtomLabel(uint32_t atomId,
                     // or when preserving an existing explicit 0-H override on the same element!
                     const bool prevHadExplicitZero = (prevExplicitH.has_value() && *prevExplicitH == 0);
                     a->explicitHydrogens.reset();
+                    graph_.bumpRevision();
                     if (sameElement && (prevDisplayedHadH || prevHadExplicitZero)) {
                         const int autoH = graph_.implicitHydrogens(atomId);
                         if (autoH > 0) {
@@ -2148,6 +2150,7 @@ void ChemCanvasController::commitInlineAtomLabel(uint32_t atomId,
         if (fontSizePt > 1.0f) a->customFontSizePt = fontSizePt;
         if (customColor.has_value()) a->customColor = *customColor;
     }
+    graph_.bumpRevision();
     graph_.syncAttachedSymbols(style_.fontFamily, style_.fontSizePt, overlay_.autoFormulaSubscript);
     IoChemBridge::refreshAutoCIP(graph_, style_.fontSizePt);
     spatial_.syncWithGraph(graph_);
@@ -3049,6 +3052,17 @@ void ChemCanvasController::deleteSelectionOrHovered() {
         std::vector<uint32_t> bracketsToDel(overlay_.sel.brackets.begin(), overlay_.sel.brackets.end());
         std::vector<uint32_t> captionsToDel(overlay_.sel.captions.begin(), overlay_.sel.captions.end());
         std::vector<uint32_t> symbolsToDel(overlay_.sel.symbols.begin(), overlay_.sel.symbols.end());
+        if (!atomsToDel.empty() && !graph_.symbols().empty()) {
+            const std::unordered_set<uint32_t> delAtomSet(atomsToDel.begin(), atomsToDel.end());
+            for (const auto& s : graph_.symbols()) {
+                if (s.attachedAtomId == 0 && !overlay_.sel.symbols.count(s.id)) {
+                    const uint32_t hid = graph_.resolveSymbolHostAtomId(s);
+                    if (hid != 0 && delAtomSet.count(hid)) {
+                        symbolsToDel.push_back(s.id);
+                    }
+                }
+            }
+        }
         std::vector<uint32_t> orbsToDel(overlay_.sel.orbitals.begin(), overlay_.sel.orbitals.end());
         std::vector<uint32_t> tlcsToDel(overlay_.sel.tlcPlates.begin(), overlay_.sel.tlcPlates.end());
         std::vector<uint32_t> stoichToDel(overlay_.sel.stoichiometryTables.begin(), overlay_.sel.stoichiometryTables.end());
@@ -3078,7 +3092,18 @@ void ChemCanvasController::deleteSelectionOrHovered() {
         clearSelection();
     } else {
         switch (overlay_.hoverHit.kind) {
-            case HitKind::Atom:      graph_.removeAtom(overlay_.hoverHit.id); break;
+            case HitKind::Atom: {
+                const uint32_t delAid = overlay_.hoverHit.id;
+                std::vector<uint32_t> orphanSyms;
+                for (const auto& s : graph_.symbols()) {
+                    if (s.attachedAtomId == 0 && graph_.resolveSymbolHostAtomId(s) == delAid) {
+                        orphanSyms.push_back(s.id);
+                    }
+                }
+                graph_.removeAtom(delAid);
+                for (uint32_t sid : orphanSyms) graph_.removeSymbol(sid);
+                break;
+            }
             case HitKind::Bond:      graph_.removeBond(overlay_.hoverHit.id); break;
             case HitKind::Arrow:     graph_.removeArrow(overlay_.hoverHit.id); break;
             case HitKind::Curve:     graph_.removeCurve(overlay_.hoverHit.id); break;
@@ -4143,7 +4168,17 @@ void ChemCanvasController::applyEraserAtPoint(Vec2 docPt) {
         undoPushedForDrag_ = true;
     }
     switch (h.kind) {
-        case HitKind::Atom:      graph_.removeAtom(h.id); break;
+        case HitKind::Atom: {
+            std::vector<uint32_t> orphanSyms;
+            for (const auto& s : graph_.symbols()) {
+                if (s.attachedAtomId == 0 && graph_.resolveSymbolHostAtomId(s) == h.id) {
+                    orphanSyms.push_back(s.id);
+                }
+            }
+            graph_.removeAtom(h.id);
+            for (uint32_t sid : orphanSyms) graph_.removeSymbol(sid);
+            break;
+        }
         case HitKind::Bond:      graph_.removeBond(h.id); break;
         case HitKind::Arrow:     graph_.removeArrow(h.id); break;
         case HitKind::Curve:     graph_.removeCurve(h.id); break;
@@ -5118,16 +5153,20 @@ void ChemCanvasController::onMousePressed(QPointF localPx, Qt::MouseButton butto
             sym.lineWidthPt = activeStrokeWidthPt_;
             sym.color = activeInkColor_;
             if (overlay_.hoverHit.kind == HitKind::Atom) {
-                if (const Atom* a = graph_.findAtom(overlay_.hoverHit.id)) {
-                    sym.attachedAtomId = a->id;
+                const uint32_t hitAtomId = overlay_.hoverHit.id;
+                const Atom* aPre = graph_.findAtom(hitAtomId);
+                const bool standardAutoHLabel = (aPre && aPre->customLabel.empty() &&
+                    (chemSymbolFormalChargeDelta(sym.kind) != 0 || chemSymbolRadicalElectrons(sym.kind) != 0));
+                if (aPre && !standardAutoHLabel) {
+                    sym.attachedAtomId = aPre->id;
                     AtomLabelElementsLayout elLay = locateAtomLabelElements(
-                        graph_, *a, style_.fontFamily, style_.fontSizePt, overlay_.autoFormulaSubscript);
+                        graph_, *aPre, style_.fontFamily, style_.fontSizePt, overlay_.autoFormulaSubscript);
                     int elIdx = pickAtomLabelElement(elLay, docPt);
                     if (elIdx >= 0 && elIdx < int(elLay.elements.size())) {
                         const auto& sp = elLay.elements[size_t(elIdx)];
                         sym.pos = computeElementAnchoredSymbolPos(
-                            graph_, *a, elLay, elIdx, sym.kind, sym.sizePt, docPt);
-                        sym.offsetFromAtom = sym.pos - a->pos;
+                            graph_, *aPre, elLay, elIdx, sym.kind, sym.sizePt, docPt);
+                        sym.offsetFromAtom = sym.pos - aPre->pos;
                         if (elLay.elements.size() >= 2) {
                             // Multi-element label (e.g. HI3, COOH, NH2): anchor to the specific element so rotation/flip tracks it!
                             sym.attachedElementOccurrence = sp.occurrenceIndex;
@@ -5138,16 +5177,70 @@ void ChemCanvasController::onMousePressed(QPointF localPx, Qt::MouseButton butto
                         Vec2 aim = sym.pos - sp.centerPt;
                         sym.angleRad = (aim.lengthSq() > 1e-4f) ? std::atan2(aim.y, aim.x) : 0.0f;
                     } else {
-                        Vec2 outDir = graph_.computeSproutDirection(a->id, docPt);
-                        sym.pos = a->pos + outDir * (style_.fontSizePt * 0.85f);
-                        sym.offsetFromAtom = sym.pos - a->pos;
+                        Vec2 outDir = graph_.computeSproutDirection(aPre->id, docPt);
+                        sym.pos = aPre->pos + outDir * (style_.fontSizePt * 0.85f);
+                        sym.offsetFromAtom = sym.pos - aPre->pos;
                         sym.angleRad = std::atan2(outDir.y, outDir.x);
+                    }
+                    graph_.addSymbol(sym);
+                } else if (aPre) {
+                    // Clear redundant explicitHydrogens cached by external CDXML on non-carbon heteroatoms
+                    // (e.g. NumHydrogens="1" on neutral R-OH or NumHydrogens="0" on neutral C=O) while
+                    // preserving deliberate inline carbon labels like terminal "CH3" (atomicNumber == 6)!
+                    if (aPre->atomicNumber != 6 && aPre->explicitHydrogens.has_value()) {
+                        const int savedExp = int(*aPre->explicitHydrogens);
+                        if (Atom* mutA = graph_.findAtomMutable(hitAtomId)) {
+                            mutA->explicitHydrogens.reset();
+                            if (graph_.implicitHydrogens(hitAtomId) != savedExp) {
+                                mutA->explicitHydrogens = static_cast<int8_t>(savedExp);
+                            }
+                            graph_.bumpRevision();
+                        }
+                    }
+                    // Add charge/radical symbol first so auto-hydrogen reflow (e.g. R-OH -> R-O-, C=O -> C=OH+)
+                    // updates the rendered label BEFORE collision-free symbol placement is computed!
+                    sym.attachedAtomId = hitAtomId;
+                    sym.pos = docPt;
+                    const uint32_t newSid = graph_.addSymbol(sym);
+                    if (const Atom* aPost = graph_.findAtom(hitAtomId)) {
+                        AtomLabelElementsLayout elLay = locateAtomLabelElements(
+                            graph_, *aPost, style_.fontFamily, style_.fontSizePt, overlay_.autoFormulaSubscript);
+                        int elIdx = -1;
+                        const std::string heavySym = elementInfo(aPost->atomicNumber).symbol;
+                        for (int k = 0; k < int(elLay.elements.size()); ++k) {
+                            if (elLay.elements[size_t(k)].symbol == heavySym) { elIdx = k; break; }
+                        }
+                        if (elIdx < 0) elIdx = pickAtomLabelElement(elLay, docPt);
+                        // Temporarily move newSid far away during collision scoring so it doesn't penalize itself
+                        if (ChemSymbolAnnotation* ms = graph_.findSymbolMutable(newSid)) {
+                            ms->pos = {1e6f, 1e6f};
+                        }
+                        Vec2 bestPos = docPt;
+                        float bestAng = 0.0f;
+                        if (elIdx >= 0 && elIdx < int(elLay.elements.size())) {
+                            bestPos = computeElementAnchoredSymbolPos(
+                                graph_, *aPost, elLay, elIdx, sym.kind, sym.sizePt, docPt);
+                            Vec2 aim = bestPos - elLay.elements[size_t(elIdx)].centerPt;
+                            bestAng = (aim.lengthSq() > 1e-4f) ? std::atan2(aim.y, aim.x) : 0.0f;
+                        } else {
+                            Vec2 outDir = graph_.computeSproutDirection(aPost->id, docPt);
+                            bestPos = aPost->pos + outDir * (style_.fontSizePt * 0.85f);
+                            bestAng = std::atan2(outDir.y, outDir.x);
+                        }
+                        if (ChemSymbolAnnotation* ms = graph_.findSymbolMutable(newSid)) {
+                            ms->pos = bestPos;
+                            ms->offsetFromAtom = bestPos - aPost->pos;
+                            ms->angleRad = bestAng;
+                        }
                     }
                 }
             } else {
                 sym.pos = docPt;
+                graph_.addSymbol(sym);
             }
-            graph_.addSymbol(sym);
+            if (chemSymbolFormalChargeDelta(sym.kind) != 0 || chemSymbolRadicalElectrons(sym.kind) != 0) {
+                IoChemBridge::refreshAutoCIP(graph_, style_.fontSizePt);
+            }
         }
         spatial_.syncWithGraph(graph_);
         emit sceneChanged();
@@ -5731,7 +5824,7 @@ void ChemCanvasController::onMouseMoved(QPointF localPx, Qt::MouseButtons /*butt
                         dragRotationPivot_.y + rel.x * sA + rel.y * cA};
             };
             if (!dragAtomList_.empty()) {
-                graph_.rotateAtoms(dragAtomList_, dragRotationPivot_, applyAng);
+                graph_.rotateAtoms(dragAtomList_, dragRotationPivot_, applyAng, &overlay_.sel.symbols);
                 graph_.syncAttachedSymbols(style_.fontFamily, style_.fontSizePt, overlay_.autoFormulaSubscript, true);
             }
             std::unordered_set<uint32_t> rotatedAtomSet(dragAtomList_.begin(), dragAtomList_.end());
@@ -6956,13 +7049,33 @@ void ChemCanvasController::onMouseReleased(QPointF localPx, Qt::MouseButton butt
                     }
                     if (Atom* dst = graph_.findAtomMutable(snap.snappedAtomId)) {
                         if (dst->atomicNumber == 6 && dst->customLabel.empty() &&
-                            (movedCopy.atomicNumber != 6 || !movedCopy.customLabel.empty() || movedCopy.explicitHydrogens.has_value())) {
+                            (movedCopy.atomicNumber != 6 || !movedCopy.customLabel.empty() ||
+                             movedCopy.explicitHydrogens.has_value() || movedCopy.charge != 0 ||
+                             movedCopy.radicalSpinCode != 0)) {
                             dst->atomicNumber = movedCopy.atomicNumber;
                             dst->isotope = movedCopy.isotope;
                             dst->customLabel = movedCopy.customLabel;
                             dst->charge = movedCopy.charge;
+                            dst->radicalSpinCode = movedCopy.radicalSpinCode;
                             dst->customColor = movedCopy.customColor;
                             dst->explicitHydrogens = movedCopy.explicitHydrogens;
+                        }
+                    }
+                    // Transfer any symbols attached or spatially bound to `movedId` onto `snap.snappedAtomId` before deletion
+                    if (const Atom* dstConst = graph_.findAtom(snap.snappedAtomId)) {
+                        const Vec2 dstPos = dstConst->pos;
+                        std::vector<uint32_t> xferSyms;
+                        for (const auto& s : graph_.symbols()) {
+                            if (s.attachedAtomId == movedId ||
+                                (s.attachedAtomId == 0 && graph_.resolveSymbolHostAtomId(s) == movedId)) {
+                                xferSyms.push_back(s.id);
+                            }
+                        }
+                        for (uint32_t sid : xferSyms) {
+                            if (ChemSymbolAnnotation* ms = graph_.findSymbolMutable(sid)) {
+                                ms->attachedAtomId = snap.snappedAtomId;
+                                ms->pos = dstPos + ms->offsetFromAtom;
+                            }
                         }
                     }
                     graph_.removeAtom(movedId);
@@ -7655,16 +7768,59 @@ void ChemCanvasController::onKeyPressed(int key, QString text, Qt::KeyboardModif
     if (text == "+" || text == "-") {
         if (hkHit.kind == HitKind::Atom || !overlay_.sel.atoms.empty()) {
             undo_.pushState(graph_);
-            int delta = (text == "+") ? 1 : -1;
-            if (hkHit.kind == HitKind::Atom) {
-                if (Atom* a = graph_.findAtomMutable(hkHit.id)) {
-                    a->charge = static_cast<int8_t>(std::clamp(int(a->charge) + delta, -4, 4));
+            const int delta = (text == "+") ? 1 : -1;
+            auto adjustAtomChargeCleanly = [&](uint32_t aid) {
+                const Atom* aPre = graph_.findAtom(aid);
+                if (!aPre) return;
+                if (aPre->atomicNumber != 6 && aPre->explicitHydrogens.has_value()) {
+                    const int savedExp = int(*aPre->explicitHydrogens);
+                    if (Atom* mutA = graph_.findAtomMutable(aid)) {
+                        mutA->explicitHydrogens.reset();
+                        graph_.bumpRevision();
+                        if (graph_.implicitHydrogens(aid) != savedExp) {
+                            mutA->explicitHydrogens = static_cast<int8_t>(savedExp);
+                            graph_.bumpRevision();
+                        }
+                    }
                 }
+                const int targetQ = std::clamp(graph_.effectiveAtomCharge(aid) + delta, -4, 4);
+                // Snapshot pre-removal hosts & non-pure-charge symbol contribution (e.g. RadicalCation) BEFORE deleting
+                // pure charge symbols so neighboring floating symbols never jump onto `aid` mid-adjustment!
+                std::vector<uint32_t> pureChargeSyms;
+                std::vector<std::pair<uint32_t, uint32_t>> neighborFloatingLocks;
+                int remSymQ = 0;
+                for (const auto& s : graph_.symbols()) {
+                    const uint32_t hid = (s.attachedAtomId != 0) ? s.attachedAtomId : graph_.resolveSymbolHostAtomId(s);
+                    if (hid == aid) {
+                        if (s.kind == ChemSymbolKind::PlusCircle || s.kind == ChemSymbolKind::MinusCircle) {
+                            pureChargeSyms.push_back(s.id);
+                        } else {
+                            remSymQ += chemSymbolFormalChargeDelta(s.kind);
+                        }
+                    } else if (hid != 0 && s.attachedAtomId == 0) {
+                        neighborFloatingLocks.emplace_back(s.id, hid);
+                    }
+                }
+                for (const auto& [nsid, nhid] : neighborFloatingLocks) {
+                    const Atom* nha = graph_.findAtom(nhid);
+                    ChemSymbolAnnotation* nms = graph_.findSymbolMutable(nsid);
+                    if (nha && nms) {
+                        nms->attachedAtomId = nhid;
+                        nms->offsetFromAtom = nms->pos - nha->pos;
+                    }
+                }
+                for (uint32_t sid : pureChargeSyms) {
+                    graph_.removeSymbol(sid);
+                }
+                if (Atom* a = graph_.findAtomMutable(aid)) {
+                    a->charge = static_cast<int8_t>(std::clamp(targetQ - remSymQ, -4, 4));
+                }
+            };
+            if (hkHit.kind == HitKind::Atom) {
+                adjustAtomChargeCleanly(hkHit.id);
             } else {
                 for (uint32_t aid : overlay_.sel.atoms) {
-                    if (Atom* a = graph_.findAtomMutable(aid)) {
-                        a->charge = static_cast<int8_t>(std::clamp(int(a->charge) + delta, -4, 4));
-                    }
+                    adjustAtomChargeCleanly(aid);
                 }
             }
             IoChemBridge::refreshAutoCIP(graph_, style_.fontSizePt);

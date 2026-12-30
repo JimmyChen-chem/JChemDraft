@@ -2424,7 +2424,7 @@ ReactionDetectionResult analyzeReactionCore(const ChemGraph& graph,
         e.centroid = c.centroid;
         e.bbox = computeAtomsBounds(graph, c.atomIds, std::max(4.0f, bondLengthPt * 0.35f));
         for (uint32_t aid : c.atomIds) {
-            if (const Atom* a = graph.findAtom(aid)) e.netCharge += int(a->charge);
+            if (graph.findAtom(aid)) e.netCharge += graph.effectiveAtomCharge(aid);
         }
         mols.push_back(std::move(e));
     }

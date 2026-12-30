@@ -19,7 +19,7 @@
 }
 \usepackage{xurl}
 \usepackage[colorlinks=true,linkcolor=accent,urlcolor=accent,bookmarksnumbered=true,
-            pdftitle={JChemDraft 2.0.0 User Manual},
+            pdftitle={JChemDraft 2.0.1 User Manual},
             pdfauthor={Jimmy Chen},
             pdfcreator={Jimmy Chen}]{hyperref}
 
@@ -58,7 +58,7 @@
 \vspace*{1.2cm}
 \includegraphics[width=3.4cm]{figures/jchemdraft_icon.png}\par\vspace{0.8cm}
 {\Huge\bfseries\color{accent} JChemDraft User Manual\par}\vspace{0.4cm}
-{\large Version: 2.0.0\par}\vspace{0.4cm}
+{\large Version: 2.0.1\par}\vspace{0.4cm}
 {\large By Jimmy Chen\par}\vspace{0.4cm}
 {\large For Windows x86\_64, macOS on Apple Silicon, and Linux x86\_64\par}\vspace{1.0cm}
 \includegraphics[width=\linewidth]{figures/main_window.png}\par\vspace{0.2cm}
@@ -94,13 +94,19 @@ JChemDraft is a free, open-source, native cross-platform desktop suite (GNU GPL-
 \rowcolor{headbg}\textbf{Platform} & \textbf{Package} & \textbf{Minimum requirements} \\
 \midrule
 \endhead
-Windows & \texttt{JChemDraft-2.0.0-Windows-x86\_64-Setup.exe} & 64-bit Windows 10 or 11 \\
-macOS & \texttt{JChemDraft-2.0.0-macOS-arm64.dmg} & Apple Silicon (M1 or later), macOS 14 or later \\
-Linux & \texttt{JChemDraft-2.0.0-Linux-x86\_64.tar.gz} & x86\_64, X11 or Wayland. See the package notes for the glibc version. \\
+Windows & \texttt{JChemDraft-2.0.1-Windows-x86\_64-Setup.exe} & 64-bit Windows 10 or 11 \\
+macOS & \texttt{JChemDraft-2.0.1-macOS-arm64.dmg} & Apple Silicon (M1 or later), macOS 14 or later \\
+Linux & \texttt{JChemDraft-2.0.1-Linux-x86\_64.tar.gz} & x86\_64, X11 or Wayland. See the package notes for the glibc version. \\
 \bottomrule
 \end{longtable}
 }
 The Linux package lists its minimum glibc version in README.txt. Ongoing maintenance focuses on Linux and macOS. Future Windows updates are not guaranteed.
+
+\subsection{What's New in v2.0.1}
+\begin{itemize}\setlength{\itemsep}{0.2ex}
+\item \textbf{Formal-Charge and Radical Binding for 2D \texttt{$\oplus$} / \texttt{$\ominus$} / \texttt{$\bullet$} Graphical Symbols.} Fixed implicit-hydrogen calculation and chemical export for both floating (\texttt{attachedAtomId == 0}) and atom-attached (\texttt{attachedAtomId != 0}) 2D charge symbols (\texttt{$\oplus$}, \texttt{$\ominus$}, \texttt{+}, \texttt{$-$}), radical dots (\texttt{$\bullet$}), carbenes (\texttt{:}), and radical ions (\texttt{$\bullet$+}, \texttt{$\bullet$$-$}). JChemDraft now derives effective atomic formal charges and unpaired radical electrons directly from nearby graphical symbols—emitting \texttt{[C+]}, \texttt{[O-]}, \texttt{[OH+]}, and \texttt{[CH3]} so closed-shell cationic, anionic, and zwitterionic intermediates preserve exact even-electron counts while keeping 2D circled-charge visuals free of duplicate superscripts.
+\item \textbf{MDL V2000 \texttt{M  CHG} / \texttt{M  RAD} Round-Trip, CDXML Symbol Semantics, and 2D $\rightarrow$ 3D Parity.} Native V2000 \texttt{.mol} import and export now preserve \texttt{M  RAD} (\texttt{1} singlet carbene, \texttt{2} doublet radical / radical ion, \texttt{3} triplet diradical) alongside \texttt{M  CHG}; condensed ionic abbreviations (\texttt{-COO$\ominus$}, \texttt{-CO2$\ominus$}, \texttt{-SO3$\ominus$}, \texttt{-NMe2$\oplus$}) and external CDXML \texttt{SymbolType} / \texttt{<represent attribute="Charge|Radical"/>} annotations resolve cleanly while excluding reagent captions (\texttt{H$\oplus$}, \texttt{H3O$\oplus$}) and reaction \texttt{+} separators; and one-click 2D $\rightarrow$ 3D conversion, molecular formula/mass analysis, reaction charge balancing, and IUPAC naming all inherit symbol-bound formal charges and spin multiplicity parity automatically.
+\end{itemize}
 
 \subsection{What's New in v2.0.0}
 \begin{itemize}\setlength{\itemsep}{0.2ex}
@@ -115,13 +121,13 @@ The Linux package lists its minimum glibc version in README.txt. Ongoing mainten
 \section{Installation and startup}
 \subsection{Windows}
 \begin{enumerate}\setlength{\itemsep}{0.2ex}
-\item Double-click \texttt{JChemDraft-2.0.0-Windows-x86\_64-Setup.exe} and follow the installer. The default installation is under the current user's directory and requires no administrator privileges.
+\item Double-click \texttt{JChemDraft-2.0.1-Windows-x86\_64-Setup.exe} and follow the installer. The default installation is under the current user's directory and requires no administrator privileges.
 \item The installer creates a Start menu entry and a desktop shortcut, and associates \texttt{.cdxml} files with JChemDraft.
 \item To uninstall, find JChemDraft under Settings $\rightarrow$ Apps, or run \texttt{Uninstall.exe} in the installation directory.
 \end{enumerate}
 \subsection{macOS}
 \begin{enumerate}\setlength{\itemsep}{0.2ex}
-\item Double-click \texttt{JChemDraft-2.0.0-macOS-arm64.dmg} and drag JChemDraft onto the Applications folder beside it. If you have an older version, quit it first and choose Replace when prompted.
+\item Double-click \texttt{JChemDraft-2.0.1-macOS-arm64.dmg} and drag JChemDraft onto the Applications folder beside it. If you have an older version, quit it first and choose Replace when prompted.
 \item The application carries an ad-hoc signature. On first launch macOS may report that the developer cannot be verified.
 \begin{itemize}\setlength{\itemsep}{0.1ex}
 \item On macOS 15 or later, double-click JChemDraft once. If macOS blocks it, open System Settings $\rightarrow$ Privacy \& Security, click \textbf{Open Anyway} near the bottom of the page and enter your password to confirm.
@@ -133,7 +139,7 @@ The Linux package lists its minimum glibc version in README.txt. Ongoing mainten
 \end{enumerate}
 \subsection{Linux}
 \begin{enumerate}\setlength{\itemsep}{0.2ex}
-\item Extract the package with \texttt{tar -xzf JChemDraft-2.0.0-Linux-x86\_64.tar.gz}.
+\item Extract the package with \texttt{tar -xzf JChemDraft-2.0.1-Linux-x86\_64.tar.gz}.
 \item \textbf{Run without installation.} Open the extracted \texttt{JChemDraft} folder and double-click \texttt{jchemdraft} or \texttt{JChemDraft.desktop}. You can also run \texttt{./\allowbreak{}jchemdraft} from a terminal in that folder.
 \item \textbf{Install for your account (optional).} Run \texttt{./\allowbreak{}install.sh} from the extracted folder. This adds JChemDraft and its chick icon to the applications menu and associates \texttt{.cdxml}, \texttt{.mol} and \texttt{.sdf} files with the program.
 \item To uninstall, run \texttt{./\allowbreak{}uninstall.sh}. The uninstaller also supports custom locations, as shown below.
@@ -142,7 +148,7 @@ Choose an installation directory and shortcut options to suit your setup.
 
 \begin{Verbatim}
 # Extract anywhere. To use ~/Apps, create it first with mkdir -p ~/Apps.
-tar -xzf JChemDraft-2.0.0-Linux-x86_64.tar.gz -C ~/Apps
+tar -xzf JChemDraft-2.0.1-Linux-x86_64.tar.gz -C ~/Apps
 
 # From the extraction directory (~/Apps above), enter the program folder.
 cd JChemDraft
@@ -828,7 +834,7 @@ Right-drag / scroll wheel / trackpad pinch & \textbf{No} (Camera only) & Right-d
 
 \textbf{macOS says that the app cannot be opened because the developer cannot be verified.} On macOS 15 or later, double-click the app once, then open System Settings $\rightarrow$ Privacy \& Security and choose “Open Anyway.” On macOS 14, right-click JChemDraft and choose “Open.” The Terminal alternative is \texttt{xattr -dr com.apple.quarantine /\allowbreak{}Applications/\allowbreak{}JChemDraft.app}.
 
-\textbf{On macOS, the bond preview or selection frame is missing, or the app stops responding.} The fix is included in macOS builds from 0.4.0 onward. Replace the installed app with the version in \texttt{JChemDraft-2.0.0-macOS-arm64.dmg}. If the problem persists, run \texttt{/\allowbreak{}Applications/\allowbreak{}JChemDraft.app/\allowbreak{}Contents/\allowbreak{}MacOS/\allowbreak{}JChemDraft --probe-gpu} in Terminal to check GPU detection. You can also start the software canvas using \texttt{open -a JChemDraft --args --software-canvas}. Send us the results.
+\textbf{On macOS, the bond preview or selection frame is missing, or the app stops responding.} The fix is included in macOS builds from 0.4.0 onward. Replace the installed app with the version in \texttt{JChemDraft-2.0.1-macOS-arm64.dmg}. If the problem persists, run \texttt{/\allowbreak{}Applications/\allowbreak{}JChemDraft.app/\allowbreak{}Contents/\allowbreak{}MacOS/\allowbreak{}JChemDraft --probe-gpu} in Terminal to check GPU detection. You can also start the software canvas using \texttt{open -a JChemDraft --args --software-canvas}. Send us the results.
 
 \textbf{Pressing \texttt{{\keysym ⌘}H} on a Mac hides the window.} Earlier versions let macOS interpret \texttt{{\keysym ⌘}H} as Hide. In the current version, the shortcut selects a hashed wedge when the canvas has focus. Click the JChemDraft icon in the Dock to show hidden windows.
 
@@ -869,7 +875,7 @@ You can build JChemDraft with the following tools and libraries.
 \item \textbf{Compiler and build tools.} A C++20 compiler (GCC $\geq$ 12, Clang $\geq$ 15 or MSVC 2022), CMake $\geq$ 3.22, and Ninja or Make. Python $\geq$ 3.9 is optional for building the application and is used by the packaging, resource generation and documentation scripts.
 \item \textbf{Qt 6 (6.5 or later recommended).} Install Core, Gui, Widgets, Svg, PrintSupport and Test, plus Qt6ShaderTools for the \texttt{qsb} shader baker.
 \item \textbf{Graphics and compression.} Vulkan Headers, the Vulkan Loader and zlib. On macOS, also install MoltenVK.
-\item \textbf{Cheminformatics (optional runtime CLI).} External Open Babel (\texttt{obabel}) $\geq$ 3.1 on \texttt{PATH} (or set \texttt{JCHEMDRAFT\_OBABEL\_BIN}). Building JChemDraft does not require Open Babel development headers or \texttt{libopenbabel} linkage; however, \texttt{obabel} is required at runtime for SMILES/InChI conversion, 2D/3D coordinate layout and the full automated regression suites (16 2D/GPU suites + 21 3D/QM tests).
+\item \textbf{Cheminformatics (optional runtime CLI).} External Open Babel (\texttt{obabel}) $\geq$ 3.1 on \texttt{PATH} (or set \texttt{JCHEMDRAFT\_OBABEL\_BIN}). Building JChemDraft does not require Open Babel development headers or \texttt{libopenbabel} linkage; however, \texttt{obabel} is required at runtime for SMILES/InChI conversion, 2D/3D coordinate layout and the full automated regression suites (17 2D/GPU suites + 22 3D/QM tests).
 \end{itemize}
 The commands below install the build dependencies on common platforms. \textbf{We will no longer support development on Windows.}
 
@@ -940,7 +946,7 @@ cp build/jchemdraft ~/Apps/JChemDraft-dev/
 ~/Apps/JChemDraft-dev/jchemdraft
 \end{Verbatim}
 \begin{tipbox}For a desktop icon, a menu entry and \texttt{.cdxml} file associations, create the Linux distribution with \texttt{packaging/\allowbreak{}build\_linux.py}. Then run \texttt{./install.sh --prefix \textless{}directory\textgreater{}} as described under Linux installation.\end{tipbox}
-Run the following commands from the repository root. When updating the manuals, edit both TeX masters in TeXstudio. Each uses the language and project version in its filename, as in \texttt{JChemDraft\_EN\_Manual\_2.0.0.tex}. For a new release, update the version in both filenames and on both covers to match \texttt{CMakeLists.txt}. Each generated Markdown or PDF file takes its name from the corresponding master.
+Run the following commands from the repository root. When updating the manuals, edit both TeX masters in TeXstudio. Each uses the language and project version in its filename, as in \texttt{JChemDraft\_EN\_Manual\_2.0.1.tex}. For a new release, update the version in both filenames and on both covers to match \texttt{CMakeLists.txt}. Each generated Markdown or PDF file takes its name from the corresponding master.
 
 {\small
 \begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.48\linewidth}>{\raggedright\arraybackslash}p{0.47\linewidth}@{}}

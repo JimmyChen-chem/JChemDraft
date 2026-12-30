@@ -6370,6 +6370,679 @@ int main(int argc, char* argv[]) {
         std::cout << "  PASS: v1.0.1 Arrow Release & Arc Midpoint Handle, Rotated/Inline Text Box Word-Wrap Reflow & HI3 Element-Aware Symbol Targeting verified!\n";
     }
 
-    std::cout << "ALL 16 VERIFICATION SUITES PASSED!\n";
+    // =========================================================================
+    // Suite 17: Floating & Attached ⊕/⊖/Radical Formal-Charge Binding & Closed-Shell Electron Invariants
+    // =========================================================================
+    {
+        std::cout << "[Suite 17] Verifying Floating & Attached ⊕/⊖/Radical Formal-Charge Binding, SMILES/V2000 & CDXML Invariants...\n";
+
+        auto totalElectrons = [](const ChemGraph& g) {
+            ChemGraph exp = g;
+            exp.expandAllNicknames(14.4f);
+            int zSum = 0;
+            int qSum = 0;
+            for (const auto& a : exp.atoms()) {
+                if (a.nodeKind != SpecialNodeKind::StandardAtom || a.atomicNumber == 0) continue;
+                zSum += int(a.atomicNumber) + exp.implicitHydrogens(a.id) * 1;
+                qSum += exp.effectiveAtomCharge(a.id);
+            }
+            return zSum - qSum;
+        };
+
+        // (a) Trivalent skeletal carbocation (CH3)3C + floating ⊕ (attachedAtomId == 0)
+        {
+            ChemGraph g;
+            const uint32_t c0 = g.addAtom({100.0f, 100.0f}, 6);
+            const uint32_t c1 = g.addAtom({100.0f,  85.6f}, 6);
+            const uint32_t c2 = g.addAtom({ 87.5f, 107.2f}, 6);
+            const uint32_t c3 = g.addAtom({112.5f, 107.2f}, 6);
+            g.addBond(c0, c1, BondOrder::Single);
+            g.addBond(c0, c2, BondOrder::Single);
+            g.addBond(c0, c3, BondOrder::Single);
+
+            ChemSymbolAnnotation plusSym;
+            plusSym.kind = ChemSymbolKind::PlusCircle;
+            plusSym.attachedAtomId = 0; // Floating CDXML-style graphical symbol
+            plusSym.pos = {106.0f, 94.5f};
+            plusSym.sizePt = 9.5f;
+            const uint32_t sid = g.addSymbol(plusSym);
+
+            XDC_CHECK(g.resolveSymbolHostAtomId(*g.findSymbol(sid)) == c0);
+            XDC_CHECK(g.effectiveAtomCharge(c0) == 1);
+            XDC_CHECK(g.implicitHydrogens(c0) == 0);
+            XDC_CHECK(!g.hasValenceWarning(c0));
+            // Skeletal vertex stays visually unlabeled (never double-draws inline "C+" next to ⊕)
+            std::string lbl;
+            XDC_CHECK(!g.formatAtomLabel(c0, lbl));
+            XDC_CHECK(totalElectrons(g) == 32); // 4*6 + 9*1 - 1 = 32 e- (even closed-shell, never 33 e-!)
+
+            const std::string smi = IoChemBridge::exportSmiles(g);
+            XDC_CHECK(smi.find("[C+]") != std::string::npos);
+            XDC_CHECK(smi.find("[CH+]") == std::string::npos);
+
+            // Isolated single-atom carbon C + ⊕ displays "CH3" and exports [CH3+]
+            ChemGraph gIso;
+            const uint32_t cIso = gIso.addAtom({50.0f, 50.0f}, 6);
+            ChemSymbolAnnotation isoPlus;
+            isoPlus.kind = ChemSymbolKind::PlusCircle;
+            isoPlus.attachedAtomId = cIso;
+            isoPlus.pos = {56.0f, 44.0f};
+            gIso.addSymbol(isoPlus);
+            XDC_CHECK(gIso.implicitHydrogens(cIso) == 3);
+            XDC_CHECK(gIso.formatAtomLabel(cIso, lbl) && lbl == "CH3");
+            XDC_CHECK(IoChemBridge::exportSmiles(gIso) == "[CH3+]");
+        }
+
+        // (b) Monovalent alkoxide CH3-O + floating ⊖ (both explicitHydrogens=0 and nullopt) -> [O-]C (18 e-, NOT C[O] 17 e-!)
+        for (int mode = 0; mode < 2; ++mode) {
+            ChemGraph g;
+            const uint32_t cId = g.addAtom({100.0f, 100.0f}, 6);
+            const uint32_t oId = g.addAtom({114.4f, 100.0f}, 8);
+            if (mode == 0) g.findAtomMutable(oId)->explicitHydrogens = int8_t(0);
+            g.addBond(cId, oId, BondOrder::Single);
+
+            ChemSymbolAnnotation minusSym;
+            minusSym.kind = ChemSymbolKind::MinusCircle;
+            minusSym.attachedAtomId = 0;
+            minusSym.pos = {122.5f, 93.5f};
+            g.addSymbol(minusSym);
+
+            XDC_CHECK(g.effectiveAtomCharge(oId) == -1);
+            XDC_CHECK(g.implicitHydrogens(oId) == 0);
+            XDC_CHECK(!g.hasValenceWarning(oId));
+            XDC_CHECK(totalElectrons(g) == 18); // 6 + 3 + 8 - (-1) = 18 e- closed-shell!
+            const std::string smi = IoChemBridge::exportSmiles(g);
+            XDC_CHECK(smi.find("[O-]") != std::string::npos);
+        }
+
+        // (c) Protonated carbonyl (CH3)2C=O + ⊕ -> [OH+] (32 e-) & trivalent oxonium C-O(Cr)-H + floating ⊕ -> [OH+]
+        {
+            ChemGraph gCarb;
+            const uint32_t c0 = gCarb.addAtom({100.0f, 100.0f}, 6);
+            const uint32_t c1 = gCarb.addAtom({ 87.5f, 107.2f}, 6);
+            const uint32_t c2 = gCarb.addAtom({112.5f, 107.2f}, 6);
+            const uint32_t o0 = gCarb.addAtom({100.0f,  85.6f}, 8);
+            gCarb.addBond(c0, c1, BondOrder::Single);
+            gCarb.addBond(c0, c2, BondOrder::Single);
+            gCarb.addBond(c0, o0, BondOrder::Double);
+            ChemSymbolAnnotation pSym;
+            pSym.kind = ChemSymbolKind::PlusCircle;
+            pSym.attachedAtomId = o0;
+            pSym.pos = {107.0f, 80.0f};
+            gCarb.addSymbol(pSym);
+
+            XDC_CHECK(gCarb.effectiveAtomCharge(o0) == 1);
+            XDC_CHECK(gCarb.implicitHydrogens(o0) == 1);
+            XDC_CHECK(!gCarb.hasValenceWarning(o0));
+            XDC_CHECK(totalElectrons(gCarb) == 32);
+            const std::string smiCarb = IoChemBridge::exportSmiles(gCarb);
+            XDC_CHECK(smiCarb.find("[OH+]") != std::string::npos);
+
+            // Trivalent oxonium C - O(H) - Cr with explicit H node and NumHydrogens=0 + floating ⊕
+            ChemGraph gOxo;
+            const uint32_t cOx = gOxo.addAtom({978.15f, 1975.28f}, 6);
+            const uint32_t oOx = gOxo.addAtom({981.27f, 1989.99f}, 8);
+            const uint32_t crOx = gOxo.addAtom({990.50f, 2001.85f}, 24);
+            const uint32_t hOx = gOxo.addAtom({968.21f, 1996.06f}, 1);
+            gOxo.findAtomMutable(oOx)->explicitHydrogens = int8_t(0);
+            gOxo.findAtomMutable(crOx)->explicitHydrogens = int8_t(0);
+            const uint32_t o1 = gOxo.addAtom({1004.0f, 2001.85f}, 8);
+            const uint32_t o2 = gOxo.addAtom({990.50f, 2015.50f}, 8);
+            const uint32_t oNeg = gOxo.addAtom({977.0f, 2008.0f}, 8);
+            gOxo.findAtomMutable(o1)->explicitHydrogens = int8_t(0);
+            gOxo.findAtomMutable(o2)->explicitHydrogens = int8_t(0);
+            gOxo.findAtomMutable(oNeg)->explicitHydrogens = int8_t(0);
+            gOxo.addBond(cOx, oOx, BondOrder::Single);
+            gOxo.addBond(oOx, crOx, BondOrder::Single);
+            gOxo.addBond(oOx, hOx, BondOrder::Single);
+            gOxo.addBond(crOx, o1, BondOrder::Double);
+            gOxo.addBond(crOx, o2, BondOrder::Double);
+            gOxo.addBond(crOx, oNeg, BondOrder::Single);
+
+            ChemSymbolAnnotation oxPlus;
+            oxPlus.kind = ChemSymbolKind::PlusCircle;
+            oxPlus.attachedAtomId = 0;
+            oxPlus.pos = {990.46f, 1990.31f}; // 9.20 pt from oOx, 11.54 pt from crOx
+            gOxo.addSymbol(oxPlus);
+
+            ChemSymbolAnnotation oxMinus;
+            oxMinus.kind = ChemSymbolKind::MinusCircle;
+            oxMinus.attachedAtomId = 0;
+            oxMinus.pos = {969.5f, 2011.5f};
+            gOxo.addSymbol(oxMinus);
+
+            XDC_CHECK(gOxo.effectiveAtomCharge(oOx) == 1);
+            XDC_CHECK(gOxo.effectiveAtomCharge(oNeg) == -1);
+            XDC_CHECK(!gOxo.hasValenceWarning(oOx));
+            XDC_CHECK((totalElectrons(gOxo) % 2) == 0); // Strictly closed-shell even electrons!
+
+            // Verify extractSubgraph (double-click molecule selection without explicitly selecting floating symbols)
+            GraphSelectionSet molSel;
+            for (const auto& a : gOxo.atoms()) molSel.atoms.insert(a.id);
+            for (const auto& b : gOxo.bonds()) molSel.bonds.insert(b.id);
+            ChemGraph sub = gOxo.extractSubgraph(molSel);
+            XDC_CHECK(sub.symbols().size() == 2);
+            const std::string smiOxo = IoChemBridge::exportSmiles(sub);
+            XDC_CHECK(smiOxo.find("[OH+]") != std::string::npos);
+            XDC_CHECK(smiOxo.find("[O-]") != std::string::npos);
+        }
+
+        // (d) Reagent caption guard ("H" + floating ⊕ -> "H⊕") MUST NOT charge nearby molecule atoms,
+        // and partial charge δ+/δ- MUST NOT alter formal charge!
+        {
+            ChemGraph g;
+            const uint32_t cId = g.addAtom({100.0f, 100.0f}, 6);
+            const uint32_t oId = g.addAtom({100.0f,  85.6f}, 8);
+            g.findAtomMutable(oId)->explicitHydrogens = int8_t(0);
+            g.addBond(cId, oId, BondOrder::Double);
+
+            TextCaption hCap;
+            hCap.pos = {104.0f, 74.0f};
+            hCap.text = "H";
+            hCap.fontSizePt = 10.0f;
+            g.addCaption(hCap);
+
+            ChemSymbolAnnotation capPlus;
+            capPlus.kind = ChemSymbolKind::PlusCircle;
+            capPlus.attachedAtomId = 0;
+            capPlus.pos = {112.0f, 69.0f}; // Adjacent to "H" caption (~2 pt), ~20.5 pt / >bestGeom from =O
+            const uint32_t capSid = g.addSymbol(capPlus);
+
+            // Even if placed within 13.5 pt of =O, proximity to "H" caption (1.5 pt) wins and blocks atom binding!
+            ChemSymbolAnnotation nearCapPlus;
+            nearCapPlus.kind = ChemSymbolKind::PlusCircle;
+            nearCapPlus.attachedAtomId = 0;
+            nearCapPlus.pos = {109.5f, 73.5f};
+            const uint32_t nearSid = g.addSymbol(nearCapPlus);
+
+            ChemSymbolAnnotation deltaPlus;
+            deltaPlus.kind = ChemSymbolKind::PartialPlus;
+            deltaPlus.attachedAtomId = cId;
+            deltaPlus.pos = {106.0f, 106.0f};
+            g.addSymbol(deltaPlus);
+
+            XDC_CHECK(g.resolveSymbolHostAtomId(*g.findSymbol(capSid)) == 0);
+            XDC_CHECK(g.resolveSymbolHostAtomId(*g.findSymbol(nearSid)) == 0);
+            XDC_CHECK(g.effectiveAtomCharge(oId) == 0);
+            XDC_CHECK(g.effectiveAtomCharge(cId) == 0);
+            XDC_CHECK(IoChemBridge::exportSmiles(g) == "C=O");
+        }
+
+        // (e) Chemical tie-breaker (equidistant floating ⊖ prefers -O over -OH), condensed -COO⊖,
+        // external CDXML SymbolType="CirclePlus|Minus" + <represent>, V2000 M RAD round-trip & PlaceSymbol UI reflow
+        {
+            ChemGraph gTie;
+            const uint32_t pId = gTie.addAtom({100.0f, 100.0f}, 15);
+            const uint32_t oxo = gTie.addAtom({ 85.6f, 100.0f}, 8);
+            const uint32_t oh1 = gTie.addAtom({100.0f,  85.6f}, 8);
+            const uint32_t oh2 = gTie.addAtom({110.0f, 110.0f}, 8);
+            const uint32_t oDeprot = gTie.addAtom({110.0f,  90.0f}, 8);
+            gTie.findAtomMutable(oxo)->explicitHydrogens = int8_t(0);
+            gTie.findAtomMutable(oh1)->explicitHydrogens = int8_t(1);
+            gTie.findAtomMutable(oh2)->explicitHydrogens = int8_t(1);
+            gTie.findAtomMutable(oDeprot)->explicitHydrogens = int8_t(0);
+            gTie.addBond(pId, oxo, BondOrder::Double);
+            gTie.addBond(pId, oh1, BondOrder::Single);
+            gTie.addBond(pId, oh2, BondOrder::Single);
+            gTie.addBond(pId, oDeprot, BondOrder::Single);
+
+            ChemSymbolAnnotation eqMinus;
+            eqMinus.kind = ChemSymbolKind::MinusCircle;
+            eqMinus.attachedAtomId = 0;
+            eqMinus.pos = {114.0f, 100.0f}; // Equidistant (10.77 pt) to oh2 (110,110) and oDeprot (110,90)!
+            gTie.addSymbol(eqMinus);
+            XDC_CHECK(gTie.effectiveAtomCharge(oDeprot) == -1);
+            XDC_CHECK(gTie.effectiveAtomCharge(oh2) == 0);
+
+            // Condensed carboxylate CH3-COO + ⊖ -> CC(=O)[O-] and consistent C2H3O2 formula
+            ChemGraph gCoo;
+            const uint32_t cMe = gCoo.addAtom({100.0f, 100.0f}, 6);
+            const uint32_t cCoo = gCoo.addAtom({114.4f, 100.0f}, 6);
+            gCoo.findAtomMutable(cCoo)->customLabel = "COO";
+            gCoo.addBond(cMe, cCoo, BondOrder::Single);
+            ChemSymbolAnnotation cooMinus;
+            cooMinus.kind = ChemSymbolKind::MinusCircle;
+            cooMinus.attachedAtomId = cCoo;
+            cooMinus.pos = {124.0f, 94.0f};
+            gCoo.addSymbol(cooMinus);
+            XDC_CHECK(gCoo.computeFormulaAndWeight().hillFormula == "C2H3O2");
+            const std::string smiCoo = IoChemBridge::exportSmiles(gCoo);
+            XDC_CHECK(smiCoo.find("[O-]") != std::string::npos);
+
+            // External CDXML without JChemDraftExtensionV1: floating CirclePlus + Minus + <represent attribute="Charge"/>
+            const std::string extCdxml =
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                "<CDXML><page id=\"1\" BoundingBox=\"0 0 400 200\">"
+                "<fragment id=\"2\">"
+                "<n id=\"10\" p=\"100 100\"/>"
+                "<n id=\"11\" p=\"100 85.6\"/>"
+                "<n id=\"12\" p=\"87.5 107.2\"/>"
+                "<n id=\"13\" p=\"112.5 107.2\"/>"
+                "<b id=\"20\" B=\"10\" E=\"11\" Order=\"1\"/>"
+                "<b id=\"21\" B=\"10\" E=\"12\" Order=\"1\"/>"
+                "<b id=\"22\" B=\"10\" E=\"13\" Order=\"1\"/>"
+                "</fragment>"
+                "<graphic id=\"30\" BoundingBox=\"105.5 94.5 109.5 94.5\" GraphicType=\"Symbol\" SymbolType=\"CirclePlus\"/>"
+                "<fragment id=\"3\">"
+                "<n id=\"40\" p=\"220 100\"/>"
+                "<n id=\"41\" p=\"234.4 100\" Element=\"8\" NumHydrogens=\"0\"/>"
+                "<b id=\"42\" B=\"40\" E=\"41\" Order=\"1\"/>"
+                "</fragment>"
+                "<graphic id=\"43\" BoundingBox=\"242 94 246 94\" GraphicType=\"Symbol\" SymbolType=\"Minus\"/>"
+                "</page></CDXML>";
+            ChemGraph gExt;
+            XDC_CHECK(IoChemBridge::readCdxmlString(extCdxml, gExt));
+            const std::string smiExt = IoChemBridge::exportSmiles(gExt);
+            XDC_CHECK(smiExt.find("[C+]") != std::string::npos);
+            XDC_CHECK(smiExt.find("[O-]") != std::string::npos);
+
+            // Radical (CH3)3C• V2000 M RAD round-trip & SMILES export
+            ChemGraph gRad;
+            const uint32_t rc0 = gRad.addAtom({100.0f, 100.0f}, 6);
+            gRad.addBond(rc0, gRad.addAtom({100.0f,  85.6f}, 6), BondOrder::Single);
+            gRad.addBond(rc0, gRad.addAtom({ 87.5f, 107.2f}, 6), BondOrder::Single);
+            gRad.addBond(rc0, gRad.addAtom({112.5f, 107.2f}, 6), BondOrder::Single);
+            ChemSymbolAnnotation radDot;
+            radDot.kind = ChemSymbolKind::RadicalDot;
+            radDot.attachedAtomId = rc0;
+            radDot.pos = {106.0f, 94.0f};
+            gRad.addSymbol(radDot);
+            XDC_CHECK(gRad.implicitHydrogens(rc0) == 0);
+            XDC_CHECK(IoChemBridge::exportSmiles(gRad) == "C[C](C)C");
+
+            QTemporaryDir radTmp;
+            XDC_CHECK(radTmp.isValid());
+            const std::string radMolPath = (radTmp.path() + "/tbu_rad.mol").toStdString();
+            XDC_CHECK(IoChemBridge::saveMolfile(gRad, radMolPath, 14.4f));
+            ChemGraph gRadReload;
+            XDC_CHECK(IoChemBridge::loadMolfile(gRadReload, radMolPath, {100.0f, 100.0f}, 14.4f));
+            XDC_CHECK(IoChemBridge::exportSmiles(gRadReload) == "C[C](C)C");
+
+            // Interactive UI PlaceSymbol reflow on imported external CDXML R-OH (NumHydrogens=1) -> R-O⊖
+            // and imported external CDXML C=O (NumHydrogens=0) -> C=OH⊕
+            {
+                ChemCanvasController ctrl;
+                ctrl.newEmptyDocument();
+                const uint32_t ic = ctrl.graph().addAtom({120.0f, 120.0f}, 6);
+                const uint32_t io = ctrl.graph().addAtom({134.4f, 120.0f}, 8);
+                ctrl.graph().findAtomMutable(io)->explicitHydrogens = int8_t(1); // Cached neutral CDXML NumHydrogens="1"
+                ctrl.graph().addBond(ic, io, BondOrder::Single);
+                ctrl.setSymbolSubKind(ChemSymbolKind::MinusCircle);
+                QPointF oPx = ctrl.docToScreenPx(ctrl.graph().findAtom(io)->pos);
+                ctrl.onMouseMoved(oPx, Qt::NoButton, Qt::NoModifier);
+                ctrl.onMousePressed(oPx, Qt::LeftButton, Qt::NoModifier);
+                ctrl.onMouseReleased(oPx, Qt::LeftButton, Qt::NoModifier);
+                XDC_CHECK(ctrl.graph().effectiveAtomCharge(io) == -1);
+                XDC_CHECK(ctrl.graph().implicitHydrogens(io) == 0);
+                const std::string smiUi = IoChemBridge::exportSmiles(ctrl.graph());
+                XDC_CHECK(smiUi.find("[O-]") != std::string::npos);
+
+                ChemCanvasController ctrlCo;
+                ctrlCo.newEmptyDocument();
+                const uint32_t cc = ctrlCo.graph().addAtom({120.0f, 120.0f}, 6);
+                const uint32_t co = ctrlCo.graph().addAtom({134.4f, 120.0f}, 8);
+                ctrlCo.graph().findAtomMutable(co)->explicitHydrogens = int8_t(0); // Cached neutral CDXML NumHydrogens="0"
+                ctrlCo.graph().addBond(cc, co, BondOrder::Double);
+                ctrlCo.setSymbolSubKind(ChemSymbolKind::PlusCircle);
+                QPointF coPx = ctrlCo.docToScreenPx(ctrlCo.graph().findAtom(co)->pos);
+                ctrlCo.onMouseMoved(coPx, Qt::NoButton, Qt::NoModifier);
+                ctrlCo.onMousePressed(coPx, Qt::LeftButton, Qt::NoModifier);
+                ctrlCo.onMouseReleased(coPx, Qt::LeftButton, Qt::NoModifier);
+                XDC_CHECK(ctrlCo.graph().effectiveAtomCharge(co) == 1);
+                XDC_CHECK(ctrlCo.graph().implicitHydrogens(co) == 1);
+                XDC_CHECK(IoChemBridge::exportSmiles(ctrlCo.graph()) == "C=[OH+]");
+            }
+
+            // Optional local mechanism benchmark verification (skipped gracefully on CI hosts without the file)
+            const QString mechPath = QStringLiteral("/home/jim/project/g16_test/54-1/reference/note/comp_mechanism.cdxml");
+            if (QFile::exists(mechPath)) {
+                ChemGraph mechG;
+                XDC_CHECK(IoChemBridge::loadCdxml(mechPath.toStdString(), mechG));
+                XDC_CHECK(mechG.symbols().size() == 18);
+                int boundCount = 0;
+                int unboundReagentCount = 0;
+                std::unordered_set<uint32_t> chargedAtoms;
+                for (const auto& s : mechG.symbols()) {
+                    const uint32_t hid = mechG.resolveSymbolHostAtomId(s);
+                    if (hid != 0) {
+                        ++boundCount;
+                        chargedAtoms.insert(hid);
+                    } else {
+                        ++unboundReagentCount;
+                    }
+                }
+                XDC_CHECK(boundCount == 13 && unboundReagentCount == 5);
+                int exact358Count = 0;
+                int evenClosedShellCount = 0;
+                for (const auto& comp : mechG.allConnectedComponents()) {
+                    bool hasSymCharge = false;
+                    for (uint32_t aid : comp.atomIds) {
+                        if (chargedAtoms.count(aid)) { hasSymCharge = true; break; }
+                    }
+                    if (!hasSymCharge) continue;
+                    GraphSelectionSet sel;
+                    for (uint32_t aid : comp.atomIds) sel.atoms.insert(aid);
+                    for (uint32_t bid : comp.bondIds) sel.bonds.insert(bid);
+                    ChemGraph sub = mechG.extractSubgraph(sel);
+                    const int nElec = totalElectrons(sub);
+                    if ((nElec % 2) == 0) ++evenClosedShellCount;
+                    if (comp.atomIds.size() >= 53 && comp.atomIds.size() <= 54 && nElec == 358) {
+                        ++exact358Count;
+                    }
+                    const std::string compSmi = IoChemBridge::exportSmiles(sub);
+                    XDC_CHECK(compSmi.find("[C+]") != std::string::npos ||
+                              compSmi.find("[O-]") != std::string::npos ||
+                              compSmi.find("[OH+]") != std::string::npos ||
+                              compSmi.find("[OH2+]") != std::string::npos);
+                }
+                // Int-9, Int-10, and Int-11 must all preserve exact closed-shell 358 e- (never 357 e- or 359 e-!)
+                XDC_CHECK(exact358Count == 3);
+                XDC_CHECK(evenClosedShellCount >= 9);
+            }
+
+            // (f) Loop-1 hardening checks:
+            //   1. Saturated CH3-OH (explicitHydrogens=1) rejects stray floating ⊖ (stays 18 e- CO, never 19 e- CH4O-),
+            //      while imported C=O (NumHydrogens="0") + floating ⊕ protonates cleanly to C=[OH+]!
+            {
+                const std::string satOhXml =
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                    "<CDXML><page id=\"1\" BoundingBox=\"0 0 300 200\">"
+                    "<fragment id=\"2\">"
+                    "<n id=\"10\" p=\"100 100\"/>"
+                    "<n id=\"11\" p=\"114.4 100\" Element=\"8\" NumHydrogens=\"1\"/>"
+                    "<b id=\"12\" B=\"10\" E=\"11\" Order=\"1\"/>"
+                    "</fragment>"
+                    "<graphic id=\"13\" BoundingBox=\"114.4 85 118.4 85\" GraphicType=\"Symbol\" SymbolType=\"CircleMinus\"/>"
+                    "</page></CDXML>";
+                ChemGraph gSatOh;
+                XDC_CHECK(IoChemBridge::readCdxmlString(satOhXml, gSatOh));
+                XDC_CHECK(totalElectrons(gSatOh) == 18);
+                XDC_CHECK(IoChemBridge::exportSmiles(gSatOh) == "CO");
+
+                const std::string coPlusXml =
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                    "<CDXML><page id=\"1\" BoundingBox=\"0 0 300 200\">"
+                    "<fragment id=\"2\">"
+                    "<n id=\"10\" p=\"100 100\"/>"
+                    "<n id=\"11\" p=\"100 85.6\" Element=\"8\" NumHydrogens=\"0\"/>"
+                    "<b id=\"12\" B=\"10\" E=\"11\" Order=\"2\"/>"
+                    "</fragment>"
+                    "<graphic id=\"13\" BoundingBox=\"106 80 110 80\" GraphicType=\"Symbol\" SymbolType=\"CirclePlus\"/>"
+                    "</page></CDXML>";
+                ChemGraph gCoPlus;
+                XDC_CHECK(IoChemBridge::readCdxmlString(coPlusXml, gCoPlus));
+                XDC_CHECK(totalElectrons(gCoPlus) == 16);
+                XDC_CHECK(IoChemBridge::exportSmiles(gCoPlus) == "C=[OH+]");
+            }
+
+            //   2. Molecule translation, 2D CleanUp (60 pt -> 14.4 pt), and subgraph extraction across mixed bond scales
+            //      preserve floating ⊖ binding on methoxide!
+            {
+                ChemGraph gMove;
+                const uint32_t mc = gMove.addAtom({100.0f, 100.0f}, 6);
+                const uint32_t mo = gMove.addAtom({160.0f, 100.0f}, 8);
+                gMove.findAtomMutable(mo)->explicitHydrogens = int8_t(0);
+                const uint32_t mb = gMove.addBond(mc, mo, BondOrder::Single);
+                ChemSymbolAnnotation fm;
+                fm.kind = ChemSymbolKind::MinusCircle;
+                fm.attachedAtomId = 0;
+                fm.pos = {168.0f, 94.0f};
+                gMove.addSymbol(fm);
+
+                GraphSelectionSet selMol;
+                selMol.atoms = {mc, mo};
+                selMol.bonds = {mb};
+                gMove.translateSelection(selMol, {60.0f, 40.0f});
+                XDC_CHECK(gMove.effectiveAtomCharge(mo) == -1);
+
+                XDC_CHECK(IoChemBridge::cleanUpStructure2D(gMove, {}, 14.4f));
+                XDC_CHECK(gMove.effectiveAtomCharge(mo) == -1);
+                XDC_CHECK(IoChemBridge::exportSmiles(gMove).find("[O-]") != std::string::npos);
+
+                // Extraction when surrounding long bonds raised median bond length
+                ChemGraph gMixed;
+                const uint32_t xc = gMixed.addAtom({0.0f, 0.0f}, 6);
+                const uint32_t xo = gMixed.addAtom({14.4f, 0.0f}, 8);
+                gMixed.findAtomMutable(xo)->explicitHydrogens = int8_t(0);
+                const uint32_t xb = gMixed.addBond(xc, xo, BondOrder::Single);
+                const uint32_t l1 = gMixed.addAtom({200.0f, 0.0f}, 6);
+                const uint32_t l2 = gMixed.addAtom({225.0f, 0.0f}, 6);
+                const uint32_t l3 = gMixed.addAtom({250.0f, 0.0f}, 6);
+                gMixed.addBond(l1, l2, BondOrder::Single);
+                gMixed.addBond(l2, l3, BondOrder::Single);
+                ChemSymbolAnnotation farM;
+                farM.kind = ChemSymbolKind::MinusCircle;
+                farM.attachedAtomId = 0;
+                farM.pos = {34.4f, 0.0f}; // Admitted by full graph's 25 pt median
+                gMixed.addSymbol(farM);
+                XDC_CHECK(gMixed.effectiveAtomCharge(xo) == -1);
+                GraphSelectionSet subSel;
+                subSel.atoms = {xc, xo};
+                subSel.bonds = {xb};
+                ChemGraph subMixed = gMixed.extractSubgraph(subSel);
+                XDC_CHECK(IoChemBridge::exportSmiles(subMixed).find("[O-]") != std::string::npos);
+            }
+
+            //   3. Order-invariant floating assignment (A then B == B then A -> (-1, -1)) & 0-host cache parity
+            {
+                auto buildDiAlkoxide = [](bool aFirst) {
+                    ChemGraph g;
+                    const uint32_t oL = g.addAtom({0.0f, 0.0f}, 8);
+                    const uint32_t cL = g.addAtom({0.0f, 14.4f}, 6);
+                    const uint32_t oR = g.addAtom({14.4f, 0.0f}, 8);
+                    const uint32_t cR = g.addAtom({14.4f, 14.4f}, 6);
+                    g.findAtomMutable(oL)->explicitHydrogens = int8_t(0);
+                    g.findAtomMutable(oR)->explicitHydrogens = int8_t(0);
+                    g.addBond(oL, cL, BondOrder::Single);
+                    g.addBond(oR, cR, BondOrder::Single);
+                    ChemSymbolAnnotation sA, sB;
+                    sA.kind = ChemSymbolKind::MinusCircle; sA.pos = {6.0f, -6.0f};
+                    sB.kind = ChemSymbolKind::MinusCircle; sB.pos = {-8.0f, -6.0f};
+                    if (aFirst) { g.addSymbol(sA); g.addSymbol(sB); }
+                    else        { g.addSymbol(sB); g.addSymbol(sA); }
+                    return std::make_pair(g.effectiveAtomCharge(oL), g.effectiveAtomCharge(oR));
+                };
+                XDC_CHECK(buildDiAlkoxide(true) == std::make_pair(-1, -1));
+                XDC_CHECK(buildDiAlkoxide(false) == std::make_pair(-1, -1));
+            }
+
+            //   4. Superscript reagent "H⊕" guard, plain CDXML reaction "+" separator, RadicalCation <represent>,
+            //      V2000 M RAD 1 singlet carbene, directional 14 pt "CO2⊖", silylium SiH3+, and IUPAC radical/cation names
+            {
+                ChemGraph gSup;
+                const uint32_t sc = gSup.addAtom({22.0f, 6.4f}, 6);
+                const uint32_t so = gSup.addAtom({22.0f, -8.0f}, 8);
+                gSup.findAtomMutable(so)->explicitHydrogens = int8_t(0);
+                gSup.addBond(sc, so, BondOrder::Double);
+                TextCaption hc;
+                hc.pos = {0.0f, 0.0f};
+                hc.text = "H";
+                hc.fontSizePt = 10.0f;
+                gSup.addCaption(hc);
+                ChemSymbolAnnotation sp;
+                sp.kind = ChemSymbolKind::PlusCircle;
+                sp.pos = {13.0f, -8.0f};
+                const uint32_t spId = gSup.addSymbol(sp);
+                XDC_CHECK(gSup.resolveSymbolHostAtomId(*gSup.findSymbol(spId)) == 0);
+                XDC_CHECK(gSup.effectiveAtomCharge(so) == 0);
+
+                // Plain CDXML SymbolType="Plus" between two ethane molecules must NOT charge either reactant
+                const std::string rxnPlusXml =
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                    "<CDXML><page id=\"1\" BoundingBox=\"0 0 300 200\">"
+                    "<fragment id=\"2\"><n id=\"10\" p=\"85.6 100\"/><n id=\"11\" p=\"100 100\"/><b id=\"12\" B=\"10\" E=\"11\" Order=\"1\"/></fragment>"
+                    "<graphic id=\"15\" BoundingBox=\"114 100 118 100\" GraphicType=\"Symbol\" SymbolType=\"Plus\"/>"
+                    "<fragment id=\"3\"><n id=\"20\" p=\"128 100\"/><n id=\"21\" p=\"142.4 100\"/><b id=\"22\" B=\"20\" E=\"21\" Order=\"1\"/></fragment>"
+                    "</page></CDXML>";
+                ChemGraph gRxn;
+                XDC_CHECK(IoChemBridge::readCdxmlString(rxnPlusXml, gRxn));
+                for (const auto& a : gRxn.atoms()) XDC_CHECK(gRxn.effectiveAtomCharge(a.id) == 0);
+                XDC_CHECK(IoChemBridge::exportSmiles(gRxn) == "CC.CC");
+
+                // CDXML RadicalCation with <represent attribute="Charge"/> preserves BOTH +1 and 1 radical electron ([NH3+])
+                const std::string radCatXml =
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                    "<CDXML><page id=\"1\" BoundingBox=\"0 0 200 200\">"
+                    "<fragment id=\"2\"><n id=\"3\" p=\"100 100\" Element=\"7\"/></fragment>"
+                    "<graphic id=\"4\" BoundingBox=\"106 94 110 94\" GraphicType=\"Symbol\" SymbolType=\"RadicalCation\">"
+                    "<represent attribute=\"Charge\" object=\"3\"/></graphic>"
+                    "</page></CDXML>";
+                ChemGraph gRadCat;
+                XDC_CHECK(IoChemBridge::readCdxmlString(radCatXml, gRadCat));
+                XDC_CHECK(gRadCat.atoms().size() == 1);
+                const uint32_t nRc = gRadCat.atoms()[0].id;
+                XDC_CHECK(gRadCat.effectiveAtomCharge(nRc) == 1);
+                XDC_CHECK(gRadCat.effectiveAtomRadicalElectrons(nRc) == 1);
+                XDC_CHECK(gRadCat.implicitHydrogens(nRc) == 3);
+                XDC_CHECK(IoChemBridge::exportSmiles(gRadCat) == "[NH3+]");
+
+                // V2000 singlet carbene M RAD 1 round-trip ([CH2], 2 implicit H)
+                const std::string singletMol =
+                    "\n JChemDraft2D\n\n"
+                    "  1  0  0  0  0  0  0  0  0  0999 V2000\n"
+                    "    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n"
+                    "M  RAD  1   1   1\n"
+                    "M  END\n";
+                ChemGraph gSinglet;
+                XDC_CHECK(IoChemBridge::importMolString(gSinglet, singletMol, {100.0f, 100.0f}, 14.4f));
+                XDC_CHECK(gSinglet.atoms().size() == 1 && gSinglet.implicitHydrogens(gSinglet.atoms()[0].id) == 2);
+                XDC_CHECK(IoChemBridge::exportSmiles(gSinglet) == "[CH2]");
+
+                // Directional 14 pt bonded "CO2" + floating ⊖ at (22, -6) & Si+ silylium + IUPAC names
+                ChemGraph gDir;
+                const uint32_t dc0 = gDir.addAtom({-14.4f, 0.0f}, 6);
+                const uint32_t dc1 = gDir.addAtom({0.0f, 0.0f}, 6);
+                gDir.findAtomMutable(dc1)->customLabel = "CO2";
+                gDir.findAtomMutable(dc1)->customFontSizePt = 14.0f;
+                gDir.addBond(dc0, dc1, BondOrder::Single);
+                ChemSymbolAnnotation dm;
+                dm.kind = ChemSymbolKind::MinusCircle;
+                dm.pos = {22.0f, -6.0f};
+                gDir.addSymbol(dm);
+                XDC_CHECK(gDir.effectiveAtomCharge(dc1) == -1);
+                XDC_CHECK(gDir.computeFormulaAndWeight().hillFormula == "C2H3O2");
+                XDC_CHECK(IoChemBridge::exportSmiles(gDir).find("[O-]") != std::string::npos);
+
+                ChemGraph gSi;
+                const uint32_t siId = gSi.addAtom({50.0f, 50.0f}, 14);
+                ChemSymbolAnnotation siP;
+                siP.kind = ChemSymbolKind::PlusCircle;
+                siP.attachedAtomId = siId;
+                siP.pos = {56.0f, 44.0f};
+                gSi.addSymbol(siP);
+                XDC_CHECK(gSi.implicitHydrogens(siId) == 3);
+                XDC_CHECK(IoChemBridge::exportSmiles(gSi) == "[SiH3+]");
+
+                ChemGraph gMeCat, gMeRad;
+                const uint32_t mcId = gMeCat.addAtom({50.0f, 50.0f}, 6);
+                ChemSymbolAnnotation mcp; mcp.kind = ChemSymbolKind::PlusCircle; mcp.attachedAtomId = mcId; gMeCat.addSymbol(mcp);
+                const uint32_t mrId = gMeRad.addAtom({50.0f, 50.0f}, 6);
+                ChemSymbolAnnotation mrd; mrd.kind = ChemSymbolKind::RadicalDot; mrd.attachedAtomId = mrId; gMeRad.addSymbol(mrd);
+                XDC_CHECK(IupacNomenclature::generateNameFromGraph(gMeCat, {}, false) == "methylium");
+                XDC_CHECK(IupacNomenclature::generateNameFromGraph(gMeRad, {}, false) == "methyl");
+
+                // (g) Loop-2 hardening invariants:
+                //   1. Singlet carbene [CH2] CDXML round-trip preserves radicalSpinCode=1 & 2 implicit H
+                const std::string singletCdxml = IoChemBridge::writeCdxmlString(gSinglet, StyleSheet{}, PageGrid{});
+                ChemGraph gSingletRe;
+                XDC_CHECK(IoChemBridge::readCdxmlString(singletCdxml, gSingletRe));
+                XDC_CHECK(gSingletRe.atoms().size() == 1 && gSingletRe.implicitHydrogens(gSingletRe.atoms()[0].id) == 2);
+                XDC_CHECK(IoChemBridge::exportSmiles(gSingletRe) == "[CH2]");
+
+                //   2. JChemDraft's own CreationProgram="JChemDraft" documents preserve intentional Mg+(native) + ⊕ = +2
+                //      and C=[O+](native charge +1, explicitHydrogens=0) across CDXML save & reload!
+                ChemGraph gOwn;
+                const uint32_t mgId = gOwn.addAtom({40.0f, 40.0f}, 12);
+                gOwn.findAtomMutable(mgId)->charge = 1;
+                ChemSymbolAnnotation mgP; mgP.kind = ChemSymbolKind::PlusCircle; mgP.attachedAtomId = mgId; mgP.pos = {46.0f, 34.0f};
+                gOwn.addSymbol(mgP);
+                const uint32_t oc1 = gOwn.addAtom({100.0f, 100.0f}, 6);
+                const uint32_t oo1 = gOwn.addAtom({100.0f,  85.6f}, 8);
+                gOwn.findAtomMutable(oo1)->charge = 1;
+                gOwn.findAtomMutable(oo1)->explicitHydrogens = int8_t(0);
+                gOwn.addBond(oc1, oo1, BondOrder::Double);
+                const std::string ownXml = IoChemBridge::writeCdxmlString(gOwn, StyleSheet{}, PageGrid{});
+                ChemGraph gOwnRe;
+                XDC_CHECK(IoChemBridge::readCdxmlString(ownXml, gOwnRe));
+                int foundMg2 = 0, foundOxyl0H = 0;
+                for (const auto& a : gOwnRe.atoms()) {
+                    if (a.atomicNumber == 12 && gOwnRe.effectiveAtomCharge(a.id) == 2) ++foundMg2;
+                    if (a.atomicNumber == 8 && gOwnRe.effectiveAtomCharge(a.id) == 1 && gOwnRe.implicitHydrogens(a.id) == 0) ++foundOxyl0H;
+                }
+                XDC_CHECK(foundMg2 == 1 && foundOxyl0H == 1);
+
+                //   3. Bonded NMe2 nickname + floating ⊕ anchors to N on expansion -> C[NH+](C)C (C3H10N+)
+                ChemGraph gNme;
+                const uint32_t nmC = gNme.addAtom({-14.4f, 0.0f}, 6);
+                const uint32_t nmN = gNme.addAtom({  0.0f, 0.0f}, 7);
+                gNme.findAtomMutable(nmN)->customLabel = "NMe2";
+                gNme.addBond(nmC, nmN, BondOrder::Single);
+                ChemSymbolAnnotation nmP; nmP.kind = ChemSymbolKind::PlusCircle; nmP.pos = {26.0f, -6.0f};
+                gNme.addSymbol(nmP);
+                XDC_CHECK(IoChemBridge::exportSmiles(gNme) == "C[NH+](C)C");
+
+                //   4. Select-All + horizontal flip on C-C-C-O⊖ flips floating ⊖ exactly once (stays [O-], never jumps to C!)
+                ChemCanvasController flipCtrl;
+                flipCtrl.newEmptyDocument();
+                const uint32_t fc0 = flipCtrl.graph().addAtom({100.0f, 100.0f}, 6);
+                const uint32_t fc1 = flipCtrl.graph().addAtom({114.4f, 100.0f}, 6);
+                const uint32_t fc2 = flipCtrl.graph().addAtom({128.8f, 100.0f}, 6);
+                const uint32_t fo3 = flipCtrl.graph().addAtom({143.2f, 100.0f}, 8);
+                flipCtrl.graph().findAtomMutable(fo3)->explicitHydrogens = int8_t(0);
+                flipCtrl.graph().addBond(fc0, fc1, BondOrder::Single);
+                flipCtrl.graph().addBond(fc1, fc2, BondOrder::Single);
+                flipCtrl.graph().addBond(fc2, fo3, BondOrder::Single);
+                ChemSymbolAnnotation flm; flm.kind = ChemSymbolKind::MinusCircle; flm.pos = {151.2f, 94.0f};
+                flipCtrl.graph().addSymbol(flm);
+                flipCtrl.selectAll();
+                flipCtrl.flipSelectionHorizontal();
+                XDC_CHECK(flipCtrl.graph().effectiveAtomCharge(fo3) == -1);
+                XDC_CHECK(flipCtrl.graph().effectiveAtomCharge(fc0) == 0);
+                XDC_CHECK(IoChemBridge::exportSmiles(flipCtrl.graph()).find("[O-]") != std::string::npos);
+
+                //   5. Heavy p-block metal cations (Pb2+, Sn2+, Bi3+) have 0 implicit H, W6+ preserves +6 with unrelated Asterisk,
+                //      13C isotope mass survives nickname mini-expansion, and multi-component IUPAC rejects unsupported cations cleanly!
+                for (auto [mz, mq] : std::vector<std::pair<uint8_t, int8_t>>{{82, 2}, {50, 2}, {83, 3}}) {
+                    ChemGraph gm;
+                    const uint32_t idm = gm.addAtom({50.0f, 50.0f}, mz);
+                    gm.findAtomMutable(idm)->charge = mq;
+                    XDC_CHECK(gm.implicitHydrogens(idm) == 0);
+                }
+                ChemGraph gW;
+                const uint32_t wId = gW.addAtom({50.0f, 50.0f}, 74);
+                gW.findAtomMutable(wId)->charge = 6;
+                ChemSymbolAnnotation ast; ast.kind = ChemSymbolKind::Asterisk; ast.pos = {150.0f, 150.0f};
+                gW.addSymbol(ast);
+                XDC_CHECK(gW.effectiveAtomCharge(wId) == 6);
+
+                ChemGraph g13Coo;
+                const uint32_t c13Me = g13Coo.addAtom({100.0f, 100.0f}, 6);
+                const uint32_t c13C  = g13Coo.addAtom({114.4f, 100.0f}, 6);
+                g13Coo.findAtomMutable(c13C)->customLabel = "COO";
+                g13Coo.findAtomMutable(c13C)->isotope = 13;
+                g13Coo.addBond(c13Me, c13C, BondOrder::Single);
+                ChemSymbolAnnotation c13M; c13M.kind = ChemSymbolKind::MinusCircle; c13M.attachedAtomId = c13C; c13M.pos = {124.0f, 94.0f};
+                g13Coo.addSymbol(c13M);
+                const double massBeforeExp = g13Coo.computeFormulaAndWeight().exactMass;
+                g13Coo.expandAllNicknames(14.4f);
+                const double massAfterExp = g13Coo.computeFormulaAndWeight().exactMass;
+                XDC_CHECK(std::abs(massBeforeExp - massAfterExp) < 1e-4);
+
+                ChemGraph gMixIon;
+                const uint32_t ea = gMixIon.addAtom({50.0f, 50.0f}, 6);
+                const uint32_t eb = gMixIon.addAtom({64.4f, 50.0f}, 6);
+                gMixIon.addBond(ea, eb, BondOrder::Single);
+                ChemSymbolAnnotation ep; ep.kind = ChemSymbolKind::PlusCircle; ep.attachedAtomId = eb; ep.pos = {70.0f, 44.0f};
+                gMixIon.addSymbol(ep);
+                const uint32_t clId = gMixIon.addAtom({120.0f, 50.0f}, 17);
+                gMixIon.findAtomMutable(clId)->charge = -1;
+                XDC_CHECK(IupacNomenclature::generateNameFromGraph(gMixIon, {}, false).empty());
+            }
+        }
+
+        std::cout << "  PASS: Floating & Attached ⊕/⊖/Radical Formal-Charge Binding, SMILES/V2000 & CDXML Invariants verified!\n";
+    }
+
+    std::cout << "ALL 17 VERIFICATION SUITES PASSED!\n";
     return 0;
 }

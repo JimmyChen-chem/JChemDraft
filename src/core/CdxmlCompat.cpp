@@ -702,6 +702,10 @@ std::string writeStrictCdxmlString(const ChemGraph& graph, const StyleSheet& sty
                 ao.insert("eh", int(*a.explicitHydrogens));
                 ao.insert("ez", int(a.atomicNumber));
             }
+            if (a.radicalSpinCode != 0) {
+                ao.insert("rsc", int(a.radicalSpinCode));
+                ao.insert("ez", int(a.atomicNumber));
+            }
             if (!a.customLabel.empty()) {
                 ao.insert("lbl", QString::fromStdString(a.customLabel));
                 ao.insert("slbl", QString::fromStdString(stripChemMarkup(a.customLabel)));
@@ -1865,6 +1869,13 @@ bool applyCdxmlExtensionPayloadV1(const QString& jsonPayload,
                 a->explicitHydrogens = static_cast<int8_t>(std::clamp(ao.value("eh").toInt(), 0, 8));
             }
         }
+        if (ao.contains("rsc") && a->radicalSpinCode == 0) {
+            const bool elemUnchanged = !ao.contains("ez") || (int(a->atomicNumber) == ao.value("ez").toInt(-1));
+            if (elemUnchanged) {
+                const int rsc = ao.value("rsc").toInt(0);
+                if (rsc == 1 || rsc == 3) a->radicalSpinCode = static_cast<uint8_t>(rsc);
+            }
+        }
         if (ao.contains("lbl")) {
             std::string curPlain = stripChemMarkup(a->customLabel);
             std::string expPlain = ao.contains("slbl") ? ao.value("slbl").toString().toStdString()
@@ -2306,22 +2317,29 @@ bool applyCdxmlExtensionPayloadV1(const QString& jsonPayload,
                 sym.kind = static_cast<ChemSymbolKind>(so.value("k").toInt(0));
             }
             uint32_t ax = uint32_t(so.value("atom").toInteger(0));
-            if (ax != 0 && maps.nodeToAtom.count(ax)) {
+            // Respect explicit standard CDXML <represent> ownership already set on `sym.attachedAtomId`,
+            // accept rigid external translations when the host-relative offset is unchanged, and do not pin
+            // an independently relocated symbol back onto its obsolete extension host atom!
+            QJsonArray oa = so.value("off").toArray();
+            bool relOffsetUnchanged = false;
+            if (isExisting && ax != 0 && maps.nodeToAtom.count(ax) && oa.size() >= 2) {
+                if (const Atom* ha = graph.findAtom(maps.nodeToAtom.at(ax))) {
+                    const Vec2 savedOff{float(oa[0].toDouble()), float(oa[1].toDouble())};
+                    relOffsetUnchanged = (distance(sym.pos - ha->pos, savedOff) <= 1.8f);
+                }
+            }
+            if (ax != 0 && maps.nodeToAtom.count(ax) && (!isExisting || sym.attachedAtomId == 0) &&
+                (posUnchanged || relOffsetUnchanged)) {
                 sym.attachedAtomId = maps.nodeToAtom.at(ax);
-                if (posUnchanged) {
-                    QJsonArray oa = so.value("off").toArray();
-                    if (oa.size() >= 2) sym.offsetFromAtom = {float(oa[0].toDouble()), float(oa[1].toDouble())};
-                    if (so.contains("elOcc") && so.contains("elSym")) {
-                        sym.attachedElementOccurrence = static_cast<int16_t>(so.value("elOcc").toInt(-1));
-                        sym.attachedElementSymbol = so.value("elSym").toString().toStdString();
-                        sym.attachedLabelWasReversed = so.value("elRev").toBool(false);
-                        QJsonArray eo = so.value("elOff").toArray();
-                        if (eo.size() >= 2) {
-                            sym.attachedElementRelOffsetPt = {float(eo[0].toDouble()), float(eo[1].toDouble())};
-                        }
+                if (oa.size() >= 2) sym.offsetFromAtom = {float(oa[0].toDouble()), float(oa[1].toDouble())};
+                if (so.contains("elOcc") && so.contains("elSym")) {
+                    sym.attachedElementOccurrence = static_cast<int16_t>(so.value("elOcc").toInt(-1));
+                    sym.attachedElementSymbol = so.value("elSym").toString().toStdString();
+                    sym.attachedLabelWasReversed = so.value("elRev").toBool(false);
+                    QJsonArray eo = so.value("elOff").toArray();
+                    if (eo.size() >= 2) {
+                        sym.attachedElementRelOffsetPt = {float(eo[0].toDouble()), float(eo[1].toDouble())};
                     }
-                } else if (const Atom* a = graph.findAtom(sym.attachedAtomId)) {
-                    sym.offsetFromAtom = sym.pos - a->pos;
                 }
             }
             sym.angleRad = float(so.value("ang").toDouble(0.0));

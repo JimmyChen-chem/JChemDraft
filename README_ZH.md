@@ -8,12 +8,12 @@
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C.svg)](CMakeLists.txt)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20MacOS%20arm64%20%7C%20Windows%20x64-brightgreen.svg)](#从源码编译与运行测试)
 
-[English README](README.md) | [中文用户手册 (PDF)](docs/manual/JChemDraft_CN_Manual_2.0.0.pdf) | [中文用户手册 (MD)](docs/manual/JChemDraft_CN_Manual_2.0.0.md) | [English Manual (PDF)](docs/manual/JChemDraft_EN_Manual_2.0.0.pdf) | [English Manual (MD)](docs/manual/JChemDraft_EN_Manual_2.0.0.md) | [更新日志](CHANGELOG.md) | [第三方许可声明](THIRD_PARTY_LICENSES.md) | [源码获取说明](SOURCE-AVAILABILITY.md)
+[English README](README.md) | [中文用户手册 (PDF)](docs/manual/JChemDraft_CN_Manual_2.0.1.pdf) | [中文用户手册 (MD)](docs/manual/JChemDraft_CN_Manual_2.0.1.md) | [English Manual (PDF)](docs/manual/JChemDraft_EN_Manual_2.0.1.pdf) | [English Manual (MD)](docs/manual/JChemDraft_EN_Manual_2.0.1.md) | [更新日志](CHANGELOG.md) | [第三方许可声明](THIRD_PARTY_LICENSES.md) | [源码获取说明](SOURCE-AVAILABILITY.md)
 
 <p align="center">
   <img src="docs/manual/figures/main_window.png" alt="JChemDraft 2.0 MacOS 版本主界面" width="100%">
   <br>
-  <sub><b>MacOS 版本主界面（v2.0.0 — 2D 矢量画布直达 3D Lab 与量子化学工作台）</b></sub>
+  <sub><b>MacOS 版本主界面（v2.0.1 — 2D 矢量画布直达 3D Lab 与量子化学工作台）</b></sub>
 </p>
 
 <p align="center">
@@ -37,6 +37,12 @@
 软件基于现代 **C++20** 与 **Qt 6** 构建，结合多核并行计算管线（`ParallelExecutor`）与双引擎 **Vulkan 1.2** 硬件加速架构（MacOS 经 MoltenVK 驱动，并提供多核软件/CPU 自动回退）：
 1. **二维单 Draw Call 实例化 Vulkan SDF 矢量画布**：将化学键、立体楔形键、环填充、机理弯箭头、括号、反应投料表、嵌入位图与抗锯齿 SDF 字形封装为紧凑的 64 字节 `SdfInstance`，单次实例化调用即可完成渲染；
 2. **三维量子化学建模与波函数可视化工作台**：采用解析光线投射球柱体（Ray-Cast Impostors）与 Vulkan 1.2 计算着色器（`orbital_grid.comp`、`esp_surface.comp`）实现分子轨道（MO）、电子云密度、多层等值云与静电势（ESP）映射曲面的 GPU 加速求解，支持无价态限制量子建模、笛卡尔与内坐标（`Z-Matrix`）实时互编、Gaussian 16（`.gjf`）与 ORCA 6（`.inp`）输入文件生成、Opt/IRC/PES/Freq 轨迹播放器与可调半高全宽（FWHM）的 IR/UV-Vis/ECD 波谱模拟。
+
+---
+
+## v2.0.1 新增特性与改进变动
+
+- **二维悬浮与吸附 `⊕` / `⊖` / `•` 图形符号形式电荷与自由基全链路精确绑定**：全面修复二维机理图中的悬浮（`attachedAtomId == 0`）及原子吸附（`attachedAtomId != 0`）圆圈/无圈正负电荷符号（`⊕`、`⊖`、`+`、`−`）、单电子自由基（`•`）、卡宾（`:`）及自由基离子（`•+`、`•−`）在隐式氢自动补齐与格式导出中的价态联动问题。在保持二维画布原有圆圈电荷视觉样式不产生重复右上角角标的前提下，精确推导有效形式电荷与未成对电子数（正确输出 `[C+]`、`[O-]`、`[OH+]`、`[CH3]` 等，杜绝偶电子闭壳层正负离子/两性离子多补或少算 1 个隐式 H 变成奇电子自由基的误差），并完整贯通 SMILES/InChI、MDL V2000 `.mol`（原生双向支持 `M  CHG` 与 `M  RAD` `1`/`2`/`3`）、缩写酸根/铵盐基团展开（`-COO⊖`、`-CO2⊖`、`-SO3⊖`、`-NMe2⊕`）、外部 CDXML `<graphic GraphicType="Symbol">` / `<represent attribute="Charge|Radical"/>` 导入（自动排除 `H⊕`/`H3O⊕` 试剂文本与反应 `+` 分隔号）、精确分子量/投料表/方程式电荷配平、IUPAC 命名以及一键 2D→3D 转换（自动同步三维补氢数、体系总电荷与自旋多重度奇偶校验）。
 
 ---
 
@@ -95,7 +101,7 @@
 | 格式 | 打开 / 导入 | 保存 / 导出 | 剪贴板复制 | 是否需要 `obabel`？ | 说明 |
 |---|---|---|---|---|---|
 | **CDXML** (`.cdxml`) | 支持（GUI 与 CLI） | 支持（GUI） | 支持（`chemical/x-cdxml`） | 否 | 原生双向 XML 读写，兼容常见 ChemDraw 样式、楔形键、箭头、括号、环阴影、嵌入图片与投料表。**不支持**二进制 `.cdx`。 |
-| **MDL V2000 MOL** (`.mol`) | 支持（GUI 与 CLI） | 支持（GUI） | 支持（文本） | 否（仅非 V2000 时回退） | 原生 C++20 V2000 读写，保留楔形键、`M  CHG`、`M  ISO` 与芳香键类型 `4`。 |
+| **MDL V2000 MOL** (`.mol`) | 支持（GUI 与 CLI） | 支持（GUI） | 支持（文本） | 否（仅非 V2000 时回退） | 原生 C++20 V2000 读写，保留楔形键、`M  CHG`、`M  RAD`、`M  ISO` 与芳香键类型 `4`。 |
 | **MDL SDF** (`.sdf`) | 单条记录（GUI 与 CLI） | 单条记录（GUI） | 支持（文本） | 否（仅非 V2000 时回退） | 仅导入首条分子记录；遇到多记录 SDF 或属性块（`> <...>`）会在 `stderr` 打印明确警告且不保留附加属性。 |
 | **SMILES** | 支持（粘贴/菜单） | 支持 | 支持 | **是** | 通过独立外部 `obabel` 子进程调用 `-ismi -omol --gen2d` / `-imol -ocan`。 |
 | **InChI / InChIKey** | — | — | 支持 | **是** | 仅复制导出，经独立外部 `obabel` 子进程生成。 |
